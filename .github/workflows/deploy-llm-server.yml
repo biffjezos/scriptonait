@@ -1,0 +1,37 @@
+name: Deploy llm-server to Railway
+
+# Builds and deploys deploy/llm-server.Dockerfile as the Railway service
+# named below. Needs the repository secret RAILWAY_TOKEN (a Railway
+# project token). The service's own variables (LLM_SERVER_TOKEN,
+# RAILWAY_DOCKERFILE_PATH) live on Railway, not here.
+
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - crates/llm-core/**
+      - crates/llm-gpu/**
+      - crates/llm-server/**
+      - deploy/llm-server.Dockerfile
+      - .github/workflows/deploy-llm-server.yml
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-llm-server
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install the Railway CLI
+        run: npm install -g @railway/cli
+
+      - name: Deploy
+        run: railway up --service llm-server --environment production --ci
