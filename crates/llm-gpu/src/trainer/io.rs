@@ -208,13 +208,15 @@ impl GpuTrainer {
         chunks.flush();
 
         let vocab = self.config.vocab_size();
-        let read = |buffer: &wgpu::Buffer, len: usize| {
-            crate::buffers::read_f32(&ctx.device, &ctx.queue, buffer, len)
-        };
-        let student_logits = read(&self.scratch.logits, t * vocab).await?;
-        let teacher_logits = read(&teacher.model.scratch.logits, t * vocab).await?;
-        let gpu_grad = read(&self.scratch.d_logits, t * vocab).await?;
-        let gpu_rows = read(&self.scratch.loss_rows, t).await?;
+        let student_logits =
+            crate::buffers::read_f32(&ctx.device, &ctx.queue, &self.scratch.logits, t * vocab).await?;
+        let teacher_logits =
+            crate::buffers::read_f32(&ctx.device, &ctx.queue, &teacher.model.scratch.logits, t * vocab)
+                .await?;
+        let gpu_grad =
+            crate::buffers::read_f32(&ctx.device, &ctx.queue, &self.scratch.d_logits, t * vocab).await?;
+        let gpu_rows =
+            crate::buffers::read_f32(&ctx.device, &ctx.queue, &self.scratch.loss_rows, t).await?;
 
         let (cpu_loss, cpu_grad) = llm_core::ops::distill_loss(
             &student_logits,
