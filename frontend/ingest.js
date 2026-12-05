@@ -2,9 +2,9 @@
 // download jobs.
 //
 // Everything here runs in the page: fetch, type detection, extraction.
-// Nothing is sent anywhere but the URLs the user listed. PDF extraction
-// uses pdf.js, vendored by the build (see deploy.yml) and loaded only
-// when a PDF actually shows up.
+// Nothing is sent anywhere but the URLs the user listed. Web pages and
+// PDFs are read by Rust (crates/doc-extract), built by the deploy
+// workflow and run in a worker of their own.
 
 // --- URL-list documents -------------------------------------------------
 
@@ -230,47 +230,46 @@ function htmlToText(markup) {
   return out.join('');
 }
 
-let pdfjsPromise = null;
-function loadPdfjs() {
-  if (!pdfjsPromise) {
-    pdfjsPromise = import('./vendor/pdfjs/pdf.mjs').then((lib) => {
-      lib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdfjs/pdf.worker.mjs', import.meta.url).href;
-      return lib;
-    });
-  }
-  return pdfjsPromise;
+// --- The Rust extractors -------------------------------------------------
+
+let extractor = null;
+
+function retireExtractor(error) {
+  if (!extractor) return;
+  for (const request of extractor.pending.values()) request.reject(error);
+  extractor.worker.terminate();
+  extractor = null;
 }
 
-async function pdfToText(bytes) {
-  const lib = await loadPdfjs();
-  const pdf = await lib.getDocument({ data: bytes.slice() }).promise;
-  const pages = [];
-  try {
-    for (let n = 1; n <= pdf.numPages; n += 1) {
-      const page = await pdf.getPage(n);
-      const content = await page.getTextContent();
-      let text = '';
-      let lastY = null;
-      for (const item of content.items) {
-        if (typeof item.str !== 'string') continue;
-        const y = item.transform[5];
-        const size = item.height || 1;
-        if (lastY !== null && text) {
-          const gap = Math.abs(lastY - y);
-          if (gap > size * 1.8) text += '\n\n';
-          else if (gap > size * 0.3 && !/\s$/.test(text)) text += ' ';
-        }
-        text += item.str;
-        if (item.str.length > 0 || item.hasEOL) lastY = y;
-        if (item.hasEOL && !/\s$/.test(text)) text += ' ';
-      }
-      pages.push(text);
-      page.cleanup();
-    }
-  } finally {
-    await pdf.destroy();
-  }
-  return pages.join('\n\n');
+function startExtractor() {
+  const worker = new Worker(new URL('./extract-worker.js', import.meta.url), { type: 'module' });
+  const state = { worker, pending: new Map(), next: 1 };
+  worker.onmessage = (event) => {
+    const { id, text, error, fatal } = event.data;
+    const request = state.pending.get(id);
+    if (!request) return;
+    state.pending.delete(id);
+    if (error === undefined) request.resolve(text);
+    else request.reject(new Error(error));
+    if (fatal) retireExtractor(new Error('the extractor crashed'));
+  };
+  worker.onerror = () => retireExtractor(new Error('the extractor could not start'));
+  return state;
+}
+
+/// Runs `kind` ('html' cleans a page down to its main content, 'pdf'
+/// reads a PDF's text) in the extractor worker.
+function extract(kind, input) {
+  return new Promise((resolve, reject) => {
+    if (!extractor) extractor = startExtractor();
+    const state = extractor;
+    const id = state.next;
+    state.next += 1;
+    state.pending.set(id, { resolve, reject });
+    // A copy, so the caller's bytes are not detached by the transfer.
+    const payload = typeof input === 'string' ? input : input.slice();
+    state.worker.postMessage({ id, kind, input: payload }, typeof input === 'string' ? [] : [payload.buffer]);
+  });
 }
 
 /// Break `line` at spaces so no piece is longer than `width`; a single
@@ -317,10 +316,15 @@ export function bytesToPlainText(bytes, { contentType = '', name = '', maxLineCh
     return text;
   };
   if (type === 'pdf') {
-    return pdfToText(bytes).then((text) => done(paragraphsToText(text, maxLineChars)));
+    return extract('pdf', bytes).then((text) => done(paragraphsToText(text, maxLineChars)));
   }
   if (type === 'html') {
-    return Promise.resolve(done(paragraphsToText(htmlToText(decode(bytes, contentType)), maxLineChars)));
+    const markup = decode(bytes, contentType);
+    // The Rust extractor keeps only the page's main content. A page it
+    // finds none in (or no extractor at all) is flattened whole instead.
+    return extract('html', markup)
+      .catch(() => markup)
+      .then((content) => done(paragraphsToText(htmlToText(content), maxLineChars)));
   }
   const text = decode(bytes, contentType)
     .replace(/\r\n?/g, '\n')

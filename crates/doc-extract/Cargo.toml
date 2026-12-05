@@ -1,0 +1,32 @@
+# Standalone crate (not a member of the root workspace, like wasm-app):
+# it needs crates.io and the wasm32 target, so the Pages workflow is its
+# only builder. It compiles to its own small wasm module that the page
+# runs in a dedicated worker — separate from the model's wasm on purpose:
+# a panic in wasm cannot be caught, and a malformed PDF must cost the page
+# an extractor, not the model and corpus it has loaded.
+[workspace]
+
+[package]
+name = "doc-extract"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "0.2"
+# Readability port: finds the main content of a web page and drops the
+# menus, sidebars, footers and ads around it.
+dom_smoothie = "0"
+# PDF text extraction (font encodings and ToUnicode maps included).
+pdf-extract = "0"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1

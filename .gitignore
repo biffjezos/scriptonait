@@ -3,6 +3,7 @@ crates/*/target
 Cargo.lock
 node_modules/
 frontend/pkg/
+frontend/extract-pkg/
 frontend/vendor/
 .DS_Store
 

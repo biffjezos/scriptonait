@@ -65,6 +65,7 @@ jobs:
             crates/wasm-app
             crates/shader-check
             crates/llm-server
+            crates/doc-extract
 
       - name: Install wasm-pack
         uses: jetli/wasm-pack-action@v0.4.0
@@ -88,19 +89,6 @@ jobs:
           mkdir -p frontend/vendor/bootstrap
           cp -r "/tmp/bootstrap-dist/bootstrap-${BOOTSTRAP_VERSION}-dist/css" frontend/vendor/bootstrap/css
           cp -r "/tmp/bootstrap-dist/bootstrap-${BOOTSTRAP_VERSION}-dist/js" frontend/vendor/bootstrap/js
-
-      - name: Fetch pdf.js
-        # Same treatment as Bootstrap: pinned official release archive,
-        # fetched here, never committed, never loaded from a CDN. The page
-        # imports it only when a PDF is added.
-        env:
-          PDFJS_VERSION: 4.4.168
-        run: |
-          curl -sSLf -o /tmp/pdfjs.zip \
-            "https://github.com/mozilla/pdf.js/releases/download/v${PDFJS_VERSION}/pdfjs-${PDFJS_VERSION}-dist.zip"
-          unzip -q /tmp/pdfjs.zip -d /tmp/pdfjs-dist
-          mkdir -p frontend/vendor/pdfjs
-          cp /tmp/pdfjs-dist/build/pdf.mjs /tmp/pdfjs-dist/build/pdf.worker.mjs frontend/vendor/pdfjs/
 
       - name: Check the format strings
         # llm-gpu and wasm-app need crates.io, which the development
@@ -145,6 +133,17 @@ jobs:
         # them, so naga (wgpu's own WGSL front end) checks them here
         # instead of letting a typo reach a user's screen.
         run: cargo test --manifest-path crates/shader-check/Cargo.toml
+
+      - name: Test the document extractors
+        # Pure Rust, so these run natively: a generated PDF and a web page
+        # with a menu, sidebar and footer around an article.
+        run: cargo test --manifest-path crates/doc-extract/Cargo.toml
+
+      - name: Build doc-extract -> frontend/extract-pkg
+        # Its own wasm module, run in its own worker by the page, so a
+        # malformed PDF that panics the extractor cannot take the model's
+        # wasm (and the corpus in it) down too.
+        run: wasm-pack build crates/doc-extract --release --target web --out-dir ../../frontend/extract-pkg
 
       - name: Build wasm-app -> frontend/pkg
         # +simd128 is what lets LLVM turn llm-core's dot/axpy inner loops
