@@ -16,7 +16,14 @@ const KEY_LINE = /^([A-Za-z0-9_-]+):(?:[ \t]+(.*))?$/;
 function scalar(text) {
   const t = text.trim();
   if (t.length >= 2 && (t[0] === '"' || t[0] === "'") && t[t.length - 1] === t[0]) {
-    return t.slice(1, -1);
+    if (t[0] === '"') {
+      try {
+        return JSON.parse(t);
+      } catch {
+        return t.slice(1, -1);
+      }
+    }
+    return t.slice(1, -1).replace(/''/g, "'");
   }
   return t.replace(/\s+#.*$/, '');
 }
@@ -155,6 +162,67 @@ export function parseUrlList(text) {
     if (line && !line.startsWith('#')) add(line, {});
   }
   return entries;
+}
+
+// --- Saved documents ------------------------------------------------------
+
+const quote = (value) => JSON.stringify(String(value));
+
+/// One source as a saved document: a frontmatter block (`type: document`,
+/// the source url, title, kind, metadata and the body's length) followed
+/// by the stored text. The length lets several documents share one file
+/// without the text ever being mistaken for a header.
+export function formatDocument(source) {
+  const meta = source.meta || {};
+  const lines = ['---', 'type: document'];
+  if (source.sourceUrl) lines.push(`url: ${quote(source.sourceUrl)}`);
+  lines.push(`title: ${quote(source.title)}`, `kind: ${quote(source.kind)}`);
+  for (const field of ['description', 'author', 'date', 'language']) {
+    if (meta[field]) lines.push(`${field}: ${quote(meta[field])}`);
+  }
+  if (Array.isArray(meta.tags) && meta.tags.length) {
+    lines.push('tags:', ...meta.tags.map((t) => `  - ${quote(t)}`));
+  }
+  const text = source.rawText || '';
+  lines.push(`length: ${text.length}`, '---');
+  return `${lines.join('\n')}\n${text}\n`;
+}
+
+/// Every saved document in `text` (one file's worth, a bundle included)
+/// as `[{ title, kind, url, meta, text }]`, or null when the text does
+/// not open with a `type: document` header.
+export function parseDocuments(text) {
+  const opener = /\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/y;
+  const documents = [];
+  let at = 0;
+  for (;;) {
+    while (at < text.length && /\s/.test(text[at])) at += 1;
+    if (at >= text.length) break;
+    opener.lastIndex = at;
+    const match = opener.exec(text);
+    if (!match) break;
+    const header = parseBlock(match[1].split(/\r?\n/));
+    if (typeof header.type !== 'string' || header.type.toLowerCase() !== 'document') break;
+    const start = match.index + match[0].length;
+    const length = Number(header.length);
+    const hasLength = Number.isInteger(length) && length >= 0;
+    const end = hasLength ? Math.min(text.length, start + length) : text.length;
+    let body = text.slice(start, end);
+    if (!hasLength) body = body.replace(/\r?\n$/, '');
+    const meta = toMeta(header);
+    // The title is the document's own name; it is metadata only for a
+    // download whose list gave it one (the title then differs from the url).
+    if (meta.title && (!header.url || meta.title === header.url)) delete meta.title;
+    documents.push({
+      title: typeof header.title === 'string' && header.title ? header.title : '',
+      kind: typeof header.kind === 'string' && header.kind ? header.kind : '',
+      url: typeof header.url === 'string' ? header.url : '',
+      meta,
+      text: body,
+    });
+    at = end;
+  }
+  return documents.length ? documents : null;
 }
 
 // --- Type detection -----------------------------------------------------

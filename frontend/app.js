@@ -1263,6 +1263,7 @@ function renderSources() {
         ? `<p class="empty-hint">${hidden.toLocaleString()} more not shown — filter by name to reach them.</p>`
         : '');
   }
+  $('sources-save').hidden = sources.length === 0;
   updateSourceSummary(sources);
   updateGuidance();
 }
@@ -1559,6 +1560,25 @@ async function startImportJob(entries) {
     return;
   }
   clearError();
+  // A url already in the corpus is not fetched again; the list's own
+  // metadata, if it has any, updates the source that is there.
+  let skipped = 0;
+  const todo = [];
+  for (const entry of entries) {
+    const existing = entry.url ? sources.find((s) => s.sourceUrl === entry.url) : null;
+    if (!existing) {
+      todo.push(entry);
+      continue;
+    }
+    skipped += 1;
+    if (Object.keys(entry.meta).length) {
+      existing.meta = { ...existing.meta, ...entry.meta };
+      if (entry.meta.title) existing.title = entry.meta.title;
+      persistLater('saving a source', () => db.putSource(existing));
+      syncSource(existing).catch(() => {});
+    }
+  }
+  entries = todo;
   const options = readImportOptions();
   const controller = new AbortController();
   const job = { controller, done: false };
@@ -1602,6 +1622,8 @@ async function startImportJob(entries) {
   job.done = true;
   renderSources();
   $('import-jobs').hidden = true;
+  if (skipped) updateSourceSummary(sources, `${skipped} already in corpus`);
+  await refreshPlan();
 }
 
 $('import-cancel-btn').addEventListener('click', () => {
@@ -1635,9 +1657,23 @@ $('file-input').addEventListener('change', async (event) => {
     // Only the opening of a file is read to see whether it is a URL
     // list; anything else is read in full later, as before.
     const head = await file.slice(0, 4096).text();
-    const listed = /^﻿?---/.test(head) ? ingest.parseUrlList(await file.text()) : null;
+    const framed = /^﻿?---/.test(head);
+    const listed = framed ? ingest.parseUrlList(await file.text()) : null;
     if (listed) {
       listedEntries.push(...listed);
+      continue;
+    }
+    const saved = framed ? ingest.parseDocuments(await file.text()) : null;
+    if (saved) {
+      for (const doc of saved) {
+        documents.push({
+          title: doc.title || doc.url || file.name,
+          kind: doc.kind || (doc.url ? 'import' : 'file'),
+          sourceUrl: doc.url || null,
+          meta: doc.meta,
+          read: () => doc.text,
+        });
+      }
       continue;
     }
     const name = file.name;
@@ -1665,6 +1701,81 @@ $('file-input').addEventListener('change', async (event) => {
       listedEntries.filter((e) => !e.url || (!seen.has(e.url) && seen.add(e.url))),
     );
   }
+});
+
+// --- Saving the corpus' documents ---------------------------------------
+
+function documentFileName(source, used) {
+  let base = source.title.replace(/^https?:\/\//, '').replace(/[^\p{L}\p{N}._-]+/gu, '-')
+    .replace(/^[-.]+|[-.]+$/g, '').slice(0, 80) || 'document';
+  base = base.replace(/\.(md|txt|html?|pdf)$/i, '');
+  let name = `${base}.md`;
+  for (let n = 2; used.has(name.toLowerCase()); n += 1) name = `${base}-${n}.md`;
+  used.add(name.toLowerCase());
+  return name;
+}
+
+$('save-documents-btn').addEventListener('click', async () => {
+  clearError();
+  // Before any await, like every other save: the picker needs the click.
+  let handle = null;
+  if (typeof window.showSaveFilePicker === 'function') {
+    try {
+      handle = await window.showSaveFilePicker({
+        suggestedName: 'documents.md',
+        types: [{ description: 'documents', accept: { 'text/markdown': ['.md'] } }],
+      });
+    } catch (error) {
+      if (error && error.name === 'AbortError') return;
+      showError(error);
+      return;
+    }
+  }
+  await withNotice('Saving documents', 'Saved documents', async () => {
+    const blob = new Blob(sources.map(ingest.formatDocument), { type: 'text/markdown' });
+    if (handle) {
+      const writable = await handle.createWritable();
+      try {
+        await writable.write(blob);
+      } finally {
+        await writable.close();
+      }
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'documents.md';
+    link.click();
+    URL.revokeObjectURL(url);
+  });
+});
+
+if (typeof window.showDirectoryPicker !== 'function') {
+  $('save-documents-folder-btn').hidden = true;
+}
+$('save-documents-folder-btn').addEventListener('click', async () => {
+  clearError();
+  let directory;
+  try {
+    directory = await window.showDirectoryPicker({ mode: 'readwrite' });
+  } catch (error) {
+    if (error && error.name === 'AbortError') return;
+    showError(error);
+    return;
+  }
+  await withNotice('Saving documents', 'Saved documents', async () => {
+    const used = new Set();
+    for (const source of sources.slice()) {
+      const file = await directory.getFileHandle(documentFileName(source, used), { create: true });
+      const writable = await file.createWritable();
+      try {
+        await writable.write(ingest.formatDocument(source));
+      } finally {
+        await writable.close();
+      }
+    }
+  });
 });
 
 // --- Fine-tuning -------------------------------------------------------
