@@ -636,7 +636,7 @@ function renderArchitecture() {
     ]],
     ['Blocks', [
       ['Type', 'Decoder-only transformer'],
-      ['Position encoding', 'RoPE'],
+      ['Position encoding', `RoPE, base ${$('cfg-rope-theta').value}`],
       ['Normalization', 'RMSNorm'],
       ['Feed-forward', 'SwiGLU'],
       ['Embeddings', 'Tied input and output'],
@@ -669,6 +669,7 @@ function renderModelShape(info) {
     ['cfg-kv-heads', info && info.kvHeads],
     ['cfg-context', info && info.contextLen],
     ['cfg-window', info && info.window],
+    ['cfg-rope-theta', info && info.ropeTheta],
   ];
   for (const [id, value] of fields) {
     const field = $(id);
@@ -781,6 +782,7 @@ async function refreshShapeEstimate() {
       kvHeads: Number($('cfg-kv-heads').value) || 0,
       contextLen: Number($('cfg-context').value) || 0,
       window: Number($('cfg-window').value) || 0,
+      ropeTheta: Number($('cfg-rope-theta').value) || 0,
       corpusChars: sources.reduce((sum, s) => sum + (s.rawText || '').length, 0),
     });
   } catch (error) {
@@ -2938,6 +2940,7 @@ $('train-btn').addEventListener('click', async () => {
           kvHeads: Number($('cfg-kv-heads').value),
           contextLen: Number($('cfg-context').value),
           window: Number($('cfg-window').value),
+          ropeTheta: Number($('cfg-rope-theta').value),
           seed: Math.floor(Math.random() * 1e9),
         }),
       );
@@ -3034,7 +3037,7 @@ $('train-btn').addEventListener('click', async () => {
 $('train-batch').addEventListener('input', updateGuidance);
 // Every field that changes the price, priced as it is typed.
 for (const id of ['cfg-layers', 'cfg-hidden', 'cfg-heads', 'cfg-kv-heads', 'cfg-context',
-  'cfg-window', 'cfg-unique-layers', 'cfg-prelude-layers', 'cfg-coda-layers',
+  'cfg-window', 'cfg-rope-theta', 'cfg-unique-layers', 'cfg-prelude-layers', 'cfg-coda-layers',
   'cfg-core-loop-min', 'cfg-core-loop-max']) {
   $(id).addEventListener('input', () => refreshShapeEstimate());
 }

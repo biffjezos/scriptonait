@@ -121,6 +121,8 @@ pub struct ModelInfo {
     pub kv_heads: u32,
     pub context_len: u32,
     pub window: u32,
+    /// RoPE frequency base: a control in Settings' Model Shape panel.
+    pub rope_theta: f32,
     pub vocab_size: u32,
     pub params: f64,
     pub step: f64,

@@ -233,6 +233,7 @@ pub fn describe_shape(
     kv_heads: u32,
     context_len: u32,
     window: u32,
+    rope_theta: f32,
     corpus_chars: f64,
 ) -> String {
     let vocab = if corpus_chars > 0.0 {
@@ -247,6 +248,7 @@ pub fn describe_shape(
         num_kv_heads: kv_heads.max(1) as usize,
         context_len: context_len as usize,
         local_window: window as usize,
+        rope_theta,
         vocab_size: vocab,
         // Layer sharing (Settings' Model Shape panel) — `validate()`
         // below is what turns an inconsistent shape (e.g. `unique_layers`

@@ -88,6 +88,7 @@ impl WasmLLM {
         num_kv_heads: u32,
         context_len: u32,
         local_window: u32,
+        rope_theta: f32,
         seed: f64,
     ) -> Result<WasmLLM, JsValue> {
         let tokenizer = Tokenizer::byte_level();
@@ -98,6 +99,7 @@ impl WasmLLM {
             num_kv_heads: num_kv_heads as usize,
             context_len: context_len as usize,
             local_window: local_window as usize,
+            rope_theta,
             vocab_size: tokenizer.vocab_size(),
             layer_sharing: crate::dto::layer_sharing_from_raw(
                 layer_sharing_mode,
@@ -147,6 +149,7 @@ impl WasmLLM {
             kv_heads: config.num_kv_heads as u32,
             context_len: config.context_len as u32,
             window: config.effective_window() as u32,
+            rope_theta: config.rope_theta,
             vocab_size: config.vocab_size as u32,
             params: config.param_count() as f64,
             step: inner.step as f64,
