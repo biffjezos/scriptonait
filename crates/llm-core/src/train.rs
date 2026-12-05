@@ -243,6 +243,18 @@ pub struct StepReport {
     pub tokens: usize,
 }
 
+/// A frozen model the student learns from alongside the real next
+/// token: see `ops::distill_loss`. `alpha` is the weight on the teacher
+/// and `temperature` softens both models' distributions; both come from
+/// the caller (the Settings tab), never from a default here.
+#[cfg(feature = "native-trainer")]
+pub struct DistillTeacher {
+    pub weights: ModelWeights,
+    pub config: ModelConfig,
+    pub alpha: f32,
+    pub temperature: f32,
+}
+
 /// Native, multithreaded CPU trainer. Pre-built for the `llm-train` CLI
 /// PLAN.md describes as upcoming roadmap; nothing in this workspace
 /// calls it yet — the browser trains exclusively through
@@ -269,6 +281,7 @@ pub struct Trainer {
     worker_grads: Vec<Gradients>,
     #[cfg(not(target_arch = "wasm32"))]
     threads: usize,
+    teacher: Option<DistillTeacher>,
     pub step: u64,
 }
 
@@ -288,8 +301,40 @@ impl Trainer {
             worker_grads: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
+            teacher: None,
             step: 0,
         }
+    }
+
+    /// Train toward `teacher` as well as the real targets from the next
+    /// step on. The teacher must read the same tokens as the student
+    /// (same vocabulary) and be able to read a full student window; its
+    /// depth, width and layer sharing are otherwise its own.
+    pub fn set_teacher(&mut self, teacher: DistillTeacher) -> Result<(), String> {
+        if teacher.config.vocab_size != self.config.vocab_size {
+            return Err(format!(
+                "teacher vocabulary is {} tokens, student's is {}",
+                teacher.config.vocab_size, self.config.vocab_size
+            ));
+        }
+        if teacher.config.context_len < self.config.context_len {
+            return Err(format!(
+                "teacher context is {} tokens, shorter than the student's {}",
+                teacher.config.context_len, self.config.context_len
+            ));
+        }
+        if !(0.0..=1.0).contains(&teacher.alpha) {
+            return Err(format!("teacher weight {} is outside 0 to 1", teacher.alpha));
+        }
+        if !(teacher.temperature > 0.0) {
+            return Err(format!("temperature {} must be above 0", teacher.temperature));
+        }
+        self.teacher = Some(teacher);
+        Ok(())
+    }
+
+    pub fn clear_teacher(&mut self) {
+        self.teacher = None;
     }
 
     /// A trainer resuming from an existing checkpoint's weights.
@@ -393,6 +438,7 @@ impl Trainer {
                 b,
                 &mut self.grad_accum,
                 layout,
+                self.teacher.as_ref(),
             );
         }
         total
@@ -405,6 +451,7 @@ impl Trainer {
         }
         let weights = &self.weights;
         let config = &self.config;
+        let teacher = self.teacher.as_ref();
         let bs = batch.batch_size;
 
         let losses: Vec<f32> = std::thread::scope(|scope| {
@@ -420,7 +467,7 @@ impl Trainer {
                     grad.zero_();
                     let mut total = 0.0f32;
                     for b in lo..hi {
-                        total += Self::sequence_backward(weights, config, batch, b, grad, layout);
+                        total += Self::sequence_backward(weights, config, batch, b, grad, layout, teacher);
                     }
                     total
                 }));
@@ -447,14 +494,31 @@ impl Trainer {
         b: usize,
         grads: &mut Gradients,
         layout: &LayerLayout,
+        teacher: Option<&DistillTeacher>,
     ) -> f32 {
         let start = b * batch.context_len;
         let input = &batch.inputs[start..start + batch.context_len];
         let target = &batch.targets[start..start + batch.context_len];
 
         let (logits, cache) = model::forward(weights, config, input, layout);
-        let (loss, d_logits) =
-            ops::cross_entropy(&logits, target, batch.context_len, config.vocab_size());
+        let (loss, d_logits) = match teacher {
+            None => ops::cross_entropy(&logits, target, batch.context_len, config.vocab_size()),
+            Some(t) => {
+                // The teacher runs at its own full depth; nothing flows
+                // back into it, so its activations are dropped at once.
+                let (teacher_logits, _) =
+                    model::forward(&t.weights, &t.config, input, &t.config.layer_layout(None));
+                ops::distill_loss(
+                    &logits,
+                    &teacher_logits,
+                    target,
+                    batch.context_len,
+                    config.vocab_size(),
+                    t.alpha,
+                    t.temperature,
+                )
+            }
+        };
         model::backward_into(weights, config, &cache, &d_logits, grads);
         loss
     }
@@ -506,6 +570,52 @@ mod tests {
             last = trainer.train_step(&mut corpus, 2, 0.02).unwrap();
         }
         assert!(last < first, "expected loss to decrease: first={first} last={last}");
+    }
+
+    #[cfg(feature = "native-trainer")]
+    #[test]
+    fn distilling_pulls_the_student_toward_the_teacher() {
+        // A teacher trained on the text, a fresh student, alpha 1: the
+        // student sees only the teacher's distribution, and ends up
+        // closer to it than where it started.
+        let config = tiny_config();
+        let mut teacher = Trainer::new(config, 7);
+        let mut corpus = Corpus::new();
+        corpus.upsert("a", &"the quick brown fox jumps over the lazy dog. ".repeat(30), false);
+        for _ in 0..80 {
+            teacher.train_step(&mut corpus, 2, 0.02).unwrap();
+        }
+
+        let mut student = Trainer::new(config, 99);
+        student
+            .set_teacher(DistillTeacher {
+                weights: teacher.weights.clone(),
+                config,
+                alpha: 1.0,
+                temperature: 2.0,
+            })
+            .unwrap();
+        let first = student.train_step(&mut corpus, 2, 0.02).unwrap();
+        let mut last = first;
+        for _ in 0..60 {
+            last = student.train_step(&mut corpus, 2, 0.02).unwrap();
+        }
+        assert!(last < first, "expected the distillation loss to fall: first={first} last={last}");
+    }
+
+    #[cfg(feature = "native-trainer")]
+    #[test]
+    fn a_teacher_with_another_vocabulary_is_refused() {
+        let config = tiny_config();
+        let mut student = Trainer::new(config, 1);
+        let other = ModelConfig { vocab_size: config.vocab_size + 1, ..config };
+        let teacher = DistillTeacher {
+            weights: ModelWeights::init(&other, 2),
+            config: other,
+            alpha: 0.5,
+            temperature: 1.0,
+        };
+        assert!(student.set_teacher(teacher).is_err());
     }
 
     #[cfg(feature = "native-trainer")]
