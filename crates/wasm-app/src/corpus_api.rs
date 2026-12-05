@@ -119,17 +119,17 @@ impl WasmLLM {
     /// with it. Returns the new vocabulary size, or 0 when there is no
     /// text yet.
     ///
-    /// `max_vocab_size` is a ceiling. What is actually learned scales with
-    /// how much text this visitor loaded — their vocabulary, their model,
-    /// their machine; nothing here is shared with anyone else's session.
+    /// `vocab_size` 0 learns the computed size for this model's shape and
+    /// this corpus (`ModelConfig::auto_vocab_size`); anything else is the
+    /// size chosen in Model Shape, within the allowed bounds.
     ///
     /// Must happen before a model is created: the vocabulary size fixes
     /// the embedding table. Without it every token is one byte, which
     /// costs about four times the tokens - and therefore four times the
     /// training time - for the same text.
-    pub fn learn_vocabulary(&self, max_vocab_size: u32) -> Result<u32, JsValue> {
+    pub fn learn_vocabulary(&self, vocab_size: u32) -> Result<u32, JsValue> {
         self.acquire()?;
-        let result = self.learn_vocabulary_inner(max_vocab_size);
+        let result = self.learn_vocabulary_inner(vocab_size);
         self.release();
         Ok(result)
     }
@@ -181,7 +181,7 @@ impl WasmLLM {
 }
 
 impl WasmLLM {
-    fn learn_vocabulary_inner(&self, max_vocab_size: u32) -> u32 {
+    fn learn_vocabulary_inner(&self, vocab_size: u32) -> u32 {
         let inner = &mut *self.0.borrow_mut();
         let current = inner.corpus.tokenizer().vocab_size() as u32;
         // A trained model's weights are indexed by the vocabulary that
@@ -190,7 +190,13 @@ impl WasmLLM {
         if inner.step > 0 || inner.pretrained {
             return current;
         }
-        let Some(size) = inner.corpus.learn_vocabulary(max_vocab_size as usize) else {
+        let target = if vocab_size > 0 {
+            (vocab_size as usize)
+                .clamp(llm_core::config::MIN_VOCAB_SIZE, llm_core::config::MAX_VOCAB_SIZE)
+        } else {
+            inner.config.auto_vocab_size(inner.corpus.cleaned_chars())
+        };
+        let Some(size) = inner.corpus.learn_vocabulary_exact(target) else {
             return current;
         };
         // The embedding table is one row per token, so a new vocabulary

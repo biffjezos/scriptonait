@@ -66,6 +66,7 @@ pretrained weights, no third-party model code).
 | KV heads | Key/value heads (GQA); must divide Heads |
 | Context | Max sequence length the model is trained/run with |
 | Attention window | Sliding-window size, ≤ Context |
+| Vocabulary | Auto computes the size from the corpus (one token per 200 characters) and the shape (the embedding table stays within a quarter of all parameters), between 512 and 32768; Manual sets the size directly, within the same bounds. Fixed once a model is built |
 
 - Priced as you type, before anything is built: parameter count, GPU
   memory required to train the shape against the ceiling that would

@@ -1990,7 +1990,7 @@ const handlers = {
   /// at while they choose the numbers.
   async 'describe-shape'({
     layers, layerSharing, uniqueLayers, preludeLayers, codaLayers, coreLoopMin, coreLoopMax,
-    hidden, heads, kvHeads, contextLen, window: win, ropeTheta, corpusChars,
+    hidden, heads, kvHeads, contextLen, window: win, ropeTheta, corpusChars, vocabSize,
   }) {
     await ensureWasm();
     return JSON.parse(
@@ -2009,6 +2009,7 @@ const handlers = {
         win,
         ropeTheta,
         corpusChars || 0,
+        vocabSize || 0,
       ),
     );
   },
@@ -2112,15 +2113,13 @@ const handlers = {
     return { rows };
   },
 
-  async 'learn-vocabulary'({ maxVocabSize } = {}) {
+  async 'learn-vocabulary'({ vocabSize } = {}) {
     if (training) return { error: 'a training run is in flight - press Stop, then learn a vocabulary' };
-    // No UI control owns this ceiling; the wasm side exports the one it
-    // and its own shape-estimate agree on, rather than the page
-    // re-declaring the same number as a fallback here.
-    const cap = maxVocabSize > 0 ? maxVocabSize : wasm.max_vocab_size();
+    // The Model Shape panel's Vocabulary control: 0 is the computed
+    // size, anything else the chosen one.
     const before = llm.vocab_size();
     const started = performance.now();
-    const size = llm.learn_vocabulary(cap);
+    const size = llm.learn_vocabulary(vocabSize > 0 ? vocabSize : 0);
     if (size === before) {
       log(`vocabulary unchanged (${size} tokens) - a trained model keeps the one it learned with`);
       return { vocabSize: size, changed: false };

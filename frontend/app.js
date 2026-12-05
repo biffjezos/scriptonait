@@ -665,6 +665,20 @@ function renderArchitecture() {
     .join('');
 }
 
+/// The vocabulary size chosen in Model Shape; 0 means computed.
+function chosenVocabSize() {
+  return $('cfg-vocab-mode').value === 'manual' ? Number($('cfg-vocab-size').value) || 0 : 0;
+}
+
+function syncVocabFields(info) {
+  const manual = $('cfg-vocab-mode').value === 'manual';
+  // A built model's vocabulary is fixed: show its size, not the choice.
+  $('cfg-vocab-mode-field').hidden = Boolean(info);
+  $('cfg-vocab-size-field').hidden = !info && !manual;
+  if (info) $('cfg-vocab-size').value = info.vocabSize;
+  $('cfg-vocab-size').disabled = Boolean(info);
+}
+
 function renderModelShape(info) {
   const fields = [
     ['cfg-layers', info && info.layers],
@@ -691,6 +705,7 @@ function renderModelShape(info) {
     }
   }
   $('cfg-layer-sharing').disabled = Boolean(info);
+  syncVocabFields(info);
   for (const fieldList of Object.values(LAYER_SHARING_FIELDS)) {
     for (const [suffix] of fieldList) $(`cfg-${suffix}`).disabled = Boolean(info);
   }
@@ -787,6 +802,7 @@ async function refreshShapeEstimate() {
       contextLen: Number($('cfg-context').value) || 0,
       window: Number($('cfg-window').value) || 0,
       ropeTheta: Number($('cfg-rope-theta').value) || 0,
+      vocabSize: chosenVocabSize(),
       corpusChars: sources.reduce((sum, s) => sum + (s.rawText || '').length, 0),
     });
   } catch (error) {
@@ -811,7 +827,7 @@ async function refreshShapeEstimate() {
     `${formatBytes(estimate.inferenceBytes)} to generate`,
     `${estimate.headDim}-wide heads`,
     `${formatCount(estimate.ffnDim)} MLP width`,
-    `${formatCount(estimate.vocabSize)}-token vocabulary from the text you have`,
+    `${formatCount(estimate.vocabSize)}-token vocabulary`,
   ];
   // Only worth saying when it is true, and worth saying plainly when it
   // is: a shape off the 64-grid pays this on every step, forever.
@@ -3080,10 +3096,9 @@ $('train-btn').addEventListener('click', async () => {
       // The embedding table is one row per token, so this has to happen
       // before training starts, and it rebuilds the model.
       $('train-stats').textContent = 'Learning a vocabulary from your text…';
-      // No maxVocabSize here: no UI control owns that ceiling, so the
-      // worker asks the wasm side for it instead of this call
-      // re-declaring the same number a third time.
-      const learned = await call('learn-vocabulary', {}, [], 0);
+      // The Vocabulary control in Model Shape owns the size; 0 is the
+      // size computed from this shape and the corpus.
+      const learned = await call('learn-vocabulary', { vocabSize: chosenVocabSize() }, [], 0);
       if (learned && learned.model) renderModel(learned.model);
     }
 
@@ -3170,6 +3185,11 @@ for (const id of ['cfg-layers', 'cfg-hidden', 'cfg-heads', 'cfg-kv-heads', 'cfg-
   'cfg-core-loop-min', 'cfg-core-loop-max']) {
   $(id).addEventListener('input', () => refreshShapeEstimate());
 }
+$('cfg-vocab-mode').addEventListener('change', () => {
+  syncVocabFields(null);
+  refreshShapeEstimate();
+});
+$('cfg-vocab-size').addEventListener('input', () => refreshShapeEstimate());
 $('cfg-layer-sharing').addEventListener('change', () => {
   const mode = $('cfg-layer-sharing').value;
   const layers = Number($('cfg-layers').value) || 1;

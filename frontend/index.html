@@ -487,6 +487,17 @@
                 <label class="form-label" for="cfg-rope-theta">RoPE base</label>
                 <input type="number" id="cfg-rope-theta" class="form-control" value="10000" min="2" step="1000" />
               </div>
+              <div class="col-sm-6 col-md-4" id="cfg-vocab-mode-field">
+                <label class="form-label" for="cfg-vocab-mode">Vocabulary</label>
+                <select id="cfg-vocab-mode" class="form-select">
+                  <option value="auto" selected>Auto</option>
+                  <option value="manual">Manual</option>
+                </select>
+              </div>
+              <div class="col-sm-6 col-md-4" id="cfg-vocab-size-field" hidden>
+                <label class="form-label" for="cfg-vocab-size">Vocabulary size</label>
+                <input type="number" id="cfg-vocab-size" class="form-control" value="8192" min="512" max="32768" step="256" />
+              </div>
             </div>
           </div>
         </details>

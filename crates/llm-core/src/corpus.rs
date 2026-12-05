@@ -236,6 +236,24 @@ impl Corpus {
         Some(size)
     }
 
+    /// Characters of cleaned text across every source.
+    pub fn cleaned_chars(&self) -> usize {
+        self.cleaned_text.values().map(|t| t.len()).sum()
+    }
+
+    /// Learn a vocabulary of exactly `target` tokens (or fewer, if the
+    /// text runs out of merges worth learning).
+    pub fn learn_vocabulary_exact(&mut self, target: usize) -> Option<usize> {
+        let texts: Vec<&str> = self.order.iter().filter_map(|id| self.cleaned_text.get(id).map(|s| s.as_str())).collect();
+        if texts.is_empty() {
+            return None;
+        }
+        let tokenizer = Tokenizer::train(&texts, target);
+        let size = tokenizer.vocab_size();
+        self.set_tokenizer(tokenizer);
+        Some(size)
+    }
+
     /// One flag per token id: does this corpus contain it?
     ///
     /// Generation uses this to stay inside the vocabulary the text

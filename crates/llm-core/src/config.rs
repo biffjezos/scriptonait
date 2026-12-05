@@ -210,6 +210,18 @@ impl std::fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
+/// Bounds on a vocabulary, learned or chosen. The ceiling is what the
+/// logits buffer (batch x context x vocabulary) and the embedding table
+/// can reasonably cost in a browser tab; the shape estimate prices the
+/// rest.
+pub const MIN_VOCAB_SIZE: usize = 512;
+pub const MAX_VOCAB_SIZE: usize = 32768;
+
+/// The most of a model's parameters the token embedding table may take
+/// when the vocabulary is computed. Past this, rows are capacity taken
+/// from attention and the MLP, which a small model needs more.
+const MAX_EMBEDDING_SHARE: f64 = 0.25;
+
 /// Llama-style SwiGLU hidden size: 2/3 of the usual 4x MLP expansion,
 /// rounded up to a multiple of 32 so it's a friendly size for GPU tiling.
 pub fn default_ffn_dim(hidden_dim: usize) -> usize {
@@ -424,6 +436,25 @@ impl ModelConfig {
     /// `num_layers` depth positions — layer sharing (see `layer_layout`)
     /// is exactly the trade of storing fewer weight sets while still
     /// running every depth position's own activations.
+    /// The vocabulary size computed for this shape and `corpus_chars`
+    /// characters of text (0 means no corpus yet: no corpus limit).
+    ///
+    /// The smaller of two limits: what the corpus can support (see
+    /// `corpus::suggested_vocab_size`), and what keeps the embedding
+    /// table within `MAX_EMBEDDING_SHARE` of all parameters for this
+    /// hidden size and depth — so a small model gets a smaller
+    /// vocabulary than a large one fed the same text.
+    pub fn auto_vocab_size(&self, corpus_chars: usize) -> usize {
+        let mut body = *self;
+        body.vocab_size = 0;
+        let rest = body.param_count() as f64;
+        let share = MAX_EMBEDDING_SHARE / (1.0 - MAX_EMBEDDING_SHARE);
+        let by_share = (share * rest / self.hidden_dim.max(1) as f64) as usize;
+        let by_corpus =
+            if corpus_chars == 0 { MAX_VOCAB_SIZE } else { crate::corpus::suggested_vocab_size(corpus_chars) };
+        by_corpus.min(by_share).clamp(MIN_VOCAB_SIZE, MAX_VOCAB_SIZE)
+    }
+
     pub fn param_count(&self) -> usize {
         let v = self.vocab_size();
         let h = self.hidden_dim;
@@ -539,6 +570,22 @@ impl ModelConfig {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn auto_vocab_follows_the_corpus_and_the_models_size() {
+        let small = ModelConfig { hidden_dim: 384, num_layers: 6, num_heads: 6, num_kv_heads: 2, ..ModelConfig::default() };
+        let large = ModelConfig { hidden_dim: 768, num_layers: 10, num_heads: 12, num_kv_heads: 4, ..ModelConfig::default() };
+        let chars = 250_000_000;
+        let (s, l) = (small.auto_vocab_size(chars), large.auto_vocab_size(chars));
+        assert!(s < l, "a small model gets fewer rows: {s} vs {l}");
+        assert!(l <= MAX_VOCAB_SIZE && s >= MIN_VOCAB_SIZE);
+        // The embedding table stays inside its share of the parameters.
+        let mut c = large;
+        c.vocab_size = l;
+        assert!((l * c.hidden_dim) as f64 <= 0.26 * c.param_count() as f64);
+        // A little text supports few merges whatever the model.
+        assert_eq!(large.auto_vocab_size(10_000), MIN_VOCAB_SIZE);
+    }
+
     use super::*;
 
     #[test]

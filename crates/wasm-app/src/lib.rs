@@ -103,21 +103,6 @@ fn js_err(msg: impl std::fmt::Display) -> JsValue {
 /// at; it is a starting point, not a tuning.
 const DEFAULT_DISPATCHES_PER_SUBMIT: u32 = 32;
 
-/// Ceiling a corpus-derived BPE vocabulary is capped at — used both by
-/// `learn_vocabulary` (via `max_vocab_size()` below, which the frontend
-/// calls instead of hardcoding this number itself) and `describe_shape`'s
-/// pre-model cost estimate, so the two agree on what vocabulary size a
-/// given corpus would actually get.
-const MAX_VOCAB: usize = 8192;
-
-/// The ceiling `learn_vocabulary` and `describe_shape`'s estimate cap a
-/// corpus-derived vocabulary at. No UI control owns this value; it's a
-/// model-shape constraint, so it's defined once here and exported rather
-/// than re-declared as a literal in the frontend.
-#[wasm_bindgen]
-pub fn max_vocab_size() -> u32 {
-    MAX_VOCAB as u32
-}
 
 struct Inner {
     /// True while an async GPU operation owns the training state.
@@ -235,13 +220,9 @@ pub fn describe_shape(
     window: u32,
     rope_theta: f32,
     corpus_chars: f64,
+    vocab_size: u32,
 ) -> String {
-    let vocab = if corpus_chars > 0.0 {
-        llm_core::corpus::suggested_vocab_size(corpus_chars as usize).min(MAX_VOCAB)
-    } else {
-        MAX_VOCAB
-    };
-    let config = ModelConfig {
+    let mut config = ModelConfig {
         num_layers: layers as usize,
         hidden_dim: hidden as usize,
         num_heads: heads.max(1) as usize,
@@ -249,7 +230,7 @@ pub fn describe_shape(
         context_len: context_len as usize,
         local_window: window as usize,
         rope_theta,
-        vocab_size: vocab,
+        vocab_size: llm_core::config::MIN_VOCAB_SIZE,
         // Layer sharing (Settings' Model Shape panel) — `validate()`
         // below is what turns an inconsistent shape (e.g. `unique_layers`
         // not dividing `layers`) into a message the estimate can show,
@@ -264,6 +245,21 @@ pub fn describe_shape(
         ),
         ..ModelConfig::default()
     };
+    // 0 asks for the computed size; anything else is the chosen one.
+    let vocab = if vocab_size > 0 {
+        (vocab_size as usize).clamp(llm_core::config::MIN_VOCAB_SIZE, llm_core::config::MAX_VOCAB_SIZE)
+    } else if config.hidden_dim > 0
+        && config.num_heads > 0
+        && config.hidden_dim % config.num_heads == 0
+        && config.num_kv_heads > 0
+        && config.num_heads % config.num_kv_heads == 0
+    {
+        config.auto_vocab_size(corpus_chars as usize)
+    } else {
+        // Mid-keystroke shapes the size formulas cannot be asked about.
+        llm_core::config::MIN_VOCAB_SIZE
+    };
+    config.vocab_size = vocab;
     // Everything below has to survive an invalid shape: the fields are
     // being typed into, so most keystrokes produce one, and an estimator
     // that throws on the way to a valid number is an estimator nobody
