@@ -294,6 +294,7 @@ const AUTOSAVE_FILE_HANDLE = 'autosave-file-handle';
 const REMOTE_SERVER_CONFIG = 'remote-server-config';
 const INFERENCE_OPTIONS = 'inference-options';
 const IMPORT_OPTIONS = 'import-options';
+const DISTILL_OPTIONS = 'distill-options';
 
 /// The `FileSystemFileHandle` the "Choose…" picker returned — not the
 /// name, the live handle, so autosave-to-file survives a reload without
@@ -402,6 +403,18 @@ export async function putImportOptions(options) {
 
 export async function getImportOptions() {
   return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(IMPORT_OPTIONS));
+}
+
+/// { teacherId, weight, temperature } — the Settings tab's Distillation
+/// panel. `teacherId` is a Library entry's id, or '' for no teacher.
+export async function putDistillOptions(options) {
+  const record = { ...options, id: DISTILL_OPTIONS, savedAt: Date.now() };
+  await withStore(SETTINGS_STORE, 'readwrite', (store) => store.put(record));
+  return record;
+}
+
+export async function getDistillOptions() {
+  return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(DISTILL_OPTIONS));
 }
 
 /// { autoEnabled }

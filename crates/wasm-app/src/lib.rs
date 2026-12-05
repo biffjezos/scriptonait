@@ -55,6 +55,15 @@ use llm_core::train::TrainConfig;
 
 use dto::{describe, json_string, ParsedPrompt};
 
+/// A frozen model to distill from, held until the next training step
+/// uploads it: see `WasmLLM::set_teacher`.
+struct TeacherSpec {
+    config: ModelConfig,
+    weights: ModelWeights,
+    alpha: f32,
+    temperature: f32,
+}
+
 /// A ready WebGPU device, this model's weights uploaded to it for
 /// generation, and — once training starts — the resident training state.
 struct GpuBackend {
@@ -70,6 +79,12 @@ struct GpuBackend {
     /// Training step the uploaded generation weights came from, so
     /// training invalidates them instead of generating from stale ones.
     uploaded_at_step: u64,
+    /// A change to the teacher that the next training step applies to
+    /// the resident trainer: `None` leaves it alone, `Some(None)`
+    /// removes it, `Some(Some(spec))` replaces it. Pending rather than
+    /// applied at once because the trainer does not exist until the
+    /// first step, and is checked out of here while a step is running.
+    teacher_update: Option<Option<TeacherSpec>>,
     summary: String,
     is_software: bool,
 }

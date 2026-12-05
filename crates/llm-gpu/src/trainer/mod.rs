@@ -64,6 +64,15 @@ pub fn supports_training(config: &ModelConfig) -> bool {
     crate::model::supports(config) && !config.use_ple
 }
 
+/// A frozen model a student learns from: a forward-only `GpuTrainer`
+/// plus how much weight its distribution gets and how softened it is.
+/// Both numbers come from the page's settings, never from a default here.
+struct Teacher {
+    model: GpuTrainer,
+    alpha: f32,
+    temperature: f32,
+}
+
 pub struct GpuTrainer {
     config: ModelConfig,
     weights: ParamSet,
@@ -80,6 +89,7 @@ pub struct GpuTrainer {
     /// page — `DXGI_ERROR_DEVICE_HUNG`, which is what a whole sequence in
     /// one submission produced on a small GPU.
     dispatches_per_submit: u32,
+    teacher: Option<Box<Teacher>>,
 }
 
 /// What one step did, mirroring `llm_core::train::StepReport`, plus what
@@ -123,6 +133,19 @@ impl GpuTrainer {
         config: &ModelConfig,
         weights: &ModelWeights,
         t_len: usize,
+    ) -> Result<Self, String> {
+        Self::build(ctx, config, weights, t_len, false)
+    }
+
+    /// `forward_only`: a distillation teacher, which never computes
+    /// gradients or takes optimizer steps and so is given placeholder
+    /// gradient and Adam buffers instead of full copies.
+    fn build(
+        ctx: &GpuContext,
+        config: &ModelConfig,
+        weights: &ModelWeights,
+        t_len: usize,
+        forward_only: bool,
     ) -> Result<Self, String> {
         if !supports_training(config) {
             return Err("this model's shape is not one the GPU training kernels handle".to_string());
@@ -194,19 +217,79 @@ impl GpuTrainer {
         Ok(Self {
             config: *config,
             weights: ParamSet::from_weights(ctx, weights),
-            grads: ParamSet::zeros(ctx, config, false),
+            grads: if forward_only {
+                ParamSet::placeholder(ctx, config)
+            } else {
+                ParamSet::zeros(ctx, config, false)
+            },
             // `download_optimizer` reads these back (for the checkpoint's
             // saved momentum) via `read_f32_concat`, which needs COPY_SRC
             // on every buffer it copies from — `grads` above is never
             // downloaded, so it stays write-only.
-            m: ParamSet::zeros(ctx, config, true),
-            v: ParamSet::zeros(ctx, config, true),
+            m: if forward_only {
+                ParamSet::placeholder(ctx, config)
+            } else {
+                ParamSet::zeros(ctx, config, true)
+            },
+            v: if forward_only {
+                ParamSet::placeholder(ctx, config)
+            } else {
+                ParamSet::zeros(ctx, config, true)
+            },
             acts,
             scratch,
             t_len,
             step: 0,
             dispatches_per_submit: DEFAULT_DISPATCHES_PER_SUBMIT,
+            teacher: None,
         })
+    }
+
+    /// Learn from `weights` (shaped by `config`) as well as the real
+    /// next token, from the next step on. The teacher reads the same
+    /// tokens, so its vocabulary must match and its context must cover
+    /// the student's sequences; its depth, width and layer sharing are
+    /// its own. `alpha` (0 to 1) weights the teacher, `temperature`
+    /// (above 0) softens both distributions.
+    pub fn set_teacher(
+        &mut self,
+        ctx: &GpuContext,
+        config: &ModelConfig,
+        weights: &ModelWeights,
+        alpha: f32,
+        temperature: f32,
+    ) -> Result<(), String> {
+        if config.vocab_size() != self.config.vocab_size() {
+            return Err(format!(
+                "teacher vocabulary is {} tokens, student's is {}",
+                config.vocab_size(),
+                self.config.vocab_size()
+            ));
+        }
+        if config.context_len < self.t_len {
+            return Err(format!(
+                "teacher context is {} tokens, shorter than the {}-token sequences being trained",
+                config.context_len, self.t_len
+            ));
+        }
+        if !(0.0..=1.0).contains(&alpha) {
+            return Err(format!("teacher weight {alpha} is outside 0 to 1"));
+        }
+        if !(temperature > 0.0) {
+            return Err(format!("temperature {temperature} must be above 0"));
+        }
+        let mut model = Self::build(ctx, config, weights, self.t_len, true)?;
+        model.dispatches_per_submit = self.dispatches_per_submit;
+        self.teacher = Some(Box::new(Teacher { model, alpha, temperature }));
+        Ok(())
+    }
+
+    pub fn clear_teacher(&mut self) {
+        self.teacher = None;
+    }
+
+    pub fn has_teacher(&self) -> bool {
+        self.teacher.is_some()
     }
 
     pub fn config(&self) -> &ModelConfig {
@@ -298,7 +381,22 @@ impl GpuTrainer {
             let groups = self.upload_scatter_index(ctx, seq);
 
             self.encode_forward(&mut chunks, ctx, &layout);
-            self.encode_loss(&mut chunks, ctx);
+            match &self.teacher {
+                None => self.encode_loss(&mut chunks, ctx),
+                Some(teacher) => {
+                    // The teacher reads the same tokens at its own full
+                    // depth; its logits stay on the GPU for the loss.
+                    buffers::write_u32(&ctx.queue, &teacher.model.scratch.tokens, seq);
+                    teacher.model.encode_forward(&mut chunks, ctx, &teacher.model.config.layer_layout(None));
+                    self.encode_distill_loss(
+                        &mut chunks,
+                        ctx,
+                        &teacher.model.scratch.logits,
+                        teacher.alpha,
+                        teacher.temperature,
+                    );
+                }
+            }
             self.encode_backward(&mut chunks, ctx, groups, &layout);
             // A sequence's work must be complete before the next one
             // overwrites the shared token buffer and activation cache.

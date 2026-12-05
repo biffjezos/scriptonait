@@ -603,6 +603,7 @@ function renderArchitecture() {
   const context = Number($('cfg-context').value) || 0;
   const window = Number($('cfg-window').value) || 0;
   const sharing = $('cfg-layer-sharing').value;
+  const teacher = $('distill-teacher');
   const vocab = model
     ? model.vocabSize
     : lastShapeEstimate && lastShapeEstimate.valid
@@ -644,10 +645,10 @@ function renderArchitecture() {
       ['Tokenizer', 'Byte-level BPE'],
       ['Optimizer', 'AdamW, gradient clipping'],
       ['Generation', 'KV-cached'],
+      ['Distillation', teacher && teacher.value ? teacher.selectedOptions[0].text : 'Off'],
     ]],
     ['Not implemented', [
       ['Mixture of experts', '—'],
-      ['Distillation', '—'],
     ]],
   ];
   box.innerHTML = sections
@@ -2970,12 +2971,22 @@ $('train-btn').addEventListener('click', async () => {
     }
 
     if (trainingBackendPref === 'remote') {
+      if ($('distill-teacher').value) {
+        showError('Distillation trains on this machine only. Set Teacher to None or train locally.');
+        return;
+      }
       await startRemoteTraining(readTrainingSettings());
       runningRemotely = true;
       $('train-stats').textContent = 'Started on the remote GPU…';
       return;
     }
 
+    try {
+      await applyTeacher();
+    } catch (error) {
+      showError(error);
+      return;
+    }
     activeTrainingCall = call('train', readTrainingSettings(), [], 0);
     const result = await activeTrainingCall;
 
@@ -3291,6 +3302,7 @@ async function snapshotProjectBlob() {
       remoteServerConfig: await db.getRemoteServerConfig(),
       inferenceOptions: await db.getInferenceOptions(),
       importOptions: await db.getImportOptions(),
+      distillOptions: await db.getDistillOptions(),
     },
   });
   console.info(
@@ -3471,6 +3483,7 @@ async function applyProjectBuffer(buffer, label) {
     if (settings.remoteServerConfig) await db.putRemoteServerConfig(settings.remoteServerConfig);
     if (settings.inferenceOptions) await db.putInferenceOptions(settings.inferenceOptions);
     if (settings.importOptions) await db.putImportOptions(settings.importOptions);
+    if (settings.distillOptions) await db.putDistillOptions(settings.distillOptions);
 
     // Before the corpus gets rebuilt, not after: syncAllSources (called
     // below, both directly and inside restoreModel-shaped paths) reads
@@ -3561,7 +3574,55 @@ function libraryDefaultName() {
   return `${autosaveBaseName()}-step${stepPart}`;
 }
 
+/// The Settings tab's Teacher choices: None, and every Library entry.
+/// A choice that no longer exists falls back to None.
+async function renderDistillTeachers() {
+  const entries = await db.listLibrary();
+  const select = $('distill-teacher');
+  const chosen = select.value;
+  select.replaceChildren(new Option('None', ''));
+  for (const entry of entries) {
+    select.append(new Option(`${entry.name} (${formatCount(entry.params)} params)`, entry.id));
+  }
+  select.value = entries.some((entry) => entry.id === chosen) ? chosen : '';
+  renderArchitecture();
+}
+
+function readDistillOptions() {
+  return {
+    teacherId: $('distill-teacher').value,
+    weight: Number($('distill-weight').value),
+    temperature: Number($('distill-temperature').value),
+  };
+}
+for (const id of ['distill-teacher', 'distill-weight', 'distill-temperature']) {
+  $(id).addEventListener('change', () => {
+    renderArchitecture();
+    return withNotice('Saving setting', 'Setting saved', () => db.putDistillOptions(readDistillOptions()));
+  });
+}
+
+/// Hands the chosen teacher to the model, or removes it, before a run
+/// starts. The teacher is a Library entry's own checkpoint.
+async function applyTeacher() {
+  const options = readDistillOptions();
+  if (!options.teacherId) {
+    await call('clear-teacher');
+    return;
+  }
+  const entry = await db.getLibraryEntry(options.teacherId);
+  if (!entry) throw new Error('The chosen teacher is no longer in the Library.');
+  const { checkpointBytes } = project.parseProjectFile(await entry.blob.arrayBuffer());
+  if (!checkpointBytes) throw new Error('The chosen teacher has no trained model in it.');
+  await call(
+    'set-teacher',
+    { bytes: checkpointBytes, alpha: options.weight, temperature: options.temperature },
+    [checkpointBytes],
+  );
+}
+
 async function renderLibrary() {
+  await renderDistillTeachers();
   const entries = await db.listLibrary();
   const list = $('library-list');
   if (entries.length === 0) {
@@ -3851,6 +3912,7 @@ async function buildProjectBlob(checkpointBytes, optimizerBytes) {
       remoteServerConfig: await db.getRemoteServerConfig(),
       inferenceOptions: await db.getInferenceOptions(),
       importOptions: await db.getImportOptions(),
+      distillOptions: await db.getDistillOptions(),
     },
   });
 }
@@ -4379,6 +4441,18 @@ async function applyLoadedSettings() {
     }
   } catch (error) {
     console.warn('[scriptonait] could not read training-plan settings', error);
+  }
+  try {
+    const distillOptions = await db.getDistillOptions();
+    await renderDistillTeachers();
+    if (distillOptions) {
+      if (distillOptions.weight >= 0) $('distill-weight').value = String(distillOptions.weight);
+      if (distillOptions.temperature > 0) $('distill-temperature').value = String(distillOptions.temperature);
+      // Only a teacher still in the Library can be chosen.
+      $('distill-teacher').value = distillOptions.teacherId || '';
+    }
+  } catch (error) {
+    console.warn('[scriptonait] could not read distillation settings', error);
   }
   try {
     const importOptions = await db.getImportOptions();

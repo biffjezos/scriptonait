@@ -116,6 +116,7 @@ impl WasmLLM {
             model: Some(model),
             trainer: None,
             uploaded_at_step: step,
+            teacher_update: None,
             summary: summary.clone(),
             is_software,
         });

@@ -465,6 +465,28 @@
           </div>
         </details>
 
+        <details class="advanced card mb-3" id="distill-panel" open>
+          <summary class="card-header">Distillation</summary>
+          <div class="card-body">
+            <div class="settings-grid row g-3">
+              <div class="col-sm-6 col-md-4">
+                <label class="form-label" for="distill-teacher">Teacher</label>
+                <select id="distill-teacher" class="form-select">
+                  <option value="" selected>None</option>
+                </select>
+              </div>
+              <div class="col-sm-6 col-md-4">
+                <label class="form-label" for="distill-weight">Teacher weight</label>
+                <input type="number" id="distill-weight" class="form-control" value="0.5" min="0" max="1" step="0.05" />
+              </div>
+              <div class="col-sm-6 col-md-4">
+                <label class="form-label" for="distill-temperature">Temperature</label>
+                <input type="number" id="distill-temperature" class="form-control" value="2" min="0.1" step="0.1" />
+              </div>
+            </div>
+          </div>
+        </details>
+
         <details class="advanced card mb-3" open>
           <summary class="card-header">Auto-save</summary>
           <div class="card-body">

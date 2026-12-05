@@ -142,6 +142,39 @@ impl GpuTrainer {
         self.dispatch_reduce(chunks, ctx, &self.scratch.loss_rows, t, 0, false);
     }
 
+    /// The distillation loss: the same dispatch as `encode_loss`, reading
+    /// a frozen teacher's logits for the same tokens as well.
+    pub(super) fn encode_distill_loss(
+        &self,
+        chunks: &mut Chunks,
+        ctx: &GpuContext,
+        teacher_logits: &wgpu::Buffer,
+        alpha: f32,
+        temperature: f32,
+    ) {
+        let t = self.t_len;
+        let params = ctx.params.alloc(
+            &ctx.device,
+            &ctx.queue,
+            P4 {
+                a: t as u32,
+                b: self.config.vocab_size() as u32,
+                c: alpha.to_bits(),
+                d: temperature.to_bits(),
+            },
+        );
+        let entries = [
+            wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: self.scratch.logits.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: teacher_logits.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 3, resource: self.scratch.targets.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 4, resource: self.scratch.d_logits.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 5, resource: self.scratch.loss_rows.as_entire_binding() },
+        ];
+        dispatch(chunks.enc(), ctx, &ctx.pipelines.distill_loss, &entries, (t as u32, 1, 1));
+        self.dispatch_reduce(chunks, ctx, &self.scratch.loss_rows, t, 0, false);
+    }
+
     /// Groups this sequence's token positions by token id and uploads the
     /// result for the embedding scatter. Returns how many distinct ids
     /// there are, which is the scatter's dispatch width.

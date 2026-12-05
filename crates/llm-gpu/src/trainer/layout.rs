@@ -95,6 +95,22 @@ impl ParamSet {
         Self { slots }
     }
 
+    /// One float per tensor, for a trainer that only ever runs forward
+    /// (a distillation teacher): it never touches gradients or Adam
+    /// moments, so it should not pay three more copies of its weights
+    /// for them.
+    pub(super) fn placeholder(ctx: &GpuContext, config: &ModelConfig) -> Self {
+        let slots = Self::shapes(config)
+            .into_iter()
+            .map(|(label, _, decay)| TensorSlot {
+                buffer: buffers::storage_f32(&ctx.device, label, 1, true),
+                len: 1,
+                decay,
+            })
+            .collect();
+        Self { slots }
+    }
+
     pub(super) fn from_weights(ctx: &GpuContext, weights: &ModelWeights) -> Self {
         let mut slots = Vec::new();
         let mut push = |label: &str, data: &[f32], decay: bool| {

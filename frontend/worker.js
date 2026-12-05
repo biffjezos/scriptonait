@@ -1930,6 +1930,19 @@ const handlers = {
     return { bytes: bytes.buffer, byteLength: bytes.length };
   },
 
+  /// Distill from the model in these checkpoint bytes from the next
+  /// step on. The wasm side refuses a teacher with another vocabulary
+  /// or a shorter context, with a message the page shows as is.
+  async 'set-teacher'({ bytes, alpha, temperature }) {
+    const params = llm.set_teacher(new Uint8Array(bytes), alpha, temperature);
+    return { params };
+  },
+
+  async 'clear-teacher'() {
+    llm.clear_teacher();
+    return { cleared: true };
+  },
+
   async 'import-optimizer'({ bytes }) {
     await llm.import_optimizer(new Uint8Array(bytes));
     return { restored: true };

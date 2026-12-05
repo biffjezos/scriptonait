@@ -13,10 +13,64 @@ use llm_core::rng::Rng;
 use llm_core::train::{ScheduleKind, TrainConfig};
 
 use crate::dto::{json_batch_draws, StepReport};
-use crate::{js_err, WasmLLM};
+use crate::{js_err, TeacherSpec, WasmLLM};
 
 #[wasm_bindgen]
 impl WasmLLM {
+    /// Distill from the model in `checkpoint` as well as the real next
+    /// token, from the next training step on: the loss becomes
+    /// `(1 - alpha) * cross-entropy + alpha * temperature^2 * KL(teacher
+    /// || student)`. The teacher is frozen. It must use the student's
+    /// own tokenizer, because the two read the same token ids, and its
+    /// context must cover the student's. Its depth and width are its own.
+    ///
+    /// Returns the teacher's parameter count. Takes effect when the next
+    /// step starts, and needs no GPU guard: it only records the request.
+    pub fn set_teacher(&self, checkpoint: &[u8], alpha: f32, temperature: f32) -> Result<f64, JsValue> {
+        let teacher = llm_core::checkpoint::Checkpoint::from_bytes(checkpoint).map_err(js_err)?;
+        if !(0.0..=1.0).contains(&alpha) {
+            return Err(js_err(format!("teacher weight {alpha} is outside 0 to 1")));
+        }
+        if !(temperature > 0.0) {
+            return Err(js_err(format!("temperature {temperature} must be above 0")));
+        }
+        let inner = &mut *self.0.borrow_mut();
+        if teacher.tokenizer.to_bytes() != inner.corpus.tokenizer().to_bytes() {
+            return Err(js_err(
+                "the teacher was trained with a different vocabulary, so its token ids mean something else",
+            ));
+        }
+        if teacher.config.context_len < inner.config.context_len {
+            return Err(js_err(format!(
+                "the teacher reads {} tokens at most, fewer than this model's {}",
+                teacher.config.context_len, inner.config.context_len
+            )));
+        }
+        if !llm_gpu::supports_training(&teacher.config) {
+            return Err(js_err("the teacher's shape is not one the GPU kernels handle"));
+        }
+        let gpu = inner
+            .gpu
+            .as_mut()
+            .ok_or_else(|| js_err("distillation needs WebGPU, and this browser did not give us a device"))?;
+        let params = teacher.weights.param_count() as f64;
+        gpu.teacher_update = Some(Some(TeacherSpec {
+            config: teacher.config,
+            weights: teacher.weights,
+            alpha,
+            temperature,
+        }));
+        Ok(params)
+    }
+
+    /// Go back to training on the real next token alone, from the next
+    /// step on.
+    pub fn clear_teacher(&self) {
+        if let Some(gpu) = self.0.borrow_mut().gpu.as_mut() {
+            gpu.teacher_update = Some(None);
+        }
+    }
+
     /// One training step over the current sources, on the GPU.
     pub async fn train_step(&self, batch_size: u32) -> Result<Option<StepReport>, JsValue> {
         self.acquire()?;
@@ -289,10 +343,10 @@ impl WasmLLM {
         // panic the moment the page called any other method while the GPU
         // was still working — and the page does exactly that, because the
         // Stop button has to be answered mid-step.
-        let (ctx, mut trainer) = {
+        let (ctx, mut trainer, teacher_update) = {
             let inner = &mut *self.0.borrow_mut();
             let gpu = inner.gpu.as_mut().expect("checked above");
-            (Rc::clone(&gpu.ctx), gpu.trainer.take())
+            (Rc::clone(&gpu.ctx), gpu.trainer.take(), gpu.teacher_update.take())
         };
         if trainer.is_none() {
             let weights = self.0.borrow().weights.clone();
@@ -302,6 +356,26 @@ impl WasmLLM {
             }
         }
         let mut trainer = trainer.expect("created above");
+        // A teacher change waits for here because the trainer does not
+        // exist before the first step. The trainer goes back first if
+        // it is refused, so a bad teacher cannot cost the run its
+        // trainer state.
+        let applied = match teacher_update {
+            None => Ok(()),
+            Some(None) => {
+                trainer.clear_teacher();
+                Ok(())
+            }
+            Some(Some(spec)) => {
+                trainer.set_teacher(&ctx, &spec.config, &spec.weights, spec.alpha, spec.temperature)
+            }
+        };
+        if let Err(err) = applied {
+            if let Some(gpu) = self.0.borrow_mut().gpu.as_mut() {
+                gpu.trainer = Some(trainer);
+            }
+            return Err(js_err(err));
+        }
         trainer.set_dispatches_per_submit(self.0.borrow().dispatches_per_submit);
         let result = trainer
             .train_step(
