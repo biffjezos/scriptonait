@@ -1938,6 +1938,13 @@ const handlers = {
     return { params };
   },
 
+  /// The distillation kernel against the CPU over one sequence, for a
+  /// machine with a real GPU to check it. Needs a run started with a
+  /// teacher selected. Console use: nothing in the page calls it.
+  async 'debug-compare-distill'({ tokens, targets }) {
+    return JSON.parse(await llm.debug_compare_distill(tokens, targets));
+  },
+
   async 'clear-teacher'() {
     llm.clear_teacher();
     return { cleared: true };

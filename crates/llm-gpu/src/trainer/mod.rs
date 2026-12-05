@@ -90,6 +90,8 @@ pub struct GpuTrainer {
     /// one submission produced on a small GPU.
     dispatches_per_submit: u32,
     teacher: Option<Box<Teacher>>,
+    /// A distillation teacher: holds one copy of its parameters, not four.
+    forward_only: bool,
 }
 
 /// What one step did, mirroring `llm_core::train::StepReport`, plus what
@@ -196,8 +198,10 @@ impl GpuTrainer {
             final_normed: s("final_normed", t_len * h),
             final_inv_rms: s("final_inv_rms", t_len),
             logits: buffers::storage_f32(dev, "logits", t_len * vocab, true),
-            d_logits: s("d_logits", t_len * vocab),
-            loss_rows: s("loss_rows", t_len),
+            // Readable: `debug_compare_distill` reads both back to check the
+            // distillation kernel against the CPU.
+            d_logits: buffers::storage_f32(dev, "d_logits", t_len * vocab, true),
+            loss_rows: buffers::storage_f32(dev, "loss_rows", t_len, true),
             d_hidden: s("d_hidden", t_len * h),
             d_a: s("d_a", t_len * h),
             d_b: s("d_b", t_len * h),
@@ -242,6 +246,7 @@ impl GpuTrainer {
             step: 0,
             dispatches_per_submit: DEFAULT_DISPATCHES_PER_SUBMIT,
             teacher: None,
+            forward_only,
         })
     }
 
@@ -305,7 +310,8 @@ impl GpuTrainer {
 
     /// Bytes this trainer holds in GPU memory: four copies of every
     /// parameter (weights, gradients, both Adam moments), the per-layer
-    /// activation cache, and the scratch. Logged at startup, because on
+    /// activation cache, and the scratch — plus the teacher's, when
+    /// there is one (a teacher keeps one copy of its parameters). Logged at startup, because on
     /// an integrated GPU the difference between "fits" and "spills to
     /// system memory" is the difference between fast and not.
     pub fn allocated_bytes(&self) -> u64 {
@@ -324,7 +330,9 @@ impl GpuTrainer {
             + c.num_heads * t * band
             + 4 * t * c.ffn_dim()
             + 3 * t;
-        ((4 * params + c.num_layers * per_layer + scratch) * std::mem::size_of::<f32>()) as u64
+        let copies = if self.forward_only { 1 } else { 4 };
+        let own = ((copies * params + c.num_layers * per_layer + scratch) * std::mem::size_of::<f32>()) as u64;
+        own + self.teacher.as_ref().map_or(0, |t| t.model.allocated_bytes())
     }
 
     /// One training step over a batch: `inputs`/`targets` are

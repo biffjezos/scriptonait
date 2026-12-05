@@ -95,6 +95,17 @@ impl WasmLLM {
         self.release();
         result
     }
+
+    /// The distillation kernel against the CPU, over one sequence: JSON
+    /// `{"gradient": largest difference, "loss": difference}`. Like
+    /// `debug_compare_forward`, nothing calls it in normal use. Needs a
+    /// run started with a teacher selected.
+    pub async fn debug_compare_distill(&self, tokens: Vec<u32>, targets: Vec<u32>) -> Result<String, JsValue> {
+        self.acquire()?;
+        let result = self.debug_compare_distill_inner(tokens, targets).await;
+        self.release();
+        result
+    }
 }
 
 impl WasmLLM {
@@ -160,6 +171,26 @@ impl WasmLLM {
             gpu.uploaded_at_step = step;
         }
         Ok(())
+    }
+
+    async fn debug_compare_distill_inner(&self, tokens: Vec<u32>, targets: Vec<u32>) -> Result<String, JsValue> {
+        let (ctx, trainer) = {
+            let inner = &mut *self.0.borrow_mut();
+            let Some(gpu) = inner.gpu.as_mut() else {
+                return Err(js_err("no GPU device"));
+            };
+            (Rc::clone(&gpu.ctx), gpu.trainer.take())
+        };
+        let Some(mut trainer) = trainer else {
+            return Err(js_err("no training state on the GPU yet - run a step first"));
+        };
+        let result = trainer.debug_compare_distill(&ctx, &tokens, &targets).await;
+        let inner = &mut *self.0.borrow_mut();
+        if let Some(gpu) = inner.gpu.as_mut() {
+            gpu.trainer = Some(trainer);
+        }
+        let (gradient, loss) = result.map_err(js_err)?;
+        Ok(format!("{{\"gradient\":{gradient},\"loss\":{loss}}}"))
     }
 
     async fn debug_compare_forward_inner(&self, tokens: Vec<u32>) -> Result<f32, JsValue> {

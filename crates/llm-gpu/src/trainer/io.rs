@@ -174,6 +174,66 @@ impl GpuTrainer {
             .fold(0.0f32, f32::max))
     }
 
+    /// The distillation kernel against the CPU: both models' logits for
+    /// these tokens are read back, `llm_core::ops::distill_loss` is run
+    /// on them, and the GPU kernel's loss and gradient are compared with
+    /// its. Returns `(largest gradient difference, loss difference)`;
+    /// float rounding lands near `1e-4`, anything much larger means the
+    /// kernel is wrong. Needs a teacher already applied (a step with one
+    /// selected has run) and the sequence length this trainer trains at.
+    pub async fn debug_compare_distill(
+        &mut self,
+        ctx: &GpuContext,
+        tokens: &[u32],
+        targets: &[u32],
+    ) -> Result<(f32, f32), String> {
+        let t = self.t_len;
+        if tokens.len() != t || targets.len() != t {
+            return Err(format!("compare needs exactly {t} tokens and {t} targets"));
+        }
+        let Some(teacher) = self.teacher.as_ref() else {
+            return Err("no teacher on the GPU yet - start a run with a teacher selected first".to_string());
+        };
+        let (alpha, temperature) = (teacher.alpha, teacher.temperature);
+        ctx.params.reset();
+        ctx.dispatch_count.set(0);
+        crate::buffers::write_u32(&ctx.queue, &self.scratch.tokens, tokens);
+        crate::buffers::write_u32(&ctx.queue, &self.scratch.targets, targets);
+        crate::buffers::write_u32(&ctx.queue, &teacher.model.scratch.tokens, tokens);
+        let mut chunks = super::dispatch::Chunks::new(ctx, self.dispatches_per_submit);
+        self.encode_forward(&mut chunks, ctx, &self.config.layer_layout(None));
+        teacher.model.encode_forward(&mut chunks, ctx, &teacher.model.config.layer_layout(None));
+        self.dispatch_zero(&mut chunks, ctx, &self.scratch.stats, 1);
+        self.encode_distill_loss(&mut chunks, ctx, &teacher.model.scratch.logits, alpha, temperature);
+        chunks.flush();
+
+        let vocab = self.config.vocab_size();
+        let read = |buffer: &wgpu::Buffer, len: usize| {
+            crate::buffers::read_f32(&ctx.device, &ctx.queue, buffer, len)
+        };
+        let student_logits = read(&self.scratch.logits, t * vocab).await?;
+        let teacher_logits = read(&teacher.model.scratch.logits, t * vocab).await?;
+        let gpu_grad = read(&self.scratch.d_logits, t * vocab).await?;
+        let gpu_rows = read(&self.scratch.loss_rows, t).await?;
+
+        let (cpu_loss, cpu_grad) = llm_core::ops::distill_loss(
+            &student_logits,
+            &teacher_logits,
+            targets,
+            t,
+            vocab,
+            alpha,
+            temperature,
+        );
+        let gpu_loss = gpu_rows.iter().sum::<f32>() / t as f32;
+        let grad_diff = cpu_grad
+            .iter()
+            .zip(&gpu_grad)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        Ok((grad_diff, (cpu_loss - gpu_loss).abs()))
+    }
+
     /// Loss on a batch the model is not trained on: forward pass and
     /// cross-entropy, no backward pass and no optimizer step, so nothing
     /// about the model changes.
