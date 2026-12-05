@@ -143,7 +143,10 @@ export class RemoteBackend extends Backend {
   /// pressed) and `payload.sources` the corpus snapshot, both uploaded
   /// once here — see the module doc on why this is job-based.
   async startTraining(payload) {
-    const { checkpointBase64, sources = [], batchSize, peakLearningRate, maxSteps, autosaveFrequencySteps } = payload;
+    const {
+      checkpointBase64, sources = [], batchSize, peakLearningRate, maxSteps, autosaveFrequencySteps,
+      learnVocabulary = false, vocabSize = 0,
+    } = payload;
     this.syncEveryStep = Math.max(1, Number(autosaveFrequencySteps) || 1000);
     this.lastSyncStep = 0;
     this.smoothedLoss = null;
@@ -157,6 +160,14 @@ export class RemoteBackend extends Backend {
     try {
       for (const piece of splitSources(sources, SOURCE_UPLOAD_CHARS)) {
         await this.postJson(`/session/${this.sessionId}/sources`, { sources: piece });
+      }
+      // A new model has only the byte-level vocabulary. The server learns a
+      // real one from the corpus it was just sent, rebuilds the model, and
+      // sends it back so this page's copy has the same vocabulary.
+      if (learnVocabulary) {
+        const learned = await this.postJson(`/session/${this.sessionId}/vocabulary`, { vocab_size: vocabSize });
+        console.info('[scriptonait] vocabulary learned on the server', learned);
+        await this.syncCheckpoint(this.sessionId, 0);
       }
       // A batch size of 0 asks the server to measure its own device and
       // choose; anything else is the one the page was given.

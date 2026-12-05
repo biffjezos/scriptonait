@@ -123,7 +123,7 @@ const REMOTE_AUTO_LR_TRAINED = 5e-5;
 /// own caller has already ensured a local model exists (Train creates
 /// one first if there wasn't one), carrying the already-learned
 /// vocabulary the remote session has to match.
-async function startRemoteTraining(settings) {
+async function startRemoteTraining(settings, { learnVocabulary = false } = {}) {
   // No time limit: the worker answers requests in order, and with a large
   // corpus it can still be taking in sources when this one arrives.
   const { bytes } = await call('export-checkpoint', {}, [], 0);
@@ -142,11 +142,15 @@ async function startRemoteTraining(settings) {
   // Auto batch size: 0 asks the server to measure its own device after the
   // corpus is uploaded; a typed one is used as it is.
   const typedBatch = Number($('train-batch').value) > 0;
-  if (!typedBatch) $('train-stats').textContent = 'Uploading the corpus, then measuring the server…';
+  $('train-stats').textContent = learnVocabulary
+    ? 'Uploading the corpus, then learning the vocabulary on the server…'
+    : 'Uploading the corpus…';
   return trainCall('train', {
     checkpointBase64,
     sources: remoteSourcesPayload(),
     batchSize: typedBatch ? settings.batchSize : 0,
+    learnVocabulary,
+    vocabSize: chosenVocabSize(),
     peakLearningRate,
     maxSteps: settings.maxSteps,
     autosaveFrequencySteps: settings.autosaveFrequencySteps,
@@ -2416,6 +2420,9 @@ onStream('remote-checkpoint', async ({ step, bytes }) => {
   try {
     const info = await call('import-checkpoint', { bytes });
     if (info && !info.error) renderModel(info);
+    // The model just took the vocabulary the server learned, which is the
+    // first this page's corpus can be tokenized with.
+    if (step === 0 && sources.length) syncAllSources().catch(() => {});
   } catch (error) {
     console.warn('[scriptonait] could not load a synced remote checkpoint locally', error);
   }
@@ -3103,6 +3110,7 @@ $('train-btn').addEventListener('click', async () => {
   $('train-stats').textContent = 'Starting…';
 
   let runningRemotely = false;
+  let learnRemoteVocabulary = false;
   try {
     // One button, two jobs. With no model, make one first — nobody
     // should have to know that "create an untrained model" is a separate
@@ -3122,17 +3130,23 @@ $('train-btn').addEventListener('click', async () => {
           seed: Math.floor(Math.random() * 1e9),
         }),
       );
-      await syncAllSources();
-      // Learn the vocabulary from the text now, while the model is still
-      // untrained: one token per byte costs about four times the tokens,
-      // and therefore four times the training time, for the same text.
-      // The embedding table is one row per token, so this has to happen
-      // before training starts, and it rebuilds the model.
-      $('train-stats').textContent = 'Learning a vocabulary from your text…';
-      // The Vocabulary control in Model Shape owns the size; 0 is the
-      // size computed from this shape and the corpus.
-      const learned = await call('learn-vocabulary', { vocabSize: chosenVocabSize() }, [], 0);
-      if (learned && learned.model) renderModel(learned.model);
+      if (trainingBackendPref === 'remote') {
+        // The server learns the vocabulary, from the corpus it is sent, and
+        // returns the rebuilt model. Nothing is tokenized on this machine.
+        learnRemoteVocabulary = true;
+      } else {
+        await syncAllSources();
+        // Learn the vocabulary from the text now, while the model is still
+        // untrained: one token per byte costs about four times the tokens,
+        // and therefore four times the training time, for the same text.
+        // The embedding table is one row per token, so this has to happen
+        // before training starts, and it rebuilds the model.
+        $('train-stats').textContent = 'Learning a vocabulary from your text…';
+        // The Vocabulary control in Model Shape owns the size; 0 is the
+        // size computed from this shape and the corpus.
+        const learned = await call('learn-vocabulary', { vocabSize: chosenVocabSize() }, [], 0);
+        if (learned && learned.model) renderModel(learned.model);
+      }
     }
 
     // Measure the machine once, before the first run on it. The
@@ -3157,7 +3171,7 @@ $('train-btn').addEventListener('click', async () => {
         showError('Distillation trains on this machine only. Set Teacher to None or train locally.');
         return;
       }
-      await startRemoteTraining(readTrainingSettings());
+      await startRemoteTraining(readTrainingSettings(), { learnVocabulary: learnRemoteVocabulary });
       runningRemotely = true;
       $('train-stats').textContent = 'Started on the remote GPU…';
       return;

@@ -141,6 +141,12 @@ enum Command {
         sources: Vec<SourceSpec>,
         reply: oneshot::Sender<Result<usize, String>>,
     },
+    LearnVocabulary {
+        session_id: SessionId,
+        /// 0 asks for the size computed from the model's shape and the corpus.
+        vocab_size: usize,
+        reply: oneshot::Sender<Result<(usize, f64), String>>,
+    },
     Benchmark {
         session_id: SessionId,
         ceiling_ms: f64,
@@ -190,6 +196,9 @@ fn reject_busy(cmd: Command) {
         Command::AddSources { reply, .. } => {
             let _ = reply.send(Err(busy));
         }
+        Command::LearnVocabulary { reply, .. } => {
+            let _ = reply.send(Err(busy));
+        }
         Command::Benchmark { reply, .. } => {
             let _ = reply.send(Err(busy));
         }
@@ -234,6 +243,12 @@ impl GpuActorHandle {
 
     pub async fn add_sources(&self, session_id: SessionId, sources: Vec<SourceSpec>) -> Result<usize, String> {
         self.call(|reply| Command::AddSources { session_id, sources, reply }).await?
+    }
+
+    /// Learn a vocabulary from the session's corpus and rebuild its (untrained)
+    /// model around it. Returns the vocabulary size and parameter count.
+    pub async fn learn_vocabulary(&self, session_id: SessionId, vocab_size: usize) -> Result<(usize, f64), String> {
+        self.call(|reply| Command::LearnVocabulary { session_id, vocab_size, reply }).await?
     }
 
     pub async fn benchmark(&self, session_id: SessionId, ceiling_ms: f64) -> Result<BenchmarkResult, String> {
@@ -355,6 +370,37 @@ fn handle(
                 session.corpus.upsert(&source.id, &source.text, source.is_html);
             }
             let _ = reply.send(Ok(session.corpus.num_sources()));
+        }
+
+        Command::LearnVocabulary { session_id, vocab_size, reply } => {
+            let Some(session) = sessions.get_mut(&session_id) else {
+                let _ = reply.send(Err(format!("no session {session_id}")));
+                return;
+            };
+            // A trained model's weights are indexed by the vocabulary that
+            // trained them.
+            if session.step > 0 {
+                let _ = reply.send(Err("this model is already trained; its vocabulary cannot change".to_string()));
+                return;
+            }
+            let target = if vocab_size > 0 {
+                vocab_size.clamp(llm_core::config::MIN_VOCAB_SIZE, llm_core::config::MAX_VOCAB_SIZE)
+            } else {
+                session.config.auto_vocab_size(session.corpus.cleaned_chars())
+            };
+            let Some(size) = session.corpus.learn_vocabulary_exact(target) else {
+                let _ = reply.send(Err("there is no text to learn a vocabulary from".to_string()));
+                return;
+            };
+            session.config.vocab_size = size;
+            // A fresh random start for the new embedding table.
+            let seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(1);
+            session.weights = ModelWeights::init(&session.config, seed);
+            session.trainer = None;
+            let _ = reply.send(Ok((size, session.config.param_count() as f64)));
         }
 
         Command::Benchmark { session_id, ceiling_ms, reply } => {

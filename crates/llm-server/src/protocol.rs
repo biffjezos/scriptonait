@@ -59,6 +59,19 @@ pub struct AddSourcesRequest {
     pub sources: Vec<SourceUpload>,
 }
 
+/// `vocab_size` 0 means: compute it from the model's shape and the corpus.
+#[derive(Deserialize)]
+pub struct LearnVocabularyRequest {
+    #[serde(default)]
+    pub vocab_size: usize,
+}
+
+#[derive(Serialize)]
+pub struct LearnVocabularyResponse {
+    pub vocab_size: usize,
+    pub params: f64,
+}
+
 #[derive(Serialize)]
 pub struct BenchmarkRowOut {
     pub batch_size: usize,

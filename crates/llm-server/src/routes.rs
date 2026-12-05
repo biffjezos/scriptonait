@@ -21,7 +21,7 @@ use llm_core::tokenizer::Tokenizer;
 use crate::auth;
 use crate::gpu_actor::{self, TrainSettings};
 use crate::protocol::{
-    AddSourcesRequest, AddSourcesResponse, BenchmarkResponse, BenchmarkRowOut, CreateSessionRequest, CreateSessionResponse, ErrorResponse, HealthResponse, TrainStartRequest,
+    AddSourcesRequest, AddSourcesResponse, LearnVocabularyRequest, LearnVocabularyResponse, BenchmarkResponse, BenchmarkRowOut, CreateSessionRequest, CreateSessionResponse, ErrorResponse, HealthResponse, TrainStartRequest,
 };
 use crate::state::AppState;
 
@@ -30,6 +30,7 @@ pub fn router(state: AppState) -> Router {
         .route("/session", post(create_session))
         .route("/session/:id", delete(delete_session))
         .route("/session/:id/sources", post(add_sources))
+        .route("/session/:id/vocabulary", post(learn_vocabulary))
         .route("/session/:id/benchmark", post(benchmark))
         .route("/session/:id/train/start", post(start_training))
         .route("/session/:id/train/stop", post(stop_training))
@@ -139,6 +140,19 @@ async fn add_sources(
         .collect();
     match state.gpu.add_sources(id, sources).await {
         Ok(count) => Json(AddSourcesResponse { sources: count }).into_response(),
+        Err(err) => error_response(StatusCode::CONFLICT, err),
+    }
+}
+
+/// Learn a vocabulary from the uploaded corpus, on this machine, and
+/// rebuild the session's untrained model around it.
+async fn learn_vocabulary(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<LearnVocabularyRequest>,
+) -> Response {
+    match state.gpu.learn_vocabulary(id, req.vocab_size).await {
+        Ok((vocab_size, params)) => Json(LearnVocabularyResponse { vocab_size, params }).into_response(),
         Err(err) => error_response(StatusCode::CONFLICT, err),
     }
 }
