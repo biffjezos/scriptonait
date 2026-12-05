@@ -52,6 +52,18 @@ pub struct CreateSessionRequest {
     pub sources: Vec<SourceUpload>,
 }
 
+/// More sources for a session that already exists: a corpus too big for
+/// one request goes up in pieces, each of these, before training starts.
+#[derive(Deserialize)]
+pub struct AddSourcesRequest {
+    pub sources: Vec<SourceUpload>,
+}
+
+#[derive(Serialize)]
+pub struct AddSourcesResponse {
+    pub sources: usize,
+}
+
 #[derive(Serialize)]
 pub struct CreateSessionResponse {
     #[serde(rename = "sessionId")]

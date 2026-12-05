@@ -21,7 +21,7 @@ use llm_core::tokenizer::Tokenizer;
 use crate::auth;
 use crate::gpu_actor::{self, TrainSettings};
 use crate::protocol::{
-    CreateSessionRequest, CreateSessionResponse, ErrorResponse, HealthResponse, TrainStartRequest,
+    AddSourcesRequest, AddSourcesResponse, CreateSessionRequest, CreateSessionResponse, ErrorResponse, HealthResponse, TrainStartRequest,
 };
 use crate::state::AppState;
 
@@ -29,6 +29,7 @@ pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/session", post(create_session))
         .route("/session/:id", delete(delete_session))
+        .route("/session/:id/sources", post(add_sources))
         .route("/session/:id/train/start", post(start_training))
         .route("/session/:id/train/stop", post(stop_training))
         .route("/session/:id/train/events", get(train_events))
@@ -122,6 +123,22 @@ async fn delete_session(State(state): State<AppState>, Path(id): Path<String>) -
     match state.gpu.delete_session(id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => error_response(StatusCode::SERVICE_UNAVAILABLE, err),
+    }
+}
+
+async fn add_sources(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<AddSourcesRequest>,
+) -> Response {
+    let sources = req
+        .sources
+        .into_iter()
+        .map(|s| gpu_actor::SourceSpec { id: s.id, text: s.text, is_html: s.is_html })
+        .collect();
+    match state.gpu.add_sources(id, sources).await {
+        Ok(count) => Json(AddSourcesResponse { sources: count }).into_response(),
+        Err(err) => error_response(StatusCode::CONFLICT, err),
     }
 }
 

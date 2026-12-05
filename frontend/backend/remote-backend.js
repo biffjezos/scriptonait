@@ -19,6 +19,31 @@ import { Backend } from './backend.js';
 /// headers), so the SSE stream is read by hand: a plain `fetch` whose
 /// body is a `ReadableStream`, split on blank lines the way the
 /// text/event-stream format itself delimits events.
+/// Characters of source text in one upload request. The server accepts
+/// 64 MiB a request; this stays far below that, and below what a proxy
+/// in between is likely to allow.
+const SOURCE_UPLOAD_CHARS = 8_000_000;
+
+/// `sources` cut into groups of about `limit` characters, in order. A
+/// source larger than `limit` is a group of its own.
+function splitSources(sources, limit) {
+  const groups = [];
+  let group = [];
+  let size = 0;
+  for (const source of sources) {
+    const length = source.text.length;
+    if (group.length && size + length > limit) {
+      groups.push(group);
+      group = [];
+      size = 0;
+    }
+    group.push(source);
+    size += length;
+  }
+  if (group.length) groups.push(group);
+  return groups;
+}
+
 export class RemoteBackend extends Backend {
   constructor({ baseUrl, token, onFatalError } = {}) {
     super();
@@ -122,12 +147,17 @@ export class RemoteBackend extends Backend {
     this.syncEveryStep = Math.max(1, Number(autosaveFrequencySteps) || 1000);
     this.lastSyncStep = 0;
     this.smoothedLoss = null;
+    // The session is made from the checkpoint alone; the corpus follows
+    // in pieces, since a real one is far larger than one request may be.
     const created = await this.postJson('/session', {
       checkpoint_base64: checkpointBase64,
-      sources,
+      sources: [],
     });
     this.sessionId = created.sessionId;
     try {
+      for (const piece of splitSources(sources, SOURCE_UPLOAD_CHARS)) {
+        await this.postJson(`/session/${this.sessionId}/sources`, { sources: piece });
+      }
       await this.postJson(`/session/${this.sessionId}/train/start`, {
         batch_size: batchSize,
         peak_learning_rate: peakLearningRate,

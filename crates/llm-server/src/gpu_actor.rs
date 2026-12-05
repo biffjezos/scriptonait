@@ -122,6 +122,11 @@ enum Command {
         spec: SessionSpec,
         reply: oneshot::Sender<Result<SessionCreated, String>>,
     },
+    AddSources {
+        session_id: SessionId,
+        sources: Vec<SourceSpec>,
+        reply: oneshot::Sender<Result<usize, String>>,
+    },
     StartTraining {
         session_id: SessionId,
         settings: TrainSettings,
@@ -163,6 +168,9 @@ fn reject_busy(cmd: Command) {
         Command::CreateSession { reply, .. } => {
             let _ = reply.send(Err(busy));
         }
+        Command::AddSources { reply, .. } => {
+            let _ = reply.send(Err(busy));
+        }
         Command::StartTraining { reply, .. } => {
             let _ = reply.send(Err(busy));
         }
@@ -200,6 +208,10 @@ impl GpuActorHandle {
 
     pub async fn create_session(&self, spec: SessionSpec) -> Result<SessionCreated, String> {
         self.call(|reply| Command::CreateSession { spec, reply }).await?
+    }
+
+    pub async fn add_sources(&self, session_id: SessionId, sources: Vec<SourceSpec>) -> Result<usize, String> {
+        self.call(|reply| Command::AddSources { session_id, sources, reply }).await?
     }
 
     pub async fn start_training(&self, session_id: SessionId, settings: TrainSettings) -> Result<(), String> {
@@ -306,6 +318,17 @@ fn handle(
                 },
             );
             let _ = reply.send(Ok(SessionCreated { session_id: id, vocab_size, params }));
+        }
+
+        Command::AddSources { session_id, sources, reply } => {
+            let Some(session) = sessions.get_mut(&session_id) else {
+                let _ = reply.send(Err(format!("no session {session_id}")));
+                return;
+            };
+            for source in &sources {
+                session.corpus.upsert(&source.id, &source.text, source.is_html);
+            }
+            let _ = reply.send(Ok(session.corpus.num_sources()));
         }
 
         Command::GetCheckpoint { session_id, reply } => {
