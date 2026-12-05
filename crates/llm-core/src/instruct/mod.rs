@@ -34,7 +34,7 @@ mod parse;
 mod synthesize;
 
 pub use length_guard::{generate_response, LengthGuard, Response, ResponseSession};
-pub use synthesize::synthesize_examples;
+pub use synthesize::{request_for_text, synthesize_examples};
 
 use crate::tokenizer::{self, Tokenizer};
 

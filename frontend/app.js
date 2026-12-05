@@ -489,7 +489,11 @@ async function syncAllSources() {
   // reason `set-source-sample-count`/`set-window-progress` below exist.
   const openingRate = Number($('opening-rate').value);
   if (openingRate >= 0) {
-    trainCall('update-training-settings', { boundarySampleRate: openingRate / 100 }).catch(() => {});
+    trainCall('update-training-settings', {
+      boundarySampleRate: openingRate / 100,
+      instructionShareStart: Number($('instruction-share-start').value) / 100,
+      instructionShareEnd: Number($('instruction-share-end').value) / 100,
+    }).catch(() => {});
   }
   // Counted, because syncSource swallows its failures — it has to, since
   // one unreadable record must not stop the other sixty-five. But a
@@ -1393,6 +1397,14 @@ function updateSourceSummary(list, note = '') {
 
 /// Hand one source to the model. Best effort: with no model loaded this
 /// is expected to fail, and failing must not stop anything.
+/// What an instruction line says a source is about: its title and
+/// description when the list gave them, nothing otherwise.
+function instructionSubject(source) {
+  const meta = source.meta || {};
+  const parts = [meta.title, meta.description].filter(Boolean);
+  return parts.join(': ').replace(/[;\r\n]+/g, ',').slice(0, 200);
+}
+
 async function syncSource(source) {
   // No model means nothing to hand it to. This used to be attempted
   // anyway, so adding thirty files with no model logged thirty
@@ -1410,6 +1422,7 @@ async function syncSource(source) {
       id: source.id,
       text: trainingText(source),
       isHtml: source.kind === 'url',
+      subject: instructionSubject(source),
     });
     if (result && result.model) renderModel(result.model);
     // The corpus this source just joined is a fresh one — its own count
@@ -2766,6 +2779,8 @@ async function persistTrainingPlanSettings() {
     sampleToggle: $('sample-toggle').checked,
     sampleEvery: Number($('sample-every').value) || 0,
     boundarySampleRate: Number($('opening-rate').value) / 100,
+    instructionShareStart: Number($('instruction-share-start').value) / 100,
+    instructionShareEnd: Number($('instruction-share-end').value) / 100,
     metricsEvery: Number($('metrics-every').value) || 0,
     showTrainingWindow: $('show-training-window').value !== 'off',
     trainingWindowChars: Number($('training-window-chars').value) || 0,
@@ -2783,7 +2798,7 @@ async function persistTrainingPlanSettings() {
 }
 for (const id of [
   'train-mode', 'train-steps', 'train-effort', 'train-batch', 'train-lr', 'sample-toggle',
-  'sample-every', 'opening-rate', 'metrics-every', 'show-training-window', 'training-window-chars',
+  'sample-every', 'opening-rate', 'instruction-share-start', 'instruction-share-end', 'metrics-every', 'show-training-window', 'training-window-chars',
   'scheduler-mode', 'warmup-strategy', 'stable-phase', 'cooldown-shape', 'decay-start', 'plan-length',
 ]) {
   $(id).addEventListener('change', () =>
@@ -2848,6 +2863,8 @@ function readTrainingSettings() {
     decayStartAdaptive: $('decay-start').value === 'adaptive',
     planLengthAdaptive: $('plan-length').value === 'adaptive-extend',
     boundarySampleRate: Number($('opening-rate').value) / 100,
+    instructionShareStart: Number($('instruction-share-start').value) / 100,
+    instructionShareEnd: Number($('instruction-share-end').value) / 100,
     autosaveFrequencySteps: Math.max(1, Number($('autosave-frequency').value) || 1000),
     metricsEvery: Number($('metrics-every').value) || 0,
     // 0 turns sampling off; anything else is a step interval.
@@ -2882,6 +2899,7 @@ function pushLiveTrainingSettings() {
 }
 for (const id of [
   'train-mode', 'train-steps', 'train-effort', 'train-batch', 'train-lr', 'opening-rate',
+  'instruction-share-start', 'instruction-share-end',
   'sample-toggle', 'sample-every', 'metrics-every', 'autosave-frequency', 'prompt-input',
   'scheduler-mode', 'warmup-strategy', 'stable-phase', 'cooldown-shape', 'decay-start', 'plan-length',
   'opt-temperature', 'opt-top-k', 'opt-top-p', 'opt-min-p', 'opt-repetition', 'opt-length-mode',
@@ -4532,6 +4550,9 @@ async function applyLoadedSettings() {
       if (planSettings.sampleEvery > 0) $('sample-every').value = String(planSettings.sampleEvery);
       if (typeof planSettings.boundarySampleRate === 'number') {
         $('opening-rate').value = String(Math.round(planSettings.boundarySampleRate * 100));
+      }
+      for (const [key, id] of [['instructionShareStart', 'instruction-share-start'], ['instructionShareEnd', 'instruction-share-end']]) {
+        if (typeof planSettings[key] === 'number') $(id).value = String(Math.round(planSettings[key] * 100));
       }
       if (planSettings.metricsEvery > 0) $('metrics-every').value = String(planSettings.metricsEvery);
       if (typeof planSettings.showTrainingWindow === 'boolean') {

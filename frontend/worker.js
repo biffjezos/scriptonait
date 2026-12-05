@@ -1168,7 +1168,22 @@ const live = {
   // grows itself.
   decayStartAdaptive: false,
   planLengthAdaptive: false,
+  // The Settings tab's Instruction share controls (0-1), ramped linearly
+  // across the plan; see `applyInstructionShare`.
+  instructionShareStart: 0,
+  instructionShareEnd: 0,
 };
+
+/// The share of training windows served as instruction examples right
+/// now: the start value, moving to the end value as the step approaches
+/// the planned length (no plan means the start value).
+function applyInstructionShare() {
+  if (!llm) return;
+  const progress = live.maxSteps > 0 ? Math.min(1, llm.step() / live.maxSteps) : 0;
+  llm.set_instruction_share(
+    live.instructionShareStart + (live.instructionShareEnd - live.instructionShareStart) * progress,
+  );
+}
 
 /// One place both `train()` (seeding from the settings a run started
 /// with) and the `update-training-settings` handler (applying a change
@@ -1180,8 +1195,10 @@ const live = {
 function applyLiveSettings({
   batchSize, maxSteps, effort, peakLearningRate, autoLearningRate, scheduleMode, boundarySampleRate,
   autosaveFrequencySteps, metricsEvery, sampleEvery, samplePrompt, sampleMaxTokens, sampling,
-  warmupVariance, decayStartAdaptive, planLengthAdaptive,
+  warmupVariance, decayStartAdaptive, planLengthAdaptive, instructionShareStart, instructionShareEnd,
 } = {}) {
+  if (typeof instructionShareStart === 'number') live.instructionShareStart = instructionShareStart;
+  if (typeof instructionShareEnd === 'number') live.instructionShareEnd = instructionShareEnd;
   if (typeof batchSize === 'number' && batchSize > 0) live.batchSize = batchSize;
   // Before `maxSteps` below: set_project_plan reads this same strategy
   // flag to compute warmup_steps, so the plan has to see the flag's new
@@ -1272,12 +1289,13 @@ function applyLiveSettings({
   if (sampling) live.sampling = sampling;
   if (typeof decayStartAdaptive === 'boolean') live.decayStartAdaptive = decayStartAdaptive;
   if (typeof planLengthAdaptive === 'boolean') live.planLengthAdaptive = planLengthAdaptive;
+  applyInstructionShare();
 }
 
 async function train({
   batchSize, peakLearningRate, autoLearningRate, maxSteps, effort, scheduleMode, sampleEvery,
   samplePrompt, sampleMaxTokens, sampling, autosaveFrequencySteps, metricsEvery, boundarySampleRate,
-  warmupVariance, decayStartAdaptive, planLengthAdaptive,
+  warmupVariance, decayStartAdaptive, planLengthAdaptive, instructionShareStart, instructionShareEnd,
 }) {
   // The exact same call a mid-run settings change makes — see
   // `applyLiveSettings`'s own doc comment. Starting a run is that
@@ -1285,7 +1303,7 @@ async function train({
   applyLiveSettings({
     batchSize, maxSteps, effort, peakLearningRate, autoLearningRate, scheduleMode, boundarySampleRate,
     autosaveFrequencySteps, metricsEvery, sampleEvery, samplePrompt, sampleMaxTokens, sampling,
-    warmupVariance, decayStartAdaptive, planLengthAdaptive,
+    warmupVariance, decayStartAdaptive, planLengthAdaptive, instructionShareStart, instructionShareEnd,
   });
   stopRequested = false;
   training = true;
@@ -1458,6 +1476,7 @@ async function train({
       // reproduce the exact same silent death. A run that ends has to
       // say so, whichever part of the iteration is what ended it.
       try {
+        applyInstructionShare();
         report = await llm.train_step(live.batchSize);
         if (!report) {
           training = false;
@@ -2050,6 +2069,7 @@ const handlers = {
       text(payload.text, `the text of source ${payload.id}`),
       !!payload.isHtml,
     );
+    llm.set_source_subject(payload.id, typeof payload.subject === 'string' ? payload.subject : '');
     return {
       charCount: stats.char_count,
       byteCount: stats.byte_count,

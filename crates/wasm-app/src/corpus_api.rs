@@ -69,6 +69,17 @@ impl WasmLLM {
         self.0.borrow().corpus.boundary_sample_rate()
     }
 
+    /// Chance a training window is served as an instruction example; see
+    /// `Corpus::set_instruction_share`.
+    pub fn set_instruction_share(&self, share: f32) {
+        self.0.borrow_mut().corpus.set_instruction_share(share);
+    }
+
+    /// The subject of one source's instruction lines; empty clears it.
+    pub fn set_source_subject(&self, id: String, subject: String) {
+        self.0.borrow_mut().corpus.set_subject(&id, &subject);
+    }
+
     pub fn set_boundary_sample_rate(&self, rate: f32) {
         self.0.borrow_mut().corpus.set_boundary_sample_rate(rate);
     }

@@ -236,11 +236,19 @@ impl Corpus {
                 continue;
             }
             *self.sample_counts.entry(id.clone()).or_default() += 1;
+            // Only asks the generator when the share is on, so a run
+            // with it off draws exactly the numbers it always did.
+            let framed = if self.instruction_share > 0.0 && rng.next_f32() < self.instruction_share {
+                Some(self.instruction_window(&id, start, context_len))
+            } else {
+                None
+            };
+            let window = framed.as_deref().unwrap_or(&self.flat_cache[start..start + context_len + 1]);
             let excerpt_len = EXCERPT_TOKENS.min(context_len);
-            let excerpt = self.tokenizer.decode(&self.flat_cache[start..start + excerpt_len]);
+            let excerpt = self.tokenizer.decode(&window[..excerpt_len]);
             self.last_batch_draws.push(BatchDraw { source_id: id.clone(), excerpt });
-            inputs.extend_from_slice(&self.flat_cache[start..start + context_len]);
-            targets.extend_from_slice(&self.flat_cache[start + 1..start + 1 + context_len]);
+            inputs.extend_from_slice(&window[..context_len]);
+            targets.extend_from_slice(&window[1..context_len + 1]);
             self.last_source = Some(id);
         }
         let batch_size = inputs.len() / context_len;
@@ -248,6 +256,29 @@ impl Corpus {
             return None;
         }
         Some(Batch { inputs, targets, batch_size, context_len })
+    }
+
+    /// The window at `start` as an instruction example: the instruction
+    /// line that would have asked for this text, then `STORY`, then the
+    /// text, cut to fit `context_len + 1` tokens. Loss covers the
+    /// instruction tokens too, the same as every other token.
+    fn instruction_window(&self, id: &str, start: usize, context_len: usize) -> Vec<u32> {
+        let body = &self.flat_cache[start..start + context_len + 1];
+        let text = self.tokenizer.decode(body);
+        let subject = self.subjects.get(id).map(String::as_str);
+        let request = crate::instruct::request_for_text(&text, subject);
+        let mut window = request.to_prompt_tokens(&self.tokenizer);
+        // The prompt opens with BOS; the body may too (a source's first
+        // window), and one document start per example is enough.
+        let skip = usize::from(body.first() == Some(&crate::tokenizer::BOS));
+        window.extend_from_slice(&body[skip..]);
+        window.truncate(context_len + 1);
+        // A prompt longer than the context leaves nothing to learn from;
+        // fall back to the plain window.
+        if window.len() < context_len + 1 {
+            return body.to_vec();
+        }
+        window
     }
 
     /// Refill `rotation` with one entry per usable source, shuffled.
@@ -322,6 +353,25 @@ impl Corpus {
     pub fn set_boundary_sample_rate(&mut self, rate: f32) {
         self.boundary_sample_rate = rate.clamp(0.0, 1.0);
     }
+
+    pub fn instruction_share(&self) -> f32 {
+        self.instruction_share
+    }
+
+    /// The chance a drawn training window is served as an instruction
+    /// example instead of plain text.
+    pub fn set_instruction_share(&mut self, share: f32) {
+        self.instruction_share = share.clamp(0.0, 1.0);
+    }
+
+    /// The subject of this source's instruction lines; empty clears it.
+    pub fn set_subject(&mut self, id: &str, subject: &str) {
+        if subject.trim().is_empty() {
+            self.subjects.remove(id);
+        } else {
+            self.subjects.insert(id.to_string(), subject.trim().to_string());
+        }
+    }
 }
 
 /// One source's progress through a shuffled pass ("epoch") over its own
@@ -395,6 +445,30 @@ pub(super) fn fnv1a(bytes: &[u8]) -> u64 {
 mod tests {
     use super::*;
     use crate::tokenizer;
+
+    #[test]
+    fn instruction_share_frames_windows_and_off_changes_nothing() {
+        let text = "The captain watched the storm gather over the harbour. ".repeat(60);
+        let mut plain = Corpus::new();
+        plain.upsert("a", &text, false);
+        let mut framed = Corpus::new();
+        framed.upsert("a", &text, false);
+        framed.set_subject("a", "A storm story");
+        framed.set_instruction_share(1.0);
+        let ctx = 64;
+        let a = plain.sample_batch(1, ctx, &mut Rng::seed_from_u64(7)).unwrap();
+        let b = framed.sample_batch(1, ctx, &mut Rng::seed_from_u64(7)).unwrap();
+        assert!(!a.inputs.contains(&crate::tokenizer::TASK));
+        assert!(b.inputs.contains(&crate::tokenizer::TASK));
+        assert!(b.inputs.contains(&crate::tokenizer::STORY));
+        assert_eq!(b.inputs.len(), ctx);
+        assert_eq!(&b.inputs[1..], &b.targets[..ctx - 1]);
+        let mut off = Corpus::new();
+        off.upsert("a", &text, false);
+        off.set_instruction_share(0.0);
+        let c = off.sample_batch(1, ctx, &mut Rng::seed_from_u64(7)).unwrap();
+        assert_eq!(a.inputs, c.inputs);
+    }
 
     #[test]
     fn empty_corpus_cannot_sample() {

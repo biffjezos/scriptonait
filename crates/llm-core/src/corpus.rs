@@ -115,6 +115,12 @@ pub struct Corpus {
     last_batch_draws: Vec<BatchDraw>,
     /// See `DEFAULT_BOUNDARY_SAMPLE_RATE` and `set_boundary_sample_rate`.
     boundary_sample_rate: f32,
+    /// Chance that a drawn training window is served as an instruction
+    /// example (see `sample_batch`); 0 serves every window as plain text.
+    instruction_share: f32,
+    /// Per-source subject for the instruction line (title and
+    /// description), by id; sources without one use their own frequent words.
+    subjects: HashMap<String, String>,
     /// Every distinct word the sources use, built once and thrown away
     /// whenever a source changes. Generated text is measured against it
     /// (see `eval::text_stats`), and rebuilding it per measurement would
@@ -163,6 +169,8 @@ impl Corpus {
             last_source: None,
             last_batch_draws: Vec::new(),
             boundary_sample_rate: DEFAULT_BOUNDARY_SAMPLE_RATE,
+            instruction_share: 0.0,
+            subjects: HashMap::new(),
             word_vocab: None,
             dirty: true,
             tokenizer: Tokenizer::byte_level(),
@@ -288,6 +296,7 @@ impl Corpus {
         if removed {
             self.order.retain(|existing| existing != id);
             self.cleaned_text.remove(id);
+            self.subjects.remove(id);
             self.sample_counts.remove(id);
             self.window_cursors.remove(id);
             self.dirty = true;

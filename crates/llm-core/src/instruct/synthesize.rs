@@ -6,6 +6,22 @@
 use super::{Form, Request};
 use crate::screenplay;
 
+/// The request that would have asked for `text`: its detected form, its
+/// own length, and `subject` when the source supplies one (its title and
+/// description), otherwise the text's most distinctive words.
+pub fn request_for_text(text: &str, subject: Option<&str>) -> Request {
+    let subject = match subject {
+        Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+        _ => subject_from_text(text),
+    };
+    Request {
+        form: detect_form_from_text(text),
+        target_words: Some(text.split_whitespace().count()),
+        subject,
+        reference: None,
+    }
+}
+
 /// Build instruction-format training examples out of a document.
 ///
 /// Each chunk of the source becomes `(instruction, text)` where the
