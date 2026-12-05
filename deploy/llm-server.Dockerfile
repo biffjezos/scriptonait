@@ -9,6 +9,7 @@
 
 FROM rust:1-slim-bookworm AS builder
 WORKDIR /repo
+COPY Cargo.toml ./
 COPY crates ./crates
 RUN cargo build --release --locked --manifest-path crates/llm-server/Cargo.toml
 
