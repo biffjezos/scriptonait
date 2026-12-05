@@ -89,6 +89,19 @@ jobs:
           cp -r "/tmp/bootstrap-dist/bootstrap-${BOOTSTRAP_VERSION}-dist/css" frontend/vendor/bootstrap/css
           cp -r "/tmp/bootstrap-dist/bootstrap-${BOOTSTRAP_VERSION}-dist/js" frontend/vendor/bootstrap/js
 
+      - name: Fetch pdf.js
+        # Same treatment as Bootstrap: pinned official release archive,
+        # fetched here, never committed, never loaded from a CDN. The page
+        # imports it only when a PDF is added.
+        env:
+          PDFJS_VERSION: 4.4.168
+        run: |
+          curl -sSLf -o /tmp/pdfjs.zip \
+            "https://github.com/mozilla/pdf.js/releases/download/v${PDFJS_VERSION}/pdfjs-${PDFJS_VERSION}-dist.zip"
+          unzip -q /tmp/pdfjs.zip -d /tmp/pdfjs-dist
+          mkdir -p frontend/vendor/pdfjs
+          cp /tmp/pdfjs-dist/build/pdf.mjs /tmp/pdfjs-dist/build/pdf.worker.mjs frontend/vendor/pdfjs/
+
       - name: Check the format strings
         # llm-gpu and wasm-app need crates.io, which the development
         # sandbox has no route to, so they compile for the first time

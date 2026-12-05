@@ -10,6 +10,7 @@
 
 import * as db from './db.js';
 import * as project from './project.js';
+import * as ingest from './ingest.js';
 import { LocalWasmBackend } from './backend/local-wasm-backend.js';
 import { RemoteBackend } from './backend/remote-backend.js';
 
@@ -1140,9 +1141,107 @@ async function addSources(entries) {
 // Across a few hundred sources these run to thousands of entries, and a
 // paragraph of comma-separated names tells nobody anything. Show the
 // first handful and count the rest.
+/// The Settings tab's Document Import panel is the only home of these.
+function readImportOptions() {
+  return {
+    maxLineChars: Number($('import-line-width').value),
+    timeoutSeconds: Number($('import-timeout').value),
+    parallel: Number($('import-parallel').value),
+  };
+}
+for (const id of ['import-line-width', 'import-timeout', 'import-parallel']) {
+  $(id).addEventListener('change', () =>
+    withNotice('Saving setting', 'Setting saved', () => db.putImportOptions(readImportOptions())));
+}
+
+/// Download jobs are shown in the Corpus tab until cleared. Documents
+/// are added to the corpus one at a time, in the order they finish.
+let importJob = null;
+let importAdds = Promise.resolve();
+
+function renderImportJob() {
+  const panel = $('import-jobs');
+  panel.hidden = !importJob;
+  if (!importJob) return;
+  const { rows } = importJob;
+  const count = (state) => rows.filter((r) => r.state === state).length;
+  const finished = count('added') + count('failed');
+  $('import-jobs-summary').textContent =
+    `${finished} of ${rows.length}` + (count('failed') ? ` · ${count('failed')} failed` : '');
+  $('import-cancel-btn').hidden = importJob.done;
+  $('import-clear-btn').hidden = !importJob.done;
+  const body = $('import-jobs-body');
+  body.textContent = '';
+  const label = { queued: 'Queued', downloading: 'Downloading', processing: 'Processing', added: 'Added', failed: 'Failed' };
+  for (const row of rows) {
+    const tr = document.createElement('tr');
+    const url = document.createElement('td');
+    url.className = 'text-break';
+    url.textContent = row.url;
+    const state = document.createElement('td');
+    state.className = 'text-nowrap';
+    state.textContent = row.state === 'failed' ? `Failed: ${row.detail}` : label[row.state];
+    tr.append(url, state);
+    body.append(tr);
+  }
+}
+
+async function startImportJob(urls) {
+  if (importJob && !importJob.done) {
+    showError('A download job is already running.');
+    return;
+  }
+  clearError();
+  const options = readImportOptions();
+  const controller = new AbortController();
+  const job = { rows: urls.map((url) => ({ url, state: 'queued', detail: '' })), controller, done: false };
+  importJob = job;
+  renderImportJob();
+  await ingest.runDownloadJob(urls, {
+    parallel: options.parallel,
+    timeoutSeconds: options.timeoutSeconds,
+    maxLineChars: options.maxLineChars,
+    signal: controller.signal,
+    onUpdate: (index, state, detail) => {
+      job.rows[index].state = state;
+      job.rows[index].detail = detail || '';
+      renderImportJob();
+    },
+    onDocument: (index, text) => {
+      const url = urls[index];
+      const added = importAdds.then(async () => {
+        await addSources([{ title: url, kind: 'import', sourceUrl: url, read: () => text }]);
+        if (!sources.some((s) => s.title === url)) throw new Error('not added');
+        job.rows[index].state = 'added';
+        renderImportJob();
+      });
+      importAdds = added.catch(() => {});
+      return added;
+    },
+  });
+  await importAdds;
+  job.done = true;
+  renderImportJob();
+}
+
+$('import-cancel-btn').addEventListener('click', () => {
+  if (importJob) importJob.controller.abort();
+});
+$('import-clear-btn').addEventListener('click', () => {
+  importJob = null;
+  renderImportJob();
+});
+
 $('add-paste-btn').addEventListener('click', async () => {
   const text = $('paste-input').value.trim();
   if (!text) return;
+  const urls = ingest.parseUrlList(text);
+  if (urls) {
+    $('paste-input').value = '';
+    $('paste-title').value = '';
+    await startImportJob(urls);
+    return;
+  }
   const title = $('paste-title').value.trim() || `Pasted ${new Date().toLocaleString()}`;
   await addSources([{ title, kind: 'paste', read: () => text }]);
   $('paste-input').value = '';
@@ -1154,9 +1253,37 @@ $('file-input').addEventListener('change', async (event) => {
   // Cleared immediately so picking the same files again still fires a
   // change event, and so a slow batch can't be submitted twice.
   event.target.value = '';
-  await addSources(
-    files.map((file) => ({ title: file.name, kind: 'file', read: () => file.text() })),
-  );
+  const documents = [];
+  const urls = [];
+  for (const file of files) {
+    // Only the opening of a file is read to see whether it is a URL
+    // list; anything else is read in full later, as before.
+    const head = await file.slice(0, 4096).text();
+    const listed = /^﻿?---/.test(head) ? ingest.parseUrlList(await file.text()) : null;
+    if (listed) {
+      urls.push(...listed);
+      continue;
+    }
+    const name = file.name;
+    documents.push({
+      title: name,
+      kind: 'file',
+      read: async () => {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const type = ingest.detectType(bytes, file.type, name);
+        // Plain text is read exactly as it always was; only formats that
+        // are not text need converting.
+        if (type === 'text') return file.text();
+        return ingest.bytesToPlainText(bytes, {
+          contentType: file.type,
+          name,
+          maxLineChars: readImportOptions().maxLineChars,
+        });
+      },
+    });
+  }
+  if (documents.length) await addSources(documents);
+  if (urls.length) await startImportJob([...new Set(urls)]);
 });
 
 // --- Fine-tuning -------------------------------------------------------
@@ -2759,6 +2886,7 @@ $('export-project-btn').addEventListener('click', async () => {
         trainingPlan: await db.getTrainingPlanSettings(),
         remoteServerConfig: await db.getRemoteServerConfig(),
         inferenceOptions: await db.getInferenceOptions(),
+        importOptions: await db.getImportOptions(),
       },
     });
     console.info(
@@ -2817,6 +2945,7 @@ $('import-project-input').addEventListener('change', async (event) => {
     if (settings.trainingPlan) await db.putTrainingPlanSettings(settings.trainingPlan);
     if (settings.remoteServerConfig) await db.putRemoteServerConfig(settings.remoteServerConfig);
     if (settings.inferenceOptions) await db.putInferenceOptions(settings.inferenceOptions);
+    if (settings.importOptions) await db.putImportOptions(settings.importOptions);
 
     // Before the corpus gets rebuilt, not after: syncAllSources (called
     // below, both directly and inside restoreModel-shaped paths) reads
@@ -3024,6 +3153,7 @@ async function buildProjectBlob(checkpointBytes, optimizerBytes) {
       trainingPlan: await db.getTrainingPlanSettings(),
       remoteServerConfig: await db.getRemoteServerConfig(),
       inferenceOptions: await db.getInferenceOptions(),
+      importOptions: await db.getImportOptions(),
     },
   });
 }
@@ -3551,6 +3681,16 @@ async function applyLoadedSettings() {
     }
   } catch (error) {
     console.warn('[scriptonait] could not read training-plan settings', error);
+  }
+  try {
+    const importOptions = await db.getImportOptions();
+    if (importOptions) {
+      if (importOptions.maxLineChars >= 0) $('import-line-width').value = String(importOptions.maxLineChars);
+      if (importOptions.timeoutSeconds >= 0) $('import-timeout').value = String(importOptions.timeoutSeconds);
+      if (importOptions.parallel > 0) $('import-parallel').value = String(importOptions.parallel);
+    }
+  } catch (error) {
+    console.warn('[scriptonait] could not read import options', error);
   }
   try {
     const inferenceOptions = await db.getInferenceOptions();

@@ -253,6 +253,7 @@ const TRAINING_PLAN_SETTINGS = 'training-plan-settings';
 const AUTOSAVE_FILE_HANDLE = 'autosave-file-handle';
 const REMOTE_SERVER_CONFIG = 'remote-server-config';
 const INFERENCE_OPTIONS = 'inference-options';
+const IMPORT_OPTIONS = 'import-options';
 
 /// The `FileSystemFileHandle` the "Choose…" picker returned — not the
 /// name, the live handle, so autosave-to-file survives a reload without
@@ -349,6 +350,18 @@ export async function putInferenceOptions(options) {
 
 export async function getInferenceOptions() {
   return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(INFERENCE_OPTIONS));
+}
+
+/// { maxLineChars, timeoutSeconds, parallel } — the Settings tab's
+/// Document Import panel.
+export async function putImportOptions(options) {
+  const record = { ...options, id: IMPORT_OPTIONS, savedAt: Date.now() };
+  await withStore(SETTINGS_STORE, 'readwrite', (store) => store.put(record));
+  return record;
+}
+
+export async function getImportOptions() {
+  return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(IMPORT_OPTIONS));
 }
 
 /// { autoEnabled }

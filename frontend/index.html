@@ -85,7 +85,7 @@
         <div class="input-group-wrap mb-3">
           <label for="file-input" class="file-btn btn btn-primary">
             Add Files
-            <input type="file" id="file-input" multiple accept=".txt,.md,.markdown,.fountain,.text" hidden />
+            <input type="file" id="file-input" multiple accept=".txt,.md,.markdown,.fountain,.text,.html,.htm,.pdf" hidden />
           </label>
         </div>
 
@@ -100,6 +100,19 @@
               <button id="add-paste-btn" type="button" class="btn btn-primary">Add</button>
             </div>
           </div>
+        </div>
+
+        <div id="import-jobs" class="mb-3" hidden>
+          <div class="row g-2 align-items-center mb-1">
+            <div class="col"><strong id="import-jobs-summary"></strong></div>
+            <div class="col-auto">
+              <button id="import-cancel-btn" type="button" class="btn btn-secondary secondary btn-sm">Cancel</button>
+              <button id="import-clear-btn" type="button" class="btn btn-secondary secondary btn-sm" hidden>Clear</button>
+            </div>
+          </div>
+          <table class="table table-sm">
+            <tbody id="import-jobs-body"></tbody>
+          </table>
         </div>
 
         <div class="sources-toolbar row g-2 align-items-center mb-2" id="sources-toolbar" hidden>
@@ -543,6 +556,26 @@
               <div class="col-sm-6 col-md-4">
                 <label class="form-label" for="opt-max-tokens">Max tokens</label>
                 <input type="number" id="opt-max-tokens" class="form-control" value="200" min="1" max="8192" disabled />
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <details class="advanced card mb-3" id="import-panel" open>
+          <summary class="card-header">Document Import</summary>
+          <div class="card-body">
+            <div class="settings-grid row g-3">
+              <div class="col-sm-6 col-md-4">
+                <label class="form-label" for="import-line-width">Max characters per line</label>
+                <input type="number" id="import-line-width" class="form-control" value="100" min="0" step="1" />
+              </div>
+              <div class="col-sm-6 col-md-4">
+                <label class="form-label" for="import-timeout">Download timeout (seconds)</label>
+                <input type="number" id="import-timeout" class="form-control" value="30" min="0" step="1" />
+              </div>
+              <div class="col-sm-6 col-md-4">
+                <label class="form-label" for="import-parallel">Parallel downloads</label>
+                <input type="number" id="import-parallel" class="form-control" value="4" min="1" max="16" step="1" />
               </div>
             </div>
           </div>
