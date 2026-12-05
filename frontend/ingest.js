@@ -8,31 +8,153 @@
 
 // --- URL-list documents -------------------------------------------------
 
-/// A document that starts with a `---` frontmatter block containing
-/// `type: url-list` is a download job, not training text. The body is
-/// one URL per line; blank lines and `#` lines are skipped.
-///
-/// Returns the URLs, or null when the text is not a URL-list document.
-export function parseUrlList(text) {
-  const match = /^﻿?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
-  if (!match) return null;
-  const fields = {};
-  for (const line of match[1].split(/\r?\n/)) {
-    const pair = /^\s*([A-Za-z0-9_-]+)\s*:\s*(.*?)\s*$/.exec(line);
-    if (pair) fields[pair[1].toLowerCase()] = pair[2].replace(/^["']|["']$/g, '').toLowerCase();
+const indentOf = (line) => line.length - line.trimStart().length;
+const isBlank = (line) => line.trim() === '' || line.trim().startsWith('#');
+const URL_START = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+const KEY_LINE = /^([A-Za-z0-9_-]+):(?:[ \t]+(.*))?$/;
+
+function scalar(text) {
+  const t = text.trim();
+  if (t.length >= 2 && (t[0] === '"' || t[0] === "'") && t[t.length - 1] === t[0]) {
+    return t.slice(1, -1);
   }
-  if (fields.type !== 'url-list') return null;
-  const urls = [];
+  return t.replace(/\s+#.*$/, '');
+}
+
+function inlineList(text) {
+  return text
+    .trim()
+    .slice(1, -1)
+    .split(',')
+    .map(scalar)
+    .filter((item) => item !== '');
+}
+
+function blockScalar(style, lines, start, keyIndent) {
+  const body = [];
+  let i = start;
+  while (i < lines.length && (lines[i].trim() === '' || indentOf(lines[i]) > keyIndent)) {
+    body.push(lines[i]);
+    i += 1;
+  }
+  while (body.length && body[body.length - 1].trim() === '') body.pop();
+  const base = Math.min(...body.filter((l) => l.trim()).map(indentOf), Infinity);
+  const text = body.map((l) => (l.trim() ? l.slice(base) : ''));
+  if (style[0] === '|') return [text.join('\n'), i];
+  const paragraphs = text.join('\n').split(/\n[ ]*\n/);
+  return [paragraphs.map((p) => p.replace(/\s*\n\s*/g, ' ').trim()).join('\n'), i];
+}
+
+/// Value of `key: rest` found at `lines[at]`; returns [value, nextIndex].
+function parseValue(rest, lines, at, keyIndent) {
+  const text = (rest || '').trim();
+  if (text[0] === '|' || text[0] === '>') return blockScalar(text, lines, at + 1, keyIndent);
+  if (text !== '') return [text[0] === '[' ? inlineList(text) : scalar(text), at + 1];
+  let end = at + 1;
+  while (
+    end < lines.length &&
+    (isBlank(lines[end]) ||
+      indentOf(lines[end]) > keyIndent ||
+      (indentOf(lines[end]) === keyIndent && lines[end].trim().startsWith('-')))
+  ) {
+    end += 1;
+  }
+  const block = lines.slice(at + 1, end);
+  if (block.every(isBlank)) return ['', end];
+  return [parseBlock(block), end];
+}
+
+/// A small, dependency-free reader for the YAML a URL list uses:
+/// maps, lists of maps or strings, quoted and plain scalars, inline
+/// lists, and | / > block scalars. Nothing else.
+function parseBlock(lines) {
+  const first = lines.find((l) => !isBlank(l));
+  if (first === undefined) return {};
+  const base = indentOf(first);
+  if (first.trim().startsWith('-')) {
+    const list = [];
+    let i = 0;
+    while (i < lines.length) {
+      if (isBlank(lines[i])) {
+        i += 1;
+        continue;
+      }
+      const content = lines[i].trim().replace(/^-[ \t]*/, '');
+      let end = i + 1;
+      while (end < lines.length && (isBlank(lines[end]) || indentOf(lines[end]) > base)) end += 1;
+      if (KEY_LINE.test(content) && !URL_START.test(content)) {
+        const pad = ' '.repeat(base + 2);
+        list.push(parseBlock([pad + content, ...lines.slice(i + 1, end)]));
+      } else {
+        list.push(scalar(content));
+      }
+      i = end;
+    }
+    return list;
+  }
+  const map = {};
+  let i = 0;
+  while (i < lines.length) {
+    if (isBlank(lines[i])) {
+      i += 1;
+      continue;
+    }
+    const m = KEY_LINE.exec(lines[i].trim());
+    if (!m || indentOf(lines[i]) !== base) {
+      i += 1;
+      continue;
+    }
+    const [value, next] = parseValue(m[2], lines, i, base);
+    map[m[1].toLowerCase()] = value;
+    i = next;
+  }
+  return map;
+}
+
+const META_FIELDS = ['title', 'description', 'author', 'date', 'language'];
+
+function toMeta(raw) {
+  const meta = {};
+  for (const field of META_FIELDS) {
+    if (typeof raw[field] === 'string' && raw[field].trim()) meta[field] = raw[field].trim();
+  }
+  const tags = raw.tags ?? raw.category;
+  const list = Array.isArray(tags) ? tags : typeof tags === 'string' ? tags.split(',') : [];
+  const cleaned = list.map((t) => String(t).trim()).filter(Boolean);
+  if (cleaned.length) meta.tags = cleaned;
+  return meta;
+}
+
+/// A document that starts with a `---` frontmatter block containing
+/// `type: url-list` is a download job, not training text. Entries come
+/// from a `sources:` list in the header (each with a `url` and any of
+/// title, description, author, date, language, tags) and from plain URL
+/// lines in the body; blank lines and `#` lines are skipped.
+///
+/// Returns `[{ url, meta }]`, or null when the text is not a URL-list
+/// document. An entry with no `url` comes back with an empty one.
+export function parseUrlList(text) {
+  const match = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  if (!match) return null;
+  const header = parseBlock(match[1].split(/\r?\n/));
+  if (typeof header.type !== 'string' || header.type.toLowerCase() !== 'url-list') return null;
+  const entries = [];
   const seen = new Set();
+  const add = (url, meta) => {
+    if (url && seen.has(url)) return;
+    if (url) seen.add(url);
+    entries.push({ url, meta });
+  };
+  const listed = Array.isArray(header.sources) ? header.sources : [];
+  for (const item of listed) {
+    if (typeof item === 'string') add(item, {});
+    else if (item && typeof item === 'object') add(typeof item.url === 'string' ? item.url : '', toMeta(item));
+  }
   for (const raw of text.slice(match[0].length).split(/\r?\n/)) {
     const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    if (!seen.has(line)) {
-      seen.add(line);
-      urls.push(line);
-    }
+    if (line && !line.startsWith('#')) add(line, {});
   }
-  return urls;
+  return entries;
 }
 
 // --- Type detection -----------------------------------------------------
@@ -210,24 +332,25 @@ export function bytesToPlainText(bytes, { contentType = '', name = '', maxLineCh
 
 // --- Download jobs ------------------------------------------------------
 
-/// Runs the URLs through fetch with at most `parallel` in flight.
+/// Runs the entries (`{ url, meta }`) through fetch with at most `parallel` in flight.
 /// `onUpdate(index, state, detail)` reports each URL's progress
 /// ('downloading' | 'processing' | 'failed') and `onDocument(index,
 /// text)` hands over each finished document; it may be async, and a
 /// throw from it marks that URL failed. Direct fetch only: a site that
 /// refuses cross-origin reads fails with the browser's own error.
-export async function runDownloadJob(urls, { parallel, timeoutSeconds, maxLineChars, signal, onUpdate, onDocument }) {
+export async function runDownloadJob(entries, { parallel, timeoutSeconds, maxLineChars, signal, onUpdate, onDocument }) {
   let next = 0;
   const worker = async () => {
-    while (next < urls.length && !signal.aborted) {
+    while (next < entries.length && !signal.aborted) {
       const index = next;
       next += 1;
-      const url = urls[index];
+      const url = entries[index].url;
       const controller = new AbortController();
       const stop = () => controller.abort();
       signal.addEventListener('abort', stop);
       const timer = timeoutSeconds > 0 ? setTimeout(stop, timeoutSeconds * 1000) : null;
       try {
+        if (!url) throw new Error('missing url');
         onUpdate(index, 'downloading');
         const response = await fetch(url, { signal: controller.signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);

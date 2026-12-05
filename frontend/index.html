@@ -108,7 +108,7 @@
 
         <div class="sources-toolbar row g-2 align-items-center mb-2" id="sources-toolbar" hidden>
           <div class="col-auto">
-            <input type="search" id="sources-filter" class="form-control" placeholder="Filter by name…" />
+            <input type="search" id="sources-filter" class="form-control" placeholder="Filter…" />
           </div>
           <div class="col-auto">
             <button id="remove-duplicates-btn" type="button" class="btn btn-secondary secondary" hidden>Remove Copies</button>
@@ -567,6 +567,13 @@
               <div class="col-sm-6 col-md-4">
                 <label class="form-label" for="import-parallel">Parallel downloads</label>
                 <input type="number" id="import-parallel" class="form-control" value="4" min="1" max="16" step="1" />
+              </div>
+              <div class="col-sm-6 col-md-4">
+                <label class="form-label" for="import-meta-context">Metadata as training context</label>
+                <select id="import-meta-context" class="form-select">
+                  <option value="on" selected>On</option>
+                  <option value="off">Off</option>
+                </select>
               </div>
             </div>
           </div>

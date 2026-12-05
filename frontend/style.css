@@ -544,3 +544,11 @@ textarea {
   font-family: var(--mono);
   font-size: 0.8rem;
 }
+
+.source-meta {
+  margin-top: 0.25rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.85rem;
+}

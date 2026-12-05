@@ -79,13 +79,28 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
+/// What the model reads for a source: its metadata as a short header,
+/// when the Document Import setting says so, then its text.
+function trainingText(source) {
+  const meta = source.meta;
+  if (!meta || $('import-meta-context').value !== 'on') return source.rawText;
+  const lines = [];
+  if (meta.title) lines.push(`Title: ${meta.title}`);
+  if (meta.author) lines.push(`Author: ${meta.author}`);
+  if (meta.date) lines.push(`Date: ${meta.date}`);
+  if (meta.language) lines.push(`Language: ${meta.language}`);
+  if (meta.tags) lines.push(`Tags: ${meta.tags.join(', ')}`);
+  if (meta.description) lines.push(`Description: ${meta.description}`);
+  return lines.length ? `${lines.join('\n')}\n\n${source.rawText}` : source.rawText;
+}
+
 /// The corpus snapshot a remote training session starts from — see the
 /// "snapshot at start, edits wait" design: this is read once, when Train
 /// is pressed, not kept in sync afterward.
 function remoteSourcesPayload() {
   return sources
     .filter((s) => s.id && typeof s.rawText === 'string' && s.rawText.length > 0)
-    .map((s) => ({ id: s.id, text: s.rawText, isHtml: s.kind === 'url' }));
+    .map((s) => ({ id: s.id, text: trainingText(s), isHtml: s.kind === 'url' }));
 }
 
 /// Exports the local model's current checkpoint and starts a remote
@@ -865,6 +880,23 @@ let importRows = [];
 /// Sources whose text is open under their row.
 const openSourceIds = new Set();
 
+function sourceSearchText(source) {
+  const meta = source.meta || {};
+  return [source.title, source.sourceUrl, meta.description, meta.author, meta.date, meta.language, ...(meta.tags || [])]
+    .filter(Boolean)
+    .join('\n')
+    .toLowerCase();
+}
+
+function sourceMetaHtml(meta) {
+  if (!meta) return '';
+  const rows = [['Description', meta.description], ['Author', meta.author], ['Date', meta.date],
+    ['Language', meta.language], ['Tags', meta.tags && meta.tags.join(', ')]]
+    .filter(([, value]) => value)
+    .map(([label, value]) => `<div><strong>${label}</strong> ${escapeHtml(value)}</div>`);
+  return rows.length ? `<div class="source-meta">${rows.join('')}</div>` : '';
+}
+
 function renderSources() {
   const list = $('sources-list');
   const toolbar = $('sources-toolbar');
@@ -873,7 +905,7 @@ function renderSources() {
   toolbar.hidden = sources.length <= MAX_SOURCE_ROWS && !sourceFilter;
   const needle = sourceFilter.toLowerCase();
   const matches = needle
-    ? sources.filter((source) => (source.title || '').toLowerCase().includes(needle))
+    ? sources.filter((source) => sourceSearchText(source).includes(needle))
     : sources;
 
   const pendingRows = importRows
@@ -913,7 +945,7 @@ function renderSources() {
             <button type="button" class="secondary edit-source" data-id="${source.id}">Edit</button>
             <button type="button" class="secondary remove-source" data-id="${source.id}">Remove</button>
           </div>
-          ${openSourceIds.has(source.id) ? `<pre class="source-text">${escapeHtml(source.rawText || '')}</pre>` : ''}
+          ${openSourceIds.has(source.id) ? `${sourceMetaHtml(source.meta)}<pre class="source-text">${escapeHtml(source.rawText || '')}</pre>` : ''}
         </div>`,
         )
         .join('') +
@@ -1065,7 +1097,7 @@ async function syncSource(source) {
   try {
     const result = await call('upsert-source', {
       id: source.id,
-      text: source.rawText,
+      text: trainingText(source),
       isHtml: source.kind === 'url',
     });
     if (result && result.model) renderModel(result.model);
@@ -1128,13 +1160,16 @@ async function addSources(entries) {
     // upsert_source already is: a replace, not an insert — the corpus
     // keeps this source's sample count and progress, only its text
     // (and, through that, its future windows) changes.
-    const existing = sources.find((s) => s.title === entry.title);
+    const existing = sources.find((s) =>
+      entry.sourceUrl ? s.sourceUrl === entry.sourceUrl : s.title === entry.title,
+    );
     const source = {
       id: existing ? existing.id : newSourceId(),
       title: entry.title,
       kind: entry.kind,
       rawText,
       sourceUrl: entry.sourceUrl || null,
+      meta: entry.meta && Object.keys(entry.meta).length ? entry.meta : undefined,
       createdAt: existing ? existing.createdAt : Date.now(),
       // Carried over so the stored record doesn't lose them the moment
       // this overwrites it — the live corpus already keeps its own
@@ -1186,12 +1221,21 @@ function readImportOptions() {
     maxLineChars: Number($('import-line-width').value),
     timeoutSeconds: Number($('import-timeout').value),
     parallel: Number($('import-parallel').value),
+    metaContext: $('import-meta-context').value === 'on',
   };
 }
 for (const id of ['import-line-width', 'import-timeout', 'import-parallel']) {
   $(id).addEventListener('change', () =>
     withNotice('Saving setting', 'Setting saved', () => db.putImportOptions(readImportOptions())));
 }
+// The header the model reads is part of every source that has metadata,
+// so changing this hands those sources over again.
+$('import-meta-context').addEventListener('change', () =>
+  withNotice('Saving setting', 'Setting saved', async () => {
+    await db.putImportOptions(readImportOptions());
+    await Promise.allSettled(sources.filter((s) => s.meta).map(syncSource));
+    await refreshPlan();
+  }));
 
 /// Download jobs draw their rows into the sources list itself (see
 /// `importRows`). A document becomes a normal source row the moment it
@@ -1199,7 +1243,7 @@ for (const id of ['import-line-width', 'import-timeout', 'import-parallel']) {
 let importJob = null;
 let importAdds = Promise.resolve();
 
-async function startImportJob(urls) {
+async function startImportJob(entries) {
   if (importJob && !importJob.done) {
     showError('A download job is already running.');
     return;
@@ -1209,11 +1253,15 @@ async function startImportJob(urls) {
   const controller = new AbortController();
   const job = { controller, done: false };
   importJob = job;
-  const rows = urls.map((url) => ({ url, state: 'queued', detail: '' }));
+  const rows = entries.map((entry, index) => ({
+    url: entry.url || `Entry ${index + 1}`,
+    state: 'queued',
+    detail: '',
+  }));
   importRows = rows;
   $('import-jobs').hidden = false;
   renderSources();
-  await ingest.runDownloadJob(urls, {
+  await ingest.runDownloadJob(entries, {
     parallel: options.parallel,
     timeoutSeconds: options.timeoutSeconds,
     maxLineChars: options.maxLineChars,
@@ -1224,10 +1272,12 @@ async function startImportJob(urls) {
       renderSources();
     },
     onDocument: (index, text) => {
-      const url = urls[index];
+      const { url, meta } = entries[index];
       const added = importAdds.then(async () => {
-        await addSources([{ title: url, kind: 'import', sourceUrl: url, read: () => text }]);
-        if (!sources.some((s) => s.title === url)) throw new Error('not added');
+        await addSources([
+          { title: meta.title || url, kind: 'import', sourceUrl: url, meta, read: () => text },
+        ]);
+        if (!sources.some((s) => s.sourceUrl === url)) throw new Error('not added');
         importRows = importRows.filter((row) => row !== rows[index]);
         renderSources();
       });
@@ -1251,11 +1301,11 @@ $('import-cancel-btn').addEventListener('click', () => {
 $('add-paste-btn').addEventListener('click', async () => {
   const text = $('paste-input').value.trim();
   if (!text) return;
-  const urls = ingest.parseUrlList(text);
-  if (urls) {
+  const listed = ingest.parseUrlList(text);
+  if (listed) {
     $('paste-input').value = '';
     $('paste-title').value = '';
-    await startImportJob(urls);
+    await startImportJob(listed);
     return;
   }
   const title = $('paste-title').value.trim() || `Pasted ${new Date().toLocaleString()}`;
@@ -1270,14 +1320,14 @@ $('file-input').addEventListener('change', async (event) => {
   // change event, and so a slow batch can't be submitted twice.
   event.target.value = '';
   const documents = [];
-  const urls = [];
+  const listedEntries = [];
   for (const file of files) {
     // Only the opening of a file is read to see whether it is a URL
     // list; anything else is read in full later, as before.
     const head = await file.slice(0, 4096).text();
     const listed = /^﻿?---/.test(head) ? ingest.parseUrlList(await file.text()) : null;
     if (listed) {
-      urls.push(...listed);
+      listedEntries.push(...listed);
       continue;
     }
     const name = file.name;
@@ -1299,7 +1349,12 @@ $('file-input').addEventListener('change', async (event) => {
     });
   }
   if (documents.length) await addSources(documents);
-  if (urls.length) await startImportJob([...new Set(urls)]);
+  if (listedEntries.length) {
+    const seen = new Set();
+    await startImportJob(
+      listedEntries.filter((e) => !e.url || (!seen.has(e.url) && seen.add(e.url))),
+    );
+  }
 });
 
 // --- Fine-tuning -------------------------------------------------------
@@ -3704,6 +3759,9 @@ async function applyLoadedSettings() {
       if (importOptions.maxLineChars >= 0) $('import-line-width').value = String(importOptions.maxLineChars);
       if (importOptions.timeoutSeconds >= 0) $('import-timeout').value = String(importOptions.timeoutSeconds);
       if (importOptions.parallel > 0) $('import-parallel').value = String(importOptions.parallel);
+      if (typeof importOptions.metaContext === 'boolean') {
+        $('import-meta-context').value = importOptions.metaContext ? 'on' : 'off';
+      }
     }
   } catch (error) {
     console.warn('[scriptonait] could not read import options', error);
