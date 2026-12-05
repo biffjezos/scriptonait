@@ -11,7 +11,7 @@ FROM rust:1-slim-bookworm AS builder
 WORKDIR /repo
 COPY Cargo.toml ./
 COPY crates ./crates
-RUN cargo build --release --locked --manifest-path crates/llm-server/Cargo.toml
+RUN cargo build --release --manifest-path crates/llm-server/Cargo.toml
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
