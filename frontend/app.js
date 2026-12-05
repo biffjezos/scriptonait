@@ -859,6 +859,12 @@ let sourceFilter = '';
 
 /// Draw the list from memory. Synchronous on purpose: nothing it needs
 /// can be slow, so nothing can stop it running.
+/// Documents a download job has not turned into sources yet — queued,
+/// in flight, or failed — drawn at the top of the one sources list.
+let importRows = [];
+/// Sources whose text is open under their row.
+const openSourceIds = new Set();
+
 function renderSources() {
   const list = $('sources-list');
   const toolbar = $('sources-toolbar');
@@ -870,24 +876,44 @@ function renderSources() {
     ? sources.filter((source) => (source.title || '').toLowerCase().includes(needle))
     : sources;
 
-  if (sources.length === 0) {
+  const pendingRows = importRows
+    .map(
+      (row, index) => `
+        <div class="source-entry">
+          <div class="source-item">
+            <div class="meta">
+              <span class="title">${escapeHtml(row.url)}</span>
+              <span class="kind-badge">${row.state === 'failed' ? `failed: ${escapeHtml(row.detail)}` : row.state}</span>
+            </div>
+            ${row.state === 'failed' ? `<button type="button" class="secondary dismiss-import" data-index="${index}">Remove</button>` : ''}
+          </div>
+        </div>`,
+    )
+    .join('');
+
+  if (sources.length === 0 && importRows.length === 0) {
     list.innerHTML = '<p class="empty-hint">Nothing added yet.</p>';
-  } else if (matches.length === 0) {
+  } else if (matches.length === 0 && importRows.length === 0) {
     list.innerHTML = `<p class="empty-hint">No source matches "${escapeHtml(sourceFilter)}".</p>`;
   } else {
     const shown = matches.slice(0, MAX_SOURCE_ROWS);
     const hidden = matches.length - shown.length;
     list.innerHTML =
+      pendingRows +
       shown
         .map(
           (source) => `
-        <div class="source-item" data-id="${source.id}">
-          <div class="meta">
-            <span class="title">${escapeHtml(source.title)}</span>
-            <span class="kind-badge">${source.kind}</span>
-            <span class="stats">${formatCount((source.rawText || '').length)} chars</span>
+        <div class="source-entry">
+          <div class="source-item" data-id="${source.id}">
+            <div class="meta">
+              <span class="title">${escapeHtml(source.title)}</span>
+              <span class="kind-badge">${source.kind}</span>
+              <span class="stats">${formatCount((source.rawText || '').length)} chars</span>
+            </div>
+            <button type="button" class="secondary edit-source" data-id="${source.id}">Edit</button>
+            <button type="button" class="secondary remove-source" data-id="${source.id}">Remove</button>
           </div>
-          <button type="button" class="secondary remove-source" data-id="${source.id}">Remove</button>
+          ${openSourceIds.has(source.id) ? `<pre class="source-text">${escapeHtml(source.rawText || '')}</pre>` : ''}
         </div>`,
         )
         .join('') +
@@ -903,6 +929,19 @@ function renderSources() {
 // sources, re-binding a button per row on every render is the expensive
 // part of drawing the list.
 $('sources-list').addEventListener('click', (event) => {
+  const edit = event.target.closest('.edit-source');
+  if (edit) {
+    const id = edit.dataset.id;
+    if (!openSourceIds.delete(id)) openSourceIds.add(id);
+    renderSources();
+    return;
+  }
+  const dismiss = event.target.closest('.dismiss-import');
+  if (dismiss) {
+    importRows.splice(Number(dismiss.dataset.index), 1);
+    renderSources();
+    return;
+  }
   const button = event.target.closest('.remove-source');
   if (button) withNotice('Removing source', 'Removed source', () => removeSource(button.dataset.id));
 });
@@ -1154,37 +1193,11 @@ for (const id of ['import-line-width', 'import-timeout', 'import-parallel']) {
     withNotice('Saving setting', 'Setting saved', () => db.putImportOptions(readImportOptions())));
 }
 
-/// Download jobs are shown in the Corpus tab until cleared. Documents
-/// are added to the corpus one at a time, in the order they finish.
+/// Download jobs draw their rows into the sources list itself (see
+/// `importRows`). A document becomes a normal source row the moment it
+/// is added; a failure stays as a row until removed.
 let importJob = null;
 let importAdds = Promise.resolve();
-
-function renderImportJob() {
-  const panel = $('import-jobs');
-  panel.hidden = !importJob;
-  if (!importJob) return;
-  const { rows } = importJob;
-  const count = (state) => rows.filter((r) => r.state === state).length;
-  const finished = count('added') + count('failed');
-  $('import-jobs-summary').textContent =
-    `${finished} of ${rows.length}` + (count('failed') ? ` · ${count('failed')} failed` : '');
-  $('import-cancel-btn').hidden = importJob.done;
-  $('import-clear-btn').hidden = !importJob.done;
-  const body = $('import-jobs-body');
-  body.textContent = '';
-  const label = { queued: 'Queued', downloading: 'Downloading', processing: 'Processing', added: 'Added', failed: 'Failed' };
-  for (const row of rows) {
-    const tr = document.createElement('tr');
-    const url = document.createElement('td');
-    url.className = 'text-break';
-    url.textContent = row.url;
-    const state = document.createElement('td');
-    state.className = 'text-nowrap';
-    state.textContent = row.state === 'failed' ? `Failed: ${row.detail}` : label[row.state];
-    tr.append(url, state);
-    body.append(tr);
-  }
-}
 
 async function startImportJob(urls) {
   if (importJob && !importJob.done) {
@@ -1194,42 +1207,45 @@ async function startImportJob(urls) {
   clearError();
   const options = readImportOptions();
   const controller = new AbortController();
-  const job = { rows: urls.map((url) => ({ url, state: 'queued', detail: '' })), controller, done: false };
+  const job = { controller, done: false };
   importJob = job;
-  renderImportJob();
+  const rows = urls.map((url) => ({ url, state: 'queued', detail: '' }));
+  importRows = rows;
+  $('import-jobs').hidden = false;
+  renderSources();
   await ingest.runDownloadJob(urls, {
     parallel: options.parallel,
     timeoutSeconds: options.timeoutSeconds,
     maxLineChars: options.maxLineChars,
     signal: controller.signal,
     onUpdate: (index, state, detail) => {
-      job.rows[index].state = state;
-      job.rows[index].detail = detail || '';
-      renderImportJob();
+      rows[index].state = state;
+      rows[index].detail = detail || '';
+      renderSources();
     },
     onDocument: (index, text) => {
       const url = urls[index];
       const added = importAdds.then(async () => {
         await addSources([{ title: url, kind: 'import', sourceUrl: url, read: () => text }]);
         if (!sources.some((s) => s.title === url)) throw new Error('not added');
-        job.rows[index].state = 'added';
-        renderImportJob();
+        importRows = importRows.filter((row) => row !== rows[index]);
+        renderSources();
       });
       importAdds = added.catch(() => {});
       return added;
     },
   });
   await importAdds;
+  for (const row of rows) {
+    if (row.state === 'queued') Object.assign(row, { state: 'failed', detail: 'cancelled' });
+  }
   job.done = true;
-  renderImportJob();
+  renderSources();
+  $('import-jobs').hidden = true;
 }
 
 $('import-cancel-btn').addEventListener('click', () => {
   if (importJob) importJob.controller.abort();
-});
-$('import-clear-btn').addEventListener('click', () => {
-  importJob = null;
-  renderImportJob();
 });
 
 $('add-paste-btn').addEventListener('click', async () => {

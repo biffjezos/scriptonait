@@ -528,3 +528,19 @@ textarea {
 .history-table tbody tr.orphan {
   opacity: 0.45;
 }
+
+.source-entry {
+  flex-shrink: 0;
+}
+
+.source-text {
+  margin: 0.25rem 0 0;
+  padding: 0.5rem 0.75rem;
+  max-height: 20rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
