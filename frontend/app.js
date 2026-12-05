@@ -587,12 +587,15 @@ const LAYER_SHARING_FIELDS = {
 /// the vocabulary and size of a model that does not exist yet.
 let lastShapeEstimate = null;
 
-/// Settings' Architecture card: what the model is made of. The Model
-/// Shape fields already hold the loaded model's shape (and the shape a
-/// new model would get), so every row reads from them; only the size
-/// and vocabulary come from the model or the estimate.
+/// The Overview's model sections. The status line above them already
+/// says the size, the training steps and the device, so none of those
+/// are repeated here.
+///
+/// The Model Shape fields (Settings) hold the loaded model's shape, or
+/// the shape a new model would get, so every row reads from them; only
+/// the vocabulary comes from the model or the size estimate.
 function renderArchitecture() {
-  const box = $('architecture-details');
+  const box = $('model-details');
   if (!box) return;
   const layers = Number($('cfg-layers').value) || 0;
   const heads = Number($('cfg-heads').value) || 0;
@@ -600,9 +603,11 @@ function renderArchitecture() {
   const context = Number($('cfg-context').value) || 0;
   const window = Number($('cfg-window').value) || 0;
   const sharing = $('cfg-layer-sharing').value;
-  const sizeSource = model || (lastShapeEstimate && lastShapeEstimate.valid ? lastShapeEstimate : null);
-  const params = sizeSource ? sizeSource.params : 0;
-  const vocab = model ? model.vocabSize : sizeSource ? sizeSource.vocabSize : 0;
+  const vocab = model
+    ? model.vocabSize
+    : lastShapeEstimate && lastShapeEstimate.valid
+      ? lastShapeEstimate.vocabSize
+      : 0;
 
   let attention = 'Multi-head';
   if (kvHeads > 0 && kvHeads < heads) attention = kvHeads === 1 ? 'Multi-query' : 'Grouped-query';
@@ -614,29 +619,45 @@ function renderArchitecture() {
       `${$('cfg-core-loop-min').value}-${$('cfg-core-loop-max').value} core loops + ` +
       `${$('cfg-coda-layers').value} coda`;
   }
-  const rows = [
-    ['Model', model ? 'Loaded' : 'New'],
-    ['Type', 'Decoder-only transformer'],
-    ['Parameters', params ? formatCount(params) : '—'],
-    ['Layers', layers],
-    ['Layer sharing', sharingText],
-    ['Hidden size', $('cfg-hidden').value],
-    ['Attention', `${attention}, ${heads} heads / ${kvHeads} key-value`],
-    ['Attention span', window > 0 && window < context ? `Sliding window ${window} of ${context}` : `Full causal ${context}`],
-    ['Position encoding', 'RoPE'],
-    ['Normalization', 'RMSNorm'],
-    ['Feed-forward', 'SwiGLU'],
-    ['Embeddings', 'Tied input and output'],
-    ['Tokenizer', 'Byte-level BPE'],
-    ['Vocabulary', vocab ? `${formatCount(vocab)} tokens` : '—'],
-    ['Optimizer', 'AdamW, gradient clipping'],
-    ['Generation', 'KV-cached'],
-    ['Mixture of experts', 'Not implemented'],
-    ['Distillation', 'Not implemented'],
+  const sections = [
+    ['Shape', [
+      ['Layers', layers],
+      ['Layer sharing', sharingText],
+      ['Hidden size', $('cfg-hidden').value],
+      ['Context', `${context} tokens`],
+      ['Vocabulary', vocab ? `${formatCount(vocab)} tokens` : '—'],
+    ]],
+    ['Attention', [
+      ['Mechanism', attention],
+      ['Heads', heads],
+      ['Key-value heads', kvHeads],
+      ['Span', window > 0 && window < context ? `Sliding window ${window}` : 'Full causal'],
+    ]],
+    ['Blocks', [
+      ['Type', 'Decoder-only transformer'],
+      ['Position encoding', 'RoPE'],
+      ['Normalization', 'RMSNorm'],
+      ['Feed-forward', 'SwiGLU'],
+      ['Embeddings', 'Tied input and output'],
+    ]],
+    ['Pipeline', [
+      ['Tokenizer', 'Byte-level BPE'],
+      ['Optimizer', 'AdamW, gradient clipping'],
+      ['Generation', 'KV-cached'],
+    ]],
+    ['Not implemented', [
+      ['Mixture of experts', '—'],
+      ['Distillation', '—'],
+    ]],
   ];
-  box.innerHTML = `<dl>${rows
-    .map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHtml(String(value))}</dd></div>`)
-    .join('')}</dl>`;
+  box.innerHTML = sections
+    .map(
+      ([title, rows]) =>
+        `<div class="model-section"><div class="section-label">${title}</div><dl>${rows
+          .map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHtml(String(value))}</dd></div>`)
+          .join('')}</dl></div>`,
+    )
+    .join('');
 }
 
 function renderModelShape(info) {
@@ -826,25 +847,6 @@ function renderModel(info) {
       ? `Your model: ${params} parameters, trained ${info.step.toLocaleString()} steps, ${where}.`
       : `Your model: ${params} parameters, not trained yet, ${where}.`,
   );
-  let sharingRow = '';
-  if (info.layerSharing === 'grouped') {
-    sharingRow = `<div><dt>Layer sharing</dt><dd>Uniform groups, ${info.uniqueLayers} unique</dd></div>`;
-  } else if (info.layerSharing === 'recurrent') {
-    sharingRow = `<div><dt>Layer sharing</dt><dd>Recurrent core, ${info.preludeLayers} prelude + ` +
-      `${info.coreLoopMin}-${info.coreLoopMax} core loops + ${info.codaLayers} coda</dd></div>`;
-  }
-  $('model-details').innerHTML = `
-    <dl>
-      <div><dt>Parameters</dt><dd>${params}</dd></div>
-      <div><dt>Layers</dt><dd>${info.layers}</dd></div>
-      ${sharingRow}
-      <div><dt>Hidden size</dt><dd>${info.hidden}</dd></div>
-      <div><dt>Heads</dt><dd>${info.heads} (${info.kvHeads} key/value)</dd></div>
-      <div><dt>Context</dt><dd>${info.contextLen} tokens, ${info.window}-token attention window</dd></div>
-      <div><dt>Vocabulary</dt><dd>${info.vocabSize} tokens</dd></div>
-      <div><dt>Training steps</dt><dd>${info.step.toLocaleString()}</dd></div>
-      <div><dt>Training and generating on</dt><dd>${escapeHtml(info.device || 'no GPU — cannot train')}</dd></div>
-    </dl>`;
   // Auto-save's suggested file name (Settings tab) is a live default
   // until something's been explicitly chosen — refresh it now that the
   // model its shape-based fallback reads from actually exists.
@@ -3495,7 +3497,7 @@ async function applyProjectBuffer(buffer, label) {
       await db.clearModels();
       model = null;
       setModelStatus('absent', 'No model yet.');
-      $('model-details').replaceChildren();
+      renderArchitecture();
     }
 
     // A full replace, not a merge: refreshSources only ever adds sources

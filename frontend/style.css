@@ -557,3 +557,12 @@ textarea {
   border-radius: 6px;
   font-size: 0.85rem;
 }
+
+.model-section {
+  margin-bottom: 1rem;
+}
+
+.model-section .section-label {
+  font-weight: 600;
+  margin-bottom: 0.35rem;
+}
