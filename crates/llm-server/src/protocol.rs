@@ -60,6 +60,19 @@ pub struct AddSourcesRequest {
 }
 
 #[derive(Serialize)]
+pub struct BenchmarkRowOut {
+    pub batch_size: usize,
+    pub ms_per_step: f64,
+    pub tokens_per_second: f64,
+}
+
+#[derive(Serialize)]
+pub struct BenchmarkResponse {
+    pub batch_size: usize,
+    pub rows: Vec<BenchmarkRowOut>,
+}
+
+#[derive(Serialize)]
 pub struct AddSourcesResponse {
     pub sources: usize,
 }

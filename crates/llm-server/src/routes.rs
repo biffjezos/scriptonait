@@ -21,7 +21,7 @@ use llm_core::tokenizer::Tokenizer;
 use crate::auth;
 use crate::gpu_actor::{self, TrainSettings};
 use crate::protocol::{
-    AddSourcesRequest, AddSourcesResponse, CreateSessionRequest, CreateSessionResponse, ErrorResponse, HealthResponse, TrainStartRequest,
+    AddSourcesRequest, AddSourcesResponse, BenchmarkResponse, BenchmarkRowOut, CreateSessionRequest, CreateSessionResponse, ErrorResponse, HealthResponse, TrainStartRequest,
 };
 use crate::state::AppState;
 
@@ -30,6 +30,7 @@ pub fn router(state: AppState) -> Router {
         .route("/session", post(create_session))
         .route("/session/:id", delete(delete_session))
         .route("/session/:id/sources", post(add_sources))
+        .route("/session/:id/benchmark", post(benchmark))
         .route("/session/:id/train/start", post(start_training))
         .route("/session/:id/train/stop", post(stop_training))
         .route("/session/:id/train/events", get(train_events))
@@ -138,6 +139,30 @@ async fn add_sources(
         .collect();
     match state.gpu.add_sources(id, sources).await {
         Ok(count) => Json(AddSourcesResponse { sources: count }).into_response(),
+        Err(err) => error_response(StatusCode::CONFLICT, err),
+    }
+}
+
+/// Time steps on this server's own device and report the batch size to
+/// use. Needs the corpus uploaded first: the steps are drawn from it.
+async fn benchmark(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    // A step past this is slow to stop, the same ceiling the page's local
+    // benchmark uses.
+    const CEILING_MS: f64 = 1500.0;
+    match state.gpu.benchmark(id, CEILING_MS).await {
+        Ok(result) => Json(BenchmarkResponse {
+            batch_size: result.batch_size,
+            rows: result
+                .rows
+                .into_iter()
+                .map(|r| BenchmarkRowOut {
+                    batch_size: r.batch_size,
+                    ms_per_step: r.ms_per_step,
+                    tokens_per_second: r.tokens_per_second,
+                })
+                .collect(),
+        })
+        .into_response(),
         Err(err) => error_response(StatusCode::CONFLICT, err),
     }
 }

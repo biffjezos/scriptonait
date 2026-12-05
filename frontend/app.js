@@ -139,10 +139,14 @@ async function startRemoteTraining(settings) {
       ? REMOTE_AUTO_LR_FROM_SCRATCH
       : REMOTE_AUTO_LR_TRAINED;
   }
+  // Auto batch size: 0 asks the server to measure its own device after the
+  // corpus is uploaded; a typed one is used as it is.
+  const typedBatch = Number($('train-batch').value) > 0;
+  if (!typedBatch) $('train-stats').textContent = 'Uploading the corpus, then measuring the server…';
   return trainCall('train', {
     checkpointBase64,
     sources: remoteSourcesPayload(),
-    batchSize: settings.batchSize,
+    batchSize: typedBatch ? settings.batchSize : 0,
     peakLearningRate,
     maxSteps: settings.maxSteps,
     autosaveFrequencySteps: settings.autosaveFrequencySteps,

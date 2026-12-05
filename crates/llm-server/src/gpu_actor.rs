@@ -108,6 +108,20 @@ pub struct SessionSpec {
     pub sources: Vec<SourceSpec>,
 }
 
+/// One batch size's timing from `Command::Benchmark`.
+pub struct BenchmarkRow {
+    pub batch_size: usize,
+    pub ms_per_step: f64,
+    pub tokens_per_second: f64,
+}
+
+/// What the server measured on its own device: every batch size tried,
+/// and the one a run should use.
+pub struct BenchmarkResult {
+    pub batch_size: usize,
+    pub rows: Vec<BenchmarkRow>,
+}
+
 pub struct SessionCreated {
     pub session_id: SessionId,
     pub vocab_size: u32,
@@ -126,6 +140,11 @@ enum Command {
         session_id: SessionId,
         sources: Vec<SourceSpec>,
         reply: oneshot::Sender<Result<usize, String>>,
+    },
+    Benchmark {
+        session_id: SessionId,
+        ceiling_ms: f64,
+        reply: oneshot::Sender<Result<BenchmarkResult, String>>,
     },
     StartTraining {
         session_id: SessionId,
@@ -171,6 +190,9 @@ fn reject_busy(cmd: Command) {
         Command::AddSources { reply, .. } => {
             let _ = reply.send(Err(busy));
         }
+        Command::Benchmark { reply, .. } => {
+            let _ = reply.send(Err(busy));
+        }
         Command::StartTraining { reply, .. } => {
             let _ = reply.send(Err(busy));
         }
@@ -212,6 +234,10 @@ impl GpuActorHandle {
 
     pub async fn add_sources(&self, session_id: SessionId, sources: Vec<SourceSpec>) -> Result<usize, String> {
         self.call(|reply| Command::AddSources { session_id, sources, reply }).await?
+    }
+
+    pub async fn benchmark(&self, session_id: SessionId, ceiling_ms: f64) -> Result<BenchmarkResult, String> {
+        self.call(|reply| Command::Benchmark { session_id, ceiling_ms, reply }).await?
     }
 
     pub async fn start_training(&self, session_id: SessionId, settings: TrainSettings) -> Result<(), String> {
@@ -329,6 +355,19 @@ fn handle(
                 session.corpus.upsert(&source.id, &source.text, source.is_html);
             }
             let _ = reply.send(Ok(session.corpus.num_sources()));
+        }
+
+        Command::Benchmark { session_id, ceiling_ms, reply } => {
+            let Some(session) = sessions.get_mut(&session_id) else {
+                let _ = reply.send(Err(format!("no session {session_id}")));
+                return;
+            };
+            let result = benchmark_session(ctx, session, ceiling_ms);
+            // The timed steps changed the trainer's own copy of the
+            // weights and its Adam state. Dropping it means the real run
+            // builds a fresh one from the session's untouched weights.
+            session.trainer = None;
+            let _ = reply.send(result);
         }
 
         Command::GetCheckpoint { session_id, reply } => {
@@ -512,6 +551,64 @@ fn run_training(
         step: session.step,
         reason: stop_reason.unwrap_or_else(|| "finished".to_string()),
     });
+}
+
+/// Time training steps at growing batch sizes on this device, with the
+/// session's own corpus and model, and pick the batch size a run should
+/// use: the one with the most tokens per second, never one whose step
+/// takes longer than `ceiling_ms` (a long step makes Stop slow to land),
+/// and stopping once a bigger batch is no faster per token. The same rule
+/// the page's local benchmark follows.
+fn benchmark_session(ctx: &GpuContext, session: &mut Session, ceiling_ms: f64) -> Result<BenchmarkResult, String> {
+    // Total time this may take, so a slow device cannot sit in it for long.
+    const BUDGET_SECONDS: f64 = 90.0;
+    const CANDIDATES: [usize; 7] = [1, 2, 4, 8, 16, 32, 64];
+    const MIN_GAIN: f64 = 1.05;
+
+    let t_len = session.config.context_len;
+    let mut trainer = GpuTrainer::new(ctx, &session.config, &session.weights, t_len)
+        .map_err(|err| format!("could not allocate training state: {err}"))?;
+    let mut rng = Rng::seed_from_u64(7);
+    let started = Instant::now();
+    let mut rows: Vec<BenchmarkRow> = Vec::new();
+    let mut best: Option<usize> = None;
+
+    for &candidate in &CANDIDATES {
+        if started.elapsed().as_secs_f64() > BUDGET_SECONDS {
+            break;
+        }
+        let Some(batch) = session.corpus.sample_batch(candidate, t_len, &mut rng) else { break };
+        // lr 0: the numbers matter, not what the step learns.
+        let mut step = |trainer: &mut GpuTrainer| {
+            pollster::block_on(trainer.train_step(ctx, &batch.inputs, &batch.targets, 0.0, 0.0, 1.0, None))
+        };
+        // The first step compiles pipelines and allocates; it is not timed.
+        if candidate == CANDIDATES[0] {
+            step(&mut trainer).map_err(|err| format!("benchmark step failed: {err}"))?;
+        }
+        const REPEATS: usize = 2;
+        let timer = Instant::now();
+        let mut tokens = 0usize;
+        for _ in 0..REPEATS {
+            let report = step(&mut trainer).map_err(|err| format!("benchmark step failed: {err}"))?;
+            tokens += report.tokens as usize;
+        }
+        let seconds = timer.elapsed().as_secs_f64();
+        let ms = seconds * 1000.0 / REPEATS as f64;
+        let rate = tokens as f64 / seconds.max(1e-9);
+        let previous = rows.last().map(|row| row.tokens_per_second);
+        rows.push(BenchmarkRow { batch_size: candidate, ms_per_step: ms, tokens_per_second: rate });
+        if ms > ceiling_ms && best.is_some() {
+            rows.pop();
+            break;
+        }
+        if previous.is_some_and(|p| rate < p * MIN_GAIN) {
+            break;
+        }
+        best = Some(candidate);
+    }
+    let batch_size = best.ok_or_else(|| "the benchmark could not time a single step on this device".to_string())?;
+    Ok(BenchmarkResult { batch_size, rows })
 }
 
 struct BuiltSession {

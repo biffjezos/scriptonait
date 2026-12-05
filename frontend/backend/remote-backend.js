@@ -158,8 +158,16 @@ export class RemoteBackend extends Backend {
       for (const piece of splitSources(sources, SOURCE_UPLOAD_CHARS)) {
         await this.postJson(`/session/${this.sessionId}/sources`, { sources: piece });
       }
+      // A batch size of 0 asks the server to measure its own device and
+      // choose; anything else is the one the page was given.
+      let batch = batchSize;
+      if (!(batch > 0)) {
+        const measured = await this.postJson(`/session/${this.sessionId}/benchmark`, {});
+        batch = measured.batch_size;
+        console.info('[scriptonait] server benchmark', measured);
+      }
       await this.postJson(`/session/${this.sessionId}/train/start`, {
-        batch_size: batchSize,
+        batch_size: batch,
         peak_learning_rate: peakLearningRate,
         max_steps: maxSteps,
       });
