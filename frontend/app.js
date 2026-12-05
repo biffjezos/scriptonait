@@ -2587,6 +2587,10 @@ function renderMachineProfile() {
   // typed, or 1" is only true when there is no matching measurement to
   // fall back on either; used to be shown whenever the toggle was off,
   // even with a perfectly good matching profile already in hand.
+  if (trainingBackendPref === 'remote' && (!machineProfile || !profileShapeMatches(machineProfile))) {
+    text.textContent = 'Remote training is not measured. Batch size falls back to what is typed, or 1.';
+    return;
+  }
   if (!benchmarkAutoEnabled && (!machineProfile || !profileShapeMatches(machineProfile))) {
     text.textContent = 'Auto-benchmark is off. Batch size falls back to what is typed, or 1.';
     return;
@@ -3131,7 +3135,9 @@ $('train-btn').addEventListener('click', async () => {
     // settings that follow are read off that measurement, so it has to
     // happen first — and it only ever happens once per adapter and
     // model shape, because the answer is stored.
-    if (benchmarkAutoEnabled && (!machineProfile || !profileShapeMatches(machineProfile))) {
+    // Not for a remote run: what it would time is this browser's GPU, and the
+    // training happens on the server.
+    if (trainingBackendPref !== 'remote' && benchmarkAutoEnabled && (!machineProfile || !profileShapeMatches(machineProfile))) {
       $('train-stats').textContent =
         'Measuring this machine — timing a few steps to pick the settings…';
       await runBenchmark().catch((error) => {
