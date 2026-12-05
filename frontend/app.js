@@ -83,14 +83,15 @@ function bytesToBase64(bytes) {
 /// when the Document Import setting says so, then its text.
 function trainingText(source) {
   const meta = source.meta;
-  if (!meta || $('import-meta-context').value !== 'on') return source.rawText;
+  if (!meta) return source.rawText;
+  const use = readMetaUse().header;
   const lines = [];
-  if (meta.title) lines.push(`Title: ${meta.title}`);
-  if (meta.author) lines.push(`Author: ${meta.author}`);
-  if (meta.date) lines.push(`Date: ${meta.date}`);
-  if (meta.language) lines.push(`Language: ${meta.language}`);
-  if (meta.tags) lines.push(`Tags: ${meta.tags.join(', ')}`);
-  if (meta.description) lines.push(`Description: ${meta.description}`);
+  if (use.title && meta.title) lines.push(`Title: ${meta.title}`);
+  if (use.author && meta.author) lines.push(`Author: ${meta.author}`);
+  if (use.date && meta.date) lines.push(`Date: ${meta.date}`);
+  if (use.language && meta.language) lines.push(`Language: ${meta.language}`);
+  if (use.tags && meta.tags) lines.push(`Tags: ${meta.tags.join(', ')}`);
+  if (use.description && meta.description) lines.push(`Description: ${meta.description}`);
   return lines.length ? `${lines.join('\n')}\n\n${source.rawText}` : source.rawText;
 }
 
@@ -1417,8 +1418,10 @@ function updateSourceSummary(list, note = '') {
 /// description when the list gave them, nothing otherwise.
 function instructionSubject(source) {
   const meta = source.meta || {};
-  const parts = [meta.title, meta.description].filter(Boolean);
-  return parts.join(': ').replace(/[;\r\n]+/g, ',').slice(0, 200);
+  const use = readMetaUse().subject;
+  const parts = META_FIELDS.filter((f) => use[f] && meta[f])
+    .map((f) => (Array.isArray(meta[f]) ? meta[f].join(', ') : meta[f]));
+  return parts.join(' - ').replace(/[;\r\n]+/g, ',').slice(0, 200);
 }
 
 async function syncSource(source) {
@@ -1561,16 +1564,36 @@ function readImportOptions() {
     maxLineChars: Number($('import-line-width').value),
     timeoutSeconds: Number($('import-timeout').value),
     parallel: Number($('import-parallel').value),
-    metaContext: $('import-meta-context').value === 'on',
+    metaHeader: readMetaUse().header,
+    metaSubject: readMetaUse().subject,
   };
+}
+
+/// The Document Import panel's metadata grid: which fields go into a
+/// source's text header, and which into its instruction line's subject.
+const META_FIELDS = ['title', 'description', 'author', 'date', 'language', 'tags'];
+function readMetaUse() {
+  const read = (column) => Object.fromEntries(META_FIELDS.map((f) => [f, $(`meta-${column}-${f}`).checked]));
+  return { header: read('header'), subject: read('subject') };
+}
+function applyMetaUse(options) {
+  for (const [column, key] of [['header', 'metaHeader'], ['subject', 'metaSubject']]) {
+    const saved = options[key];
+    // Saved before the grid existed: the old single switch meant "the
+    // whole header", and said nothing about the instruction line.
+    if (!saved && column === 'header' && typeof options.metaContext === 'boolean') {
+      for (const f of META_FIELDS) $(`meta-header-${f}`).checked = options.metaContext;
+    }
+    if (saved) for (const f of META_FIELDS) $(`meta-${column}-${f}`).checked = Boolean(saved[f]);
+  }
 }
 for (const id of ['import-line-width', 'import-timeout', 'import-parallel']) {
   $(id).addEventListener('change', () =>
     withNotice('Saving setting', 'Setting saved', () => db.putImportOptions(readImportOptions())));
 }
-// The header the model reads is part of every source that has metadata,
-// so changing this hands those sources over again.
-$('import-meta-context').addEventListener('change', () =>
+// Both the header and the instruction subject are built from a source's
+// metadata, so changing a choice hands those sources over again.
+$('meta-use').addEventListener('change', () =>
   withNotice('Saving setting', 'Setting saved', async () => {
     await db.putImportOptions(readImportOptions());
     await Promise.allSettled(sources.filter((s) => s.meta).map(syncSource));
@@ -4615,9 +4638,7 @@ async function applyLoadedSettings() {
       if (importOptions.maxLineChars >= 0) $('import-line-width').value = String(importOptions.maxLineChars);
       if (importOptions.timeoutSeconds >= 0) $('import-timeout').value = String(importOptions.timeoutSeconds);
       if (importOptions.parallel > 0) $('import-parallel').value = String(importOptions.parallel);
-      if (typeof importOptions.metaContext === 'boolean') {
-        $('import-meta-context').value = importOptions.metaContext ? 'on' : 'off';
-      }
+      applyMetaUse(importOptions);
     }
   } catch (error) {
     console.warn('[scriptonait] could not read import options', error);

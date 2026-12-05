@@ -662,12 +662,44 @@
                 <label class="form-label" for="import-parallel">Parallel downloads</label>
                 <input type="number" id="import-parallel" class="form-control" value="4" min="1" max="16" step="1" />
               </div>
-              <div class="col-sm-6 col-md-4">
-                <label class="form-label" for="import-meta-context">Metadata as training context</label>
-                <select id="import-meta-context" class="form-select">
-                  <option value="on" selected>On</option>
-                  <option value="off">Off</option>
-                </select>
+              <div class="col-12">
+                <table class="table table-sm w-auto mb-0" id="meta-use">
+                  <thead>
+                    <tr><th>Metadata</th><th>Text header</th><th>Instruction line</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Title</td>
+                      <td><input type="checkbox" id="meta-header-title" class="form-check-input" /></td>
+                      <td><input type="checkbox" id="meta-subject-title" class="form-check-input" checked /></td>
+                    </tr>
+                    <tr>
+                      <td>Description</td>
+                      <td><input type="checkbox" id="meta-header-description" class="form-check-input" /></td>
+                      <td><input type="checkbox" id="meta-subject-description" class="form-check-input" checked /></td>
+                    </tr>
+                    <tr>
+                      <td>Author</td>
+                      <td><input type="checkbox" id="meta-header-author" class="form-check-input" /></td>
+                      <td><input type="checkbox" id="meta-subject-author" class="form-check-input" /></td>
+                    </tr>
+                    <tr>
+                      <td>Date</td>
+                      <td><input type="checkbox" id="meta-header-date" class="form-check-input" /></td>
+                      <td><input type="checkbox" id="meta-subject-date" class="form-check-input" /></td>
+                    </tr>
+                    <tr>
+                      <td>Language</td>
+                      <td><input type="checkbox" id="meta-header-language" class="form-check-input" /></td>
+                      <td><input type="checkbox" id="meta-subject-language" class="form-check-input" /></td>
+                    </tr>
+                    <tr>
+                      <td>Tags</td>
+                      <td><input type="checkbox" id="meta-header-tags" class="form-check-input" /></td>
+                      <td><input type="checkbox" id="meta-subject-tags" class="form-check-input" /></td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>
