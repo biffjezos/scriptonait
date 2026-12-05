@@ -583,6 +583,62 @@ const LAYER_SHARING_FIELDS = {
   ],
 };
 
+/// The newest shape estimate, kept so the Architecture card can state
+/// the vocabulary and size of a model that does not exist yet.
+let lastShapeEstimate = null;
+
+/// Settings' Architecture card: what the model is made of. The Model
+/// Shape fields already hold the loaded model's shape (and the shape a
+/// new model would get), so every row reads from them; only the size
+/// and vocabulary come from the model or the estimate.
+function renderArchitecture() {
+  const box = $('architecture-details');
+  if (!box) return;
+  const layers = Number($('cfg-layers').value) || 0;
+  const heads = Number($('cfg-heads').value) || 0;
+  const kvHeads = Number($('cfg-kv-heads').value) || 0;
+  const context = Number($('cfg-context').value) || 0;
+  const window = Number($('cfg-window').value) || 0;
+  const sharing = $('cfg-layer-sharing').value;
+  const sizeSource = model || (lastShapeEstimate && lastShapeEstimate.valid ? lastShapeEstimate : null);
+  const params = sizeSource ? sizeSource.params : 0;
+  const vocab = model ? model.vocabSize : sizeSource ? sizeSource.vocabSize : 0;
+
+  let attention = 'Multi-head';
+  if (kvHeads > 0 && kvHeads < heads) attention = kvHeads === 1 ? 'Multi-query' : 'Grouped-query';
+  let sharingText = 'Off';
+  if (sharing === 'grouped') sharingText = `Uniform groups, ${$('cfg-unique-layers').value} unique`;
+  if (sharing === 'recurrent') {
+    sharingText =
+      `Recurrent core, ${$('cfg-prelude-layers').value} prelude + ` +
+      `${$('cfg-core-loop-min').value}-${$('cfg-core-loop-max').value} core loops + ` +
+      `${$('cfg-coda-layers').value} coda`;
+  }
+  const rows = [
+    ['Model', model ? 'Loaded' : 'New'],
+    ['Type', 'Decoder-only transformer'],
+    ['Parameters', params ? formatCount(params) : '—'],
+    ['Layers', layers],
+    ['Layer sharing', sharingText],
+    ['Hidden size', $('cfg-hidden').value],
+    ['Attention', `${attention}, ${heads} heads / ${kvHeads} key-value`],
+    ['Attention span', window > 0 && window < context ? `Sliding window ${window} of ${context}` : `Full causal ${context}`],
+    ['Position encoding', 'RoPE'],
+    ['Normalization', 'RMSNorm'],
+    ['Feed-forward', 'SwiGLU'],
+    ['Embeddings', 'Tied input and output'],
+    ['Tokenizer', 'Byte-level BPE'],
+    ['Vocabulary', vocab ? `${formatCount(vocab)} tokens` : '—'],
+    ['Optimizer', 'AdamW, gradient clipping'],
+    ['Generation', 'KV-cached'],
+    ['Mixture of experts', 'Not implemented'],
+    ['Distillation', 'Not implemented'],
+  ];
+  box.innerHTML = `<dl>${rows
+    .map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHtml(String(value))}</dd></div>`)
+    .join('')}</dl>`;
+}
+
 function renderModelShape(info) {
   const fields = [
     ['cfg-layers', info && info.layers],
@@ -612,6 +668,7 @@ function renderModelShape(info) {
     for (const [suffix] of fieldList) $(`cfg-${suffix}`).disabled = Boolean(info);
   }
   $('shape-hint').textContent = info ? 'Fixed' : 'New model shape:';
+  renderArchitecture();
   refreshShapeEstimate();
 }
 
@@ -682,6 +739,7 @@ function formatBytes(bytes) {
 }
 
 async function refreshShapeEstimate() {
+  renderArchitecture();
   const box = $('shape-estimate');
   if (!box) return;
   // With a model loaded the fields state its shape and cannot be
@@ -709,6 +767,8 @@ async function refreshShapeEstimate() {
   }
   // Keystrokes race: only the newest answer may write.
   if (token !== shapeEstimateToken) return;
+  lastShapeEstimate = estimate;
+  renderArchitecture();
 
   if (!estimate.valid) {
     box.textContent = `This shape will not build: ${estimate.problem}`;
