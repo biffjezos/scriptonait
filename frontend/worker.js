@@ -80,6 +80,17 @@ const PLATEAU_FLOOR = 0.05;
 /// not enough curve yet to measure the noise from.
 const PLATEAU_MIN_DELTA = 0.005;
 
+/// How much longer an adaptively-extended plan grows each time — a
+/// fifth more steps, the same fraction WSD_DECAY_FRACTION reserves for
+/// decaying, so an extension gives roughly another decay window's worth
+/// of room rather than an arbitrary bump.
+const PLAN_EXTEND_FRACTION = 0.2;
+/// How many times one run may extend itself. Every extension requires
+/// fresh evidence of real improvement (see heldOutTrend), so this is a
+/// backstop against a curve that keeps barely clearing the noise floor
+/// forever, not the expected case.
+const PLAN_EXTEND_MAX_TIMES = 5;
+
 /// The smallest movement that counts as movement, as a fraction of the
 /// loss level itself.
 ///
@@ -302,10 +313,29 @@ async function initGpu() {
   }
 }
 
+/// Layer sharing's mode select (`off`/`grouped`/`recurrent`) as the u32
+/// tag `WasmLLM.new`/`describe_shape` take — see `dto::layer_sharing_from_raw`
+/// on the Rust side, which this mirrors.
+function layerSharingModeTag(mode) {
+  return { off: 0, grouped: 1, recurrent: 2 }[mode] || 0;
+}
+
+/// The inverse of `layerSharingModeTag`, for reporting a loaded model's
+/// own shape back to the page.
+function layerSharingModeName(tag) {
+  return ['off', 'grouped', 'recurrent'][tag] || 'off';
+}
+
 function describeModel() {
   const info = llm.info();
   return {
     layers: info.layers,
+    layerSharing: layerSharingModeName(info.layer_sharing_mode),
+    uniqueLayers: info.unique_layers,
+    preludeLayers: info.prelude_layers,
+    codaLayers: info.coda_layers,
+    coreLoopMin: info.core_loop_min,
+    coreLoopMax: info.core_loop_max,
     hidden: info.hidden,
     heads: info.heads,
     kvHeads: info.kv_heads,
@@ -333,7 +363,7 @@ function describePrompt(prompt) {
   };
 }
 
-async function generate({ prompt, extraContext, temperature, topK, topP, minP, repetitionPenalty, seed, maxTokens }) {
+async function generate({ prompt, extraContext, temperature, topK, topP, minP, repetitionPenalty, seed, maxTokens, coreLoops }) {
   stopRequested = false;
   const startedAt = performance.now();
   let lastPost = 0;
@@ -352,6 +382,9 @@ async function generate({ prompt, extraContext, temperature, topK, topP, minP, r
     // 0 = continuous: length stays whatever the prompt itself asks for
     // (or the default budget, if it asks for nothing).
     maxTokens || 0,
+    // 0 = the model's own maximum; meaningless (ignored) unless the
+    // loaded model's Layer sharing is Recurrent core.
+    coreLoops || 0,
     (piece, words) => {
       tokens += 1;
       // Text goes back immediately — that's what makes the page feel
@@ -425,6 +458,7 @@ async function trainingSample(prompt, maxTokens, sampling) {
     // without pausing it.
     inferenceDevice !== 'cpu',
     maxTokens || 0,
+    sampling.coreLoops || 0,
     () => true,
   );
   return result.text;
@@ -463,6 +497,23 @@ async function trainingSample(prompt, maxTokens, sampling) {
 /// work".
 const TOKENS_PER_PARAM = 20;
 
+/// The Settings tab's Training Mode "Auto" peak learning rate, before
+/// this model has seen its own compute-optimal token budget
+/// (`TOKENS_PER_PARAM * params`, the same "wanted" figure `planActions`
+/// already advises against) — large enough to actually learn a language
+/// from a random start. 6e-4 is what nanoGPT uses for a 768-wide GPT-2;
+/// a narrower model tolerates more rather than less, so it is
+/// conservative at the widths this page builds.
+const AUTO_LR_FROM_SCRATCH = 6e-4;
+/// Auto's peak rate once a model is past that budget: small enough not
+/// to undo what it already knows. Whether a model is "past" its budget
+/// is judged fresh every settings push (see `applyLiveSettings`) against
+/// live `tokensSeen` — not against whether the model was ever reloaded
+/// from storage, which `model.pretrained` used to stand in for and got
+/// this permanently wrong for any model that had survived one page
+/// reload, regardless of how little of its budget it had actually used.
+const AUTO_LR_TRAINED = 5e-5;
+
 /// How many passes over the same text are worth making. Muennighoff et
 /// al. (2023) found repeated data holds up well to about four epochs and
 /// decays after; past roughly sixteen it adds nearly nothing. Four is
@@ -475,6 +526,39 @@ const USEFUL_EPOCHS = 4;
 /// be what is limiting it. Ten million is where a model this size
 /// starts producing sentences rather than words.
 const TOKENS_BEFORE_JUDGING_THE_CORPUS = 10e6;
+
+/// How much the held-out curve moved between its two most recent
+/// windows of measurements, and the noise floor to judge that move
+/// against: `trend > noise` is still meaningfully improving, `trend <
+/// -noise` has risen (memorizing), anything in between is a plateau.
+/// `{ trend: null, noise: 0 }` before there is enough history or enough
+/// of the corpus has gone through the model for either answer to mean
+/// anything (see TOKENS_BEFORE_JUDGING_HELD_OUT) — every caller must
+/// treat `null` as "no verdict yet," not as zero.
+///
+/// Shared by `trainingPhase` and the adaptive scheduler axes (cool-down
+/// timing, plan length) below, so anything that asks "is this curve
+/// still improving" asks it through the exact same math. They used to
+/// each keep their own copy: the plateau detector cut the learning rate
+/// in half at step 3,800 while the phase display beside it said
+/// "held-out loss still improving", because each read the curve's own
+/// spread through a different formula. heldOutNoise's relative floor
+/// also matters here specifically — a curve that has gone smooth rather
+/// than actually flat has almost no spread of its own, and a noise
+/// floor built only from that spread is what mistook a still-falling
+/// curve for a plateau before.
+function heldOutTrend(heldOut, tokensSeen) {
+  const WINDOW = 5;
+  if (heldOut.length < WINDOW * 2 || tokensSeen < TOKENS_BEFORE_JUDGING_HELD_OUT) {
+    return { trend: null, noise: 0 };
+  }
+  const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+  const recent = heldOut.slice(-WINDOW * 2);
+  return {
+    trend: mean(recent.slice(0, WINDOW)) - mean(recent.slice(WINDOW)),
+    noise: heldOutNoise(heldOut, WINDOW),
+  };
+}
 
 /// Which phase of a run this is, and what that means for what you are
 /// looking at.
@@ -496,32 +580,12 @@ function trainingPhase(plan, { heldOut, trainingLoss }) {
     };
   }
 
-  // Trend over the held-out curve, on the same window and against the
-  // same noise floor the corpus advice uses (heldOutNoise, not a second
-  // copy of its math), so the two never disagree about which way the
-  // line is going. They used to: the plateau detector cut the learning
-  // rate in half at step 3,800 while the phase beside it said "held-out
-  // loss still improving", because each read the curve's own spread
-  // through a different formula. heldOutNoise's relative floor also
-  // matters here specifically — a curve that has gone smooth rather than
-  // actually flat has almost no spread of its own, and a noise floor
-  // built only from that spread is what mistook a still-falling curve
-  // for a plateau before.
-  //
-  // Both are gated on the model having actually been trained. A curve
-  // 250 steps into a run is falling off a cliff; the difference between
-  // two adjacent windows of it is about how steep the cliff is at two
-  // nearby moments, and calling that "overfitting" is how a page ends up
+  // Both gated on the model having actually been trained. A curve 250
+  // steps into a run is falling off a cliff; the difference between two
+  // adjacent windows of it is about how steep the cliff is at two nearby
+  // moments, and calling that "overfitting" is how a page ends up
   // warning about memorization before the model can spell.
-  const WINDOW = 5;
-  let trend = null;
-  let noise = 0;
-  if (heldOut.length >= WINDOW * 2 && plan.tokensSeen >= TOKENS_BEFORE_JUDGING_HELD_OUT) {
-    const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
-    const recent = heldOut.slice(-WINDOW * 2);
-    noise = heldOutNoise(heldOut, WINDOW);
-    trend = mean(recent.slice(0, WINDOW)) - mean(recent.slice(WINDOW));
-  }
+  const { trend, noise } = heldOutTrend(heldOut, plan.tokensSeen);
   const gap = trainingLoss === null || heldOut.length === 0
     ? null
     : heldOut[heldOut.length - 1] - trainingLoss;
@@ -987,6 +1051,11 @@ async function benchmark({ ceilingMs = 1500, budgetMs = 60000, repeats = 3 } = {
     // measured against a different model says nothing about this one.
     shape: {
       layers: info.layers,
+      layerSharing: layerSharingModeName(info.layer_sharing_mode),
+      uniqueLayers: info.unique_layers,
+      preludeLayers: info.prelude_layers,
+      codaLayers: info.coda_layers,
+      coreLoopMax: info.core_loop_max,
       hidden: info.hidden,
       heads: info.heads,
       kvHeads: info.kv_heads,
@@ -1085,6 +1154,19 @@ const live = {
   // Settings tab's Warm-up control and `set_warmup_strategy`. `false` is
   // the existing 2%-of-plan heuristic every plan has used until now.
   warmupVariance: false,
+  // The Training tab's own Mode control (not the Scheduler's) — true
+  // picks AUTO_LR_FROM_SCRATCH/AUTO_LR_TRAINED by live token budget on
+  // every settings push instead of using whatever `peakLearningRate`
+  // was sent; see `applyLiveSettings`.
+  autoLearningRate: true,
+  // The Settings tab's "Decay start" and "Plan length" controls — only
+  // reachable when Cool-down timing is Deferred (WSD) and Stable phase
+  // is Flat, same guard `applySchedulerCompatibility` already enforces
+  // for reactive-cuts. Both false is every plan's behavior until now:
+  // decay starts at the fixed WSD_DECAY_FRACTION point, and a plan never
+  // grows itself.
+  decayStartAdaptive: false,
+  planLengthAdaptive: false,
 };
 
 /// One place both `train()` (seeding from the settings a run started
@@ -1095,9 +1177,9 @@ const live = {
 /// touched, so a partial push from one changed control never resets
 /// anything else.
 function applyLiveSettings({
-  batchSize, maxSteps, effort, peakLearningRate, scheduleMode, boundarySampleRate,
+  batchSize, maxSteps, effort, peakLearningRate, autoLearningRate, scheduleMode, boundarySampleRate,
   autosaveFrequencySteps, metricsEvery, sampleEvery, samplePrompt, sampleMaxTokens, sampling,
-  warmupVariance,
+  warmupVariance, decayStartAdaptive, planLengthAdaptive,
 } = {}) {
   if (typeof batchSize === 'number' && batchSize > 0) live.batchSize = batchSize;
   // Before `maxSteps` below: set_project_plan reads this same strategy
@@ -1134,28 +1216,42 @@ function applyLiveSettings({
         `switched to ${scheduleMode}; an earlier plateau cut (${before.toFixed(2)}x) was cleared`);
     }
   }
-  if (typeof peakLearningRate === 'number' && peakLearningRate > 0 && llm) {
+  if (typeof autoLearningRate === 'boolean') live.autoLearningRate = autoLearningRate;
+  // Auto mode picks its own rate, judged fresh against this model's
+  // *live* token count every time settings are pushed — not decided
+  // once at Train and never revisited, and not standing in a fact about
+  // the model (whether it was ever reloaded from storage, which is what
+  // `pretrained` used to mean here and got permanently wrong for any
+  // model that had survived one page reload). `peakLearningRate` is
+  // still what Manual mode's typed rate arrives as.
+  let effectiveLr = peakLearningRate;
+  if (live.autoLearningRate && llm) {
+    const plan = JSON.parse(llm.training_plan());
+    effectiveLr = plan.tokensSeen < plan.params * TOKENS_PER_PARAM ? AUTO_LR_FROM_SCRATCH : AUTO_LR_TRAINED;
+  }
+  if (typeof effectiveLr === 'number' && effectiveLr > 0 && llm) {
     const before = JSON.parse(llm.training_plan()).peakLr;
-    llm.set_learning_rate(peakLearningRate);
+    llm.set_learning_rate(effectiveLr);
     const plan = JSON.parse(llm.training_plan());
     if (plan.peakLr !== before) {
-      // A rate set by hand is the user overriding the schedule's own
-      // judgment — a plateau cut still sitting underneath it from
-      // whatever the rate used to be would keep suppressing it, and the
-      // user asking for a specific rate would silently not get it. This
-      // was the actual shape of "I can't change the learning rate":
-      // typing a new peak while plateau_scale was already down at its
-      // 0.05 floor changed nothing about the rate actually in force.
+      // A rate change — auto-selected or typed by hand, either is the
+      // schedule's own judgment being overridden — clears a plateau cut
+      // still sitting underneath it from whatever the rate used to be,
+      // which would otherwise keep suppressing it. This was the actual
+      // shape of "I can't change the learning rate": a new peak set
+      // while plateau_scale was already down at its 0.05 floor changed
+      // nothing about the rate actually in force.
       const hadCut = plan.plateauScale < 1;
       if (hadCut) llm.reset_plateau_scale();
       const inForce = JSON.parse(llm.training_plan()).lrNow;
+      const how = live.autoLearningRate ? 'auto-selected' : 'set by hand';
       log(
-        `peak learning rate changed from ${before.toExponential(2)} to ` +
+        `peak learning rate ${how}: ${before.toExponential(2)} to ` +
           `${plan.peakLr.toExponential(2)}; the rate in force is now ${inForce.toExponential(2)}` +
           (hadCut ? ' (an earlier plateau cut was cleared)' : ''),
       );
       recordEvent(plan.step, 'rate-changed',
-        `peak learning rate changed by hand from ${before.toExponential(2)} to ` +
+        `peak learning rate ${how} from ${before.toExponential(2)} to ` +
         `${plan.peakLr.toExponential(2)} (in force: ${inForce.toExponential(2)})` +
         (hadCut ? ' — cleared an earlier plateau cut' : ''));
     }
@@ -1173,20 +1269,22 @@ function applyLiveSettings({
   if (typeof samplePrompt === 'string') live.samplePrompt = samplePrompt;
   if (typeof sampleMaxTokens === 'number') live.sampleMaxTokens = sampleMaxTokens;
   if (sampling) live.sampling = sampling;
+  if (typeof decayStartAdaptive === 'boolean') live.decayStartAdaptive = decayStartAdaptive;
+  if (typeof planLengthAdaptive === 'boolean') live.planLengthAdaptive = planLengthAdaptive;
 }
 
 async function train({
-  batchSize, peakLearningRate, maxSteps, effort, scheduleMode, sampleEvery, samplePrompt,
-  sampleMaxTokens, sampling, autosaveFrequencySteps, metricsEvery, boundarySampleRate,
-  warmupVariance,
+  batchSize, peakLearningRate, autoLearningRate, maxSteps, effort, scheduleMode, sampleEvery,
+  samplePrompt, sampleMaxTokens, sampling, autosaveFrequencySteps, metricsEvery, boundarySampleRate,
+  warmupVariance, decayStartAdaptive, planLengthAdaptive,
 }) {
   // The exact same call a mid-run settings change makes — see
   // `applyLiveSettings`'s own doc comment. Starting a run is that
   // function's seed case, not a second code path.
   applyLiveSettings({
-    batchSize, maxSteps, effort, peakLearningRate, scheduleMode, boundarySampleRate,
+    batchSize, maxSteps, effort, peakLearningRate, autoLearningRate, scheduleMode, boundarySampleRate,
     autosaveFrequencySteps, metricsEvery, sampleEvery, samplePrompt, sampleMaxTokens, sampling,
-    warmupVariance,
+    warmupVariance, decayStartAdaptive, planLengthAdaptive,
   });
   stopRequested = false;
   training = true;
@@ -1215,7 +1313,7 @@ async function train({
     startingAtStep: llm.step(),
     peakLearningRate: startingPlan.peakLr,
     effort: live.effort,
-    learningRate: peakLearningRate > 0 ? peakLearningRate : 'automatic',
+    learningRate: live.autoLearningRate ? 'automatic' : peakLearningRate,
     plateauScale: llm.plateau_scale(),
     params: info.params,
   });
@@ -1250,7 +1348,6 @@ async function train({
   // Held-out losses in order, so the run can say when more text would
   // help more than more steps.
   const heldOut = [];
-  let lastAdvice = null;
   // The phase the run was last seen in, so a change of phase is
   // announced once instead of on every recomputation.
   let lastPhase = null;
@@ -1269,6 +1366,9 @@ async function train({
   let bestSeen = null;
   // Median-ish step cost, for the estimate of how long the rest takes.
   let recentStepMs = null;
+  // How many times "Plan length: Adaptive, extends" has grown this run's
+  // plan — see PLAN_EXTEND_MAX_TIMES.
+  let planExtensions = 0;
 
   // Say where the run is starting from before it starts: which phase,
   // how much text there is for a model this size, what would help.
@@ -1541,6 +1641,79 @@ async function train({
               }
             }
           }
+
+          // The two adaptive scheduler axes ("Decay start", "Plan
+          // length") — both read the current plan fresh, since either
+          // may have just changed it under the other.
+          {
+            const plan = JSON.parse(llm.training_plan());
+
+            // Decay start, adaptive: bring WSD's decay forward from the
+            // fixed WSD_DECAY_FRACTION point to right now, the first
+            // time the held-out curve stops clearing its own noise
+            // floor — the same signal trainingPhase calls a plateau (or
+            // worse, overfitting; either way, early cool-down is the
+            // right response). Only ever moves decay earlier, never
+            // later: once the fixed point arrives on its own, `step <
+            // wsdDecayStart` is already false and there is nothing left
+            // to do here.
+            if (live.scheduleMode === 'wsd' && live.decayStartAdaptive && llm.step() < plan.wsdDecayStart) {
+              const { trend, noise } = heldOutTrend(heldOut, plan.tokensSeen);
+              if (trend !== null && trend < noise) {
+                const fixedPoint = plan.wsdDecayStart;
+                llm.set_decay_start(llm.step());
+                log(
+                  `adaptive cool-down: held-out loss has stopped improving — starting the decay ` +
+                    `now at step ${llm.step().toLocaleString()}, ` +
+                    `${(fixedPoint - llm.step()).toLocaleString()} steps ahead of the fixed point`,
+                );
+                post('train-advice', {
+                  step: llm.step(),
+                  advice:
+                    'Held-out loss has plateaued — cooling down now instead of waiting for the ' +
+                    'fixed point.',
+                });
+                recordEvent(llm.step(), 'decay-started',
+                  `adaptive cool-down: decay pinned to step ${llm.step()} (the fixed point would ` +
+                  `have been ${fixedPoint})`);
+              }
+            }
+
+            // Plan length, adaptive: a plan that reaches its planned
+            // length while still genuinely improving parks its rate at
+            // the floor and stops getting anywhere — trainingPhase's own
+            // "past-plan" phase exists because that happens. Extending
+            // here is that phase's fix: grow the plan by
+            // PLAN_EXTEND_FRACTION, capped at PLAN_EXTEND_MAX_TIMES per
+            // run, so a run still earning its keep gets more room
+            // instead of idling at the floor.
+            if (
+              live.planLengthAdaptive && plan.plannedSteps > 0 && plan.step >= plan.plannedSteps &&
+              planExtensions < PLAN_EXTEND_MAX_TIMES
+            ) {
+              const { trend, noise } = heldOutTrend(heldOut, plan.tokensSeen);
+              if (trend !== null && trend > noise) {
+                const additional = Math.max(1, Math.round(plan.plannedSteps * PLAN_EXTEND_FRACTION));
+                llm.extend_plan(additional);
+                planExtensions += 1;
+                const grownTo = JSON.parse(llm.training_plan()).plannedSteps;
+                log(
+                  `adaptive plan length: held-out loss is still improving past the planned ` +
+                    `${plan.plannedSteps.toLocaleString()} steps — extending by ` +
+                    `${additional.toLocaleString()} to ${grownTo.toLocaleString()} (extension ` +
+                    `${planExtensions} of ${PLAN_EXTEND_MAX_TIMES})`,
+                );
+                post('train-advice', {
+                  step: llm.step(),
+                  advice: `Still improving at the planned length — extended to ${grownTo.toLocaleString()} steps.`,
+                });
+                recordEvent(llm.step(), 'plan-extended',
+                  `adaptive plan length: extended from ${plan.plannedSteps} to ${grownTo} steps ` +
+                  `(extension ${planExtensions} of ${PLAN_EXTEND_MAX_TIMES})`);
+              }
+            }
+          }
+
           lastPhase = reportPlan({
             heldOut,
             trainingLoss: trainingProbe,
@@ -1589,12 +1762,6 @@ async function train({
               // that only inferable from the event log.
               scheduleMode: live.scheduleMode,
             });
-          }
-          const advice = corpusAdvice(heldOut, trainingProbe, JSON.parse(llm.training_plan()).tokensSeen);
-          if (advice && advice !== lastAdvice) {
-            lastAdvice = advice;
-            log(`advice: ${advice}`);
-            post('train-advice', { advice, step: llm.step() });
           }
         }
       } catch (error) {
@@ -1693,46 +1860,6 @@ async function train({
   };
 }
 
-/// What the two loss curves are saying, in a sentence, or null while
-/// they are still saying "keep going".
-///
-/// Training loss falls whether a model is learning the language or
-/// memorizing the corpus. Held-out loss is what separates those, and the
-/// two signals worth acting on are: it stopped improving (this corpus
-/// has taught what it can), or it started rising while training loss
-/// falls (the model is memorizing). Both have the same answer - more
-/// text - and both are invisible unless somebody watches the numbers,
-/// so the run watches them.
-function corpusAdvice(heldOut, trainingLoss, tokensSeen) {
-  // Nothing can be concluded from a held-out curve before the model has
-  // actually been trained. At step 250 both curves are falling steeply
-  // together and the difference between two nearby windows of them is
-  // about how fast the fall is, not about overfitting.
-  if (tokensSeen < TOKENS_BEFORE_JUDGING_HELD_OUT) return null;
-  const WINDOW = 5; // 250 steps at the validation cadence
-  if (heldOut.length < WINDOW * 2) return null;
-  const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
-  const now = mean(heldOut.slice(-WINDOW));
-  const before = mean(heldOut.slice(-WINDOW * 2, -WINDOW));
-  const improvement = before - now;
-  const gap = trainingLoss === null ? 0 : now - trainingLoss;
-
-  // Same noise floor the plateau detector itself uses — see
-  // heldOutNoise's own comment for why "how much the curve wobbles"
-  // alone isn't enough of a bar.
-  const noise = heldOutNoise(heldOut, WINDOW);
-
-  if (improvement < -noise) {
-    return 'Held-out loss rising while training loss falls. Add more text, or stop here.';
-  }
-  if (improvement < noise) {
-    return gap > 0.3
-      ? 'Held-out loss flat, well above training loss. More text would help more than more steps.'
-      : 'Held-out loss flat. More text, a bigger model, or a higher learning rate would help more than more steps.';
-  }
-  return null;
-}
-
 /// A lost or reset device is the one failure worth naming precisely: it
 /// means a submission ran past the driver's watchdog, and the answer is a
 /// smaller batch or a shorter context, not a retry.
@@ -1752,10 +1879,27 @@ const handlers = {
     return loadModelBytes(bytes);
   },
 
-  async 'create-model'({ layers, hidden, heads, kvHeads, contextLen, window: attentionWindow, seed }) {
+  async 'create-model'({
+    layers, layerSharing, uniqueLayers, preludeLayers, codaLayers, coreLoopMin, coreLoopMax,
+    hidden, heads, kvHeads, contextLen, window: attentionWindow, seed,
+  }) {
     await ensureWasm();
-    log('creating model', { layers, hidden, heads, kvHeads, contextLen, window: attentionWindow });
-    llm = new wasm.WasmLLM(layers, hidden, heads, kvHeads, contextLen, attentionWindow, seed);
+    log('creating model', { layers, layerSharing, hidden, heads, kvHeads, contextLen, window: attentionWindow });
+    llm = new wasm.WasmLLM(
+      layers,
+      layerSharingModeTag(layerSharing),
+      uniqueLayers || layers,
+      preludeLayers || 0,
+      codaLayers || 0,
+      coreLoopMin || 1,
+      coreLoopMax || 1,
+      hidden,
+      heads,
+      kvHeads,
+      contextLen,
+      attentionWindow,
+      seed,
+    );
     log('model created; asking for a GPU device');
     await initGpu();
     return describeModel();
@@ -1803,10 +1947,27 @@ const handlers = {
   /// What a shape would cost, before anything is built from it. Needs no
   /// model — that is the point, since this is what somebody is looking
   /// at while they choose the numbers.
-  async 'describe-shape'({ layers, hidden, heads, kvHeads, contextLen, window: win, corpusChars }) {
+  async 'describe-shape'({
+    layers, layerSharing, uniqueLayers, preludeLayers, codaLayers, coreLoopMin, coreLoopMax,
+    hidden, heads, kvHeads, contextLen, window: win, corpusChars,
+  }) {
     await ensureWasm();
     return JSON.parse(
-      wasm.describe_shape(layers, hidden, heads, kvHeads, contextLen, win, corpusChars || 0),
+      wasm.describe_shape(
+        layers,
+        layerSharingModeTag(layerSharing),
+        uniqueLayers || layers,
+        preludeLayers || 0,
+        codaLayers || 0,
+        coreLoopMin || 1,
+        coreLoopMax || 1,
+        hidden,
+        heads,
+        kvHeads,
+        contextLen,
+        win,
+        corpusChars || 0,
+      ),
     );
   },
 

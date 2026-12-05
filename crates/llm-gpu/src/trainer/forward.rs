@@ -9,10 +9,16 @@ use super::dispatch::Chunks;
 use super::layout::{T_ATTN_GAIN, T_MLP_GAIN, T_WK, T_WO, T_WQ, T_WV, T_W_DOWN, T_W_GATE, T_W_UP};
 use super::GpuTrainer;
 
+use llm_core::config::LayerLayout;
 use llm_core::ops;
 
 impl GpuTrainer {
-    pub(super) fn encode_forward(&self, chunks: &mut Chunks, ctx: &GpuContext) {
+    /// `layout` is this step's depth (see `ModelConfig::layer_layout`) —
+    /// `self.acts` is allocated for the model's maximum depth
+    /// (`config.num_layers`), and a shorter step (a `RecurrentCore` with
+    /// fewer than `core_loop_max` loops this time) just leaves the tail
+    /// of it untouched, rather than needing its own smaller allocation.
+    pub(super) fn encode_forward(&self, chunks: &mut Chunks, ctx: &GpuContext, layout: &LayerLayout) {
         let t = self.t_len;
         let c = &self.config;
         let (h, kv, ffn) = (c.hidden_dim, c.kv_dim(), c.ffn_dim());
@@ -20,20 +26,26 @@ impl GpuTrainer {
 
         self.dispatch_gather(chunks, ctx, self.weights.embed(), &self.scratch.tokens, &self.scratch.hidden);
 
-        for (l, acts) in self.acts.iter().enumerate() {
+        for l in 0..layout.depth() {
+            let acts = &self.acts[l];
+            // Resolve this depth position to which of
+            // `unique_layer_count()` weight sets actually answers for it.
+            // When sharing is off (today's default) this is the
+            // identity, group == l.
+            let g = layout.group(l);
             chunks.copy(&self.scratch.hidden, &acts.h_in, t * h);
             self.dispatch_rmsnorm(
                 chunks,
                 ctx,
                 &self.scratch.hidden,
-                self.weights.layer(l, T_ATTN_GAIN),
+                self.weights.layer(g, T_ATTN_GAIN),
                 &acts.normed1,
                 &acts.inv_rms1,
                 h,
             );
-            dispatch_linear(chunks.enc(), ctx, &acts.normed1, self.weights.layer(l, T_WQ), &acts.q, t, h, h);
-            dispatch_linear(chunks.enc(), ctx, &acts.normed1, self.weights.layer(l, T_WK), &acts.k, t, h, kv);
-            dispatch_linear(chunks.enc(), ctx, &acts.normed1, self.weights.layer(l, T_WV), &acts.v, t, h, kv);
+            dispatch_linear(chunks.enc(), ctx, &acts.normed1, self.weights.layer(g, T_WQ), &acts.q, t, h, h);
+            dispatch_linear(chunks.enc(), ctx, &acts.normed1, self.weights.layer(g, T_WK), &acts.k, t, h, kv);
+            dispatch_linear(chunks.enc(), ctx, &acts.normed1, self.weights.layer(g, T_WV), &acts.v, t, h, kv);
             self.dispatch_rope(chunks, ctx, &acts.q, c.num_heads, false);
             self.dispatch_rope(chunks, ctx, &acts.k, c.num_kv_heads, false);
             self.dispatch_attention_fwd(chunks, ctx, acts, band);
@@ -41,7 +53,7 @@ impl GpuTrainer {
                 chunks.enc(),
                 ctx,
                 &acts.concat,
-                self.weights.layer(l, T_WO),
+                self.weights.layer(g, T_WO),
                 &self.scratch.tmp_h,
                 t,
                 h,
@@ -50,23 +62,33 @@ impl GpuTrainer {
             dispatch_add_inplace(chunks.enc(), ctx, &self.scratch.hidden, &self.scratch.tmp_h, t * h);
             chunks.copy(&self.scratch.hidden, &acts.h_after_attn, t * h);
 
+            // FFN sublayer: rmsnorm, gate/up, SwiGLU, down, add — a fixed,
+            // unconditional five-dispatch sequence, mirroring
+            // `llm_core::model::layer::LayerWeights::ffn_forward` kernel
+            // for kernel (see that method's doc comment for why this is
+            // the seam a Mixture-of-Experts FFN would replace). A routed
+            // version would add a router kernel choosing/weighting
+            // experts per token here, then loop this sequence — with
+            // `T_W_GATE`/`T_W_UP`/`T_W_DOWN` indexed per expert, not
+            // fixed — once per expert a token is routed to; see
+            // `layout.rs`'s note on `TENSORS_PER_LAYER`.
             self.dispatch_rmsnorm(
                 chunks,
                 ctx,
                 &self.scratch.hidden,
-                self.weights.layer(l, T_MLP_GAIN),
+                self.weights.layer(g, T_MLP_GAIN),
                 &acts.normed2,
                 &acts.inv_rms2,
                 h,
             );
-            dispatch_linear(chunks.enc(), ctx, &acts.normed2, self.weights.layer(l, T_W_GATE), &acts.gate, t, h, ffn);
-            dispatch_linear(chunks.enc(), ctx, &acts.normed2, self.weights.layer(l, T_W_UP), &acts.up, t, h, ffn);
+            dispatch_linear(chunks.enc(), ctx, &acts.normed2, self.weights.layer(g, T_W_GATE), &acts.gate, t, h, ffn);
+            dispatch_linear(chunks.enc(), ctx, &acts.normed2, self.weights.layer(g, T_W_UP), &acts.up, t, h, ffn);
             dispatch_swiglu(chunks.enc(), ctx, &acts.gate, &acts.up, &self.scratch.act, t * ffn);
             dispatch_linear(
                 chunks.enc(),
                 ctx,
                 &self.scratch.act,
-                self.weights.layer(l, T_W_DOWN),
+                self.weights.layer(g, T_W_DOWN),
                 &self.scratch.tmp_h,
                 t,
                 ffn,

@@ -103,6 +103,19 @@ function remoteSourcesPayload() {
     .map((s) => ({ id: s.id, text: trainingText(s), isHtml: s.kind === 'url' }));
 }
 
+// Mirrors worker.js's own constants of the same name and values —
+// duplicated, not imported, because the main thread and the training
+// worker are separate execution contexts with no shared module scope.
+// Needed here only for the one case worker.js's own live Auto-mode loop
+// can't reach: a remote run is a single job started once, not a series
+// of local slices this page keeps adjusting, so it needs one concrete
+// rate decided up front rather than deferring to a loop that runs
+// somewhere else entirely (`crates/llm-server`, which has no equivalent
+// of it). Keep both copies in sync if either changes.
+const REMOTE_TOKENS_PER_PARAM = 20;
+const REMOTE_AUTO_LR_FROM_SCRATCH = 6e-4;
+const REMOTE_AUTO_LR_TRAINED = 5e-5;
+
 /// Exports the local model's current checkpoint and starts a remote
 /// training run from it — always the checkpoint path, never a bare
 /// config, since by the time this is called `readTrainingSettings()`'s
@@ -112,11 +125,22 @@ function remoteSourcesPayload() {
 async function startRemoteTraining(settings) {
   const { bytes } = await call('export-checkpoint');
   const checkpointBase64 = bytesToBase64(new Uint8Array(bytes));
+  // Auto mode's rate isn't in `settings` (see readTrainingSettings) — a
+  // remote job needs the one number decided now, from this model's
+  // current token count, since nothing on the remote end will revisit
+  // it the way the local worker's own loop does.
+  let peakLearningRate = settings.peakLearningRate;
+  if (settings.autoLearningRate) {
+    const { numbers } = await call('training-plan', { batchSize: settings.batchSize });
+    peakLearningRate = numbers.tokensSeen < numbers.params * REMOTE_TOKENS_PER_PARAM
+      ? REMOTE_AUTO_LR_FROM_SCRATCH
+      : REMOTE_AUTO_LR_TRAINED;
+  }
   return trainCall('train', {
     checkpointBase64,
     sources: remoteSourcesPayload(),
     batchSize: settings.batchSize,
-    peakLearningRate: settings.peakLearningRate,
+    peakLearningRate,
     maxSteps: settings.maxSteps,
     autosaveFrequencySteps: settings.autosaveFrequencySteps,
   });
@@ -141,6 +165,114 @@ window.addEventListener('unhandledrejection', (event) => {
 // --- Small helpers -----------------------------------------------------
 
 const $ = (id) => document.getElementById(id);
+
+// --- Setting help tooltips ------------------------------------------------
+//
+// Every value field in Settings gets a small [?] next to its label: hover
+// for a one-line rationale, click through to the docs section that
+// explains it in full — and, for anything that came from a specific
+// paper, the paper itself. The rationale lives here, once per field, so
+// the docs prose and this tooltip can't drift into contradicting each
+// other by drifting independently.
+const DOCS = 'https://github.com/biffjezos/scriptonait/blob/dev/docs';
+const HELP_MODEL_ARCH = `${DOCS}/model.md#architecture`;
+const HELP_MODEL_SHARING = `${DOCS}/model.md#layer-sharing`;
+const HELP_GEN_SAMPLING = `${DOCS}/generation.md#sampling-settings-settings-tab-inference`;
+const HELP_GEN_LENGTH = `${DOCS}/generation.md#length-control`;
+const HELP_TRAIN_OPTIMIZER = `${DOCS}/training.md#optimizer`;
+const HELP_TRAIN_MODE = `${DOCS}/training.md#training-mode-settings-tab`;
+const HELP_TRAIN_BENCH = `${DOCS}/training.md#machine-benchmark-settings-tab`;
+const HELP_TRAIN_PLAN = `${DOCS}/training.md#training-plan-settings-tab-live-during-a-run`;
+const HELP_TRAIN_REMOTE = `${DOCS}/training.md#remote-training-settings-tab-training-location`;
+const HELP_SCHEDULER = `${DOCS}/scheduler.md`;
+const HELP_PROJECT_AUTOSAVE = `${DOCS}/project.md#auto-save-settings-tab`;
+
+const SETTING_HELP = {
+  // Model Shape (Settings tab → Model Shape) — docs/model.md
+  'cfg-layers': { url: HELP_MODEL_ARCH, text: 'Transformer depth. Vaswani et al., Attention Is All You Need, 2017 (arXiv:1706.03762).' },
+  'cfg-layer-sharing': { url: HELP_MODEL_SHARING, text: 'Off, Uniform groups (ALBERT-style), or Recurrent core (variable loop count) — trading parameters for repetition.' },
+  'cfg-unique-layers': { url: HELP_MODEL_SHARING, text: 'Distinct weight sets when sharing is Uniform groups. Lan et al., ALBERT, 2019 (arXiv:1909.11942).' },
+  'cfg-prelude-layers': { url: HELP_MODEL_SHARING, text: 'Non-shared layers before the recurrent core. Geiping et al., 2025 (arXiv:2502.05171).' },
+  'cfg-coda-layers': { url: HELP_MODEL_SHARING, text: 'Non-shared layers after the recurrent core. Geiping et al., 2025 (arXiv:2502.05171).' },
+  'cfg-core-loop-min': { url: HELP_MODEL_SHARING, text: 'Fewest times the shared core repeats in training. Geiping et al., 2025 (arXiv:2502.05171).' },
+  'cfg-core-loop-max': { url: HELP_MODEL_SHARING, text: "Most times the shared core repeats; also this model's depth. Geiping et al., 2025 (arXiv:2502.05171)." },
+  'cfg-hidden': { url: HELP_MODEL_ARCH, text: 'Residual stream width. Vaswani et al., Attention Is All You Need, 2017 (arXiv:1706.03762).' },
+  'cfg-heads': { url: HELP_MODEL_ARCH, text: 'Attention heads. Vaswani et al., Attention Is All You Need, 2017 (arXiv:1706.03762).' },
+  'cfg-kv-heads': { url: HELP_MODEL_ARCH, text: 'Key/value heads (GQA); must divide Heads. Ainslie et al., GQA, 2023 (arXiv:2305.13245).' },
+  'cfg-context': { url: HELP_MODEL_ARCH, text: "Max sequence length — also RoPE's trained position range. Su et al., RoFormer, 2021 (arXiv:2104.09864)." },
+  'cfg-window': { url: HELP_MODEL_ARCH, text: 'Sliding-window attention size, ≤ Context. Jiang et al., Mistral 7B, 2023 (arXiv:2310.06825).' },
+
+  // Manual Settings (Training) — docs/training.md
+  'train-effort': { url: HELP_TRAIN_MODE, text: 'Fraction of wall-clock time a step may occupy the GPU before yielding it back.' },
+  'train-batch': { url: HELP_TRAIN_MODE, text: 'Sequences per training step; 0 defers to the machine benchmark.' },
+  'train-lr': { url: HELP_TRAIN_OPTIMIZER, text: "Overrides the scheduler's peak rate entirely. AdamW: Loshchilov & Hutter, 2019 (arXiv:1711.05101)." },
+
+  // Scheduler — docs/scheduler.md
+  'warmup-strategy': { url: HELP_SCHEDULER, text: "How many steps ramp from 0 to peak rate; Fixed-length is sized from AdamW's own β₂ time constant." },
+  'stable-phase': { url: HELP_SCHEDULER, text: 'Whether the rate can be cut mid-run on a detected plateau.' },
+  'cooldown-shape': { url: HELP_SCHEDULER, text: 'Deferred = WSD (Hu et al., MiniCPM, 2024, arXiv:2404.06395); Immediate = Cosine (Loshchilov & Hutter, SGDR, 2017, arXiv:1608.03983).' },
+  'decay-start': { url: HELP_SCHEDULER, text: 'When a Deferred cool-down starts decaying; Adaptive pins it to a detected plateau instead of a fixed fraction.' },
+  'plan-length': { url: HELP_SCHEDULER, text: 'Adaptive stretches the plan while the run is still genuinely improving.' },
+
+  // Training Plan — docs/training.md
+  'train-steps': { url: HELP_TRAIN_PLAN, text: "Total steps this run's schedule is shaped against." },
+  'metrics-every': { url: HELP_TRAIN_PLAN, text: 'Steps between held-out loss measurements.' },
+  'opening-rate': { url: HELP_TRAIN_PLAN, text: "% of training windows drawn from a source's opening rather than a random offset." },
+  'show-training-window': { url: HELP_TRAIN_PLAN, text: "Whether the current training batch's text is displayed live." },
+  'training-window-chars': { url: HELP_TRAIN_PLAN, text: 'Truncation length for the displayed training window.' },
+  'sample-every': { url: HELP_TRAIN_PLAN, text: 'Steps between generating a training sample.' },
+
+  // Auto-save — docs/project.md
+  'autosave-enabled': { url: HELP_PROJECT_AUTOSAVE, text: 'Periodically writes the whole project — checkpoint, corpus, history, and settings.' },
+  'autosave-frequency': { url: HELP_PROJECT_AUTOSAVE, text: 'Steps between auto-saves.' },
+  'autosave-mode': { url: HELP_PROJECT_AUTOSAVE, text: 'Overwrite keeps one copy; Add writes a new file per save.' },
+  'autosave-filename': { url: HELP_PROJECT_AUTOSAVE, text: 'Connects a real file (or, in Add mode, a folder) auto-save writes into.' },
+
+  // Training backend — docs/training.md
+  'training-device': { url: HELP_TRAIN_REMOTE, text: 'Local trains in this browser tab; Remote sends the job to llm-server on another GPU machine.' },
+  'remote-server-url': { url: HELP_TRAIN_REMOTE, text: 'Address of the llm-server instance to train on.' },
+  'remote-server-token': { url: HELP_TRAIN_REMOTE, text: 'Bearer token llm-server was started with.' },
+
+  // Inference — docs/generation.md
+  'inference-device': { url: HELP_GEN_SAMPLING, text: 'GPU (default) or CPU for this generation.' },
+  'opt-temperature': { url: HELP_GEN_SAMPLING, text: 'Logit scaling before sampling; 0 forces greedy decoding (always the top token).' },
+  'opt-top-k': { url: HELP_GEN_SAMPLING, text: 'Keep only the k most likely tokens. Fan et al., Hierarchical Neural Story Generation, 2018 (arXiv:1805.04833).' },
+  'opt-top-p': { url: HELP_GEN_SAMPLING, text: 'Nucleus sampling — smallest token set whose probability reaches p. Holtzman et al., 2020 (arXiv:1904.09751).' },
+  'opt-min-p': { url: HELP_GEN_SAMPLING, text: "Keeps tokens scaled to the leading token's own probability. Nguyen et al., 2024 (arXiv:2407.01082)." },
+  'opt-repetition': { url: HELP_GEN_SAMPLING, text: 'Pushes down the logits of recently-seen tokens. Keskar et al., CTRL, 2019 (arXiv:1909.05858).' },
+  'opt-seed': { url: HELP_GEN_SAMPLING, text: 'RNG seed for sampling.' },
+  'opt-core-loops': { url: HELP_MODEL_SHARING, text: 'Decoding depth when Layer sharing is Recurrent core — no retraining needed. Geiping et al., 2025 (arXiv:2502.05171).' },
+  'opt-length-mode': { url: HELP_GEN_LENGTH, text: 'Continuous runs to the parsed/estimated target; Limit sets a hard token ceiling.' },
+  'opt-max-tokens': { url: HELP_GEN_LENGTH, text: 'Hard token ceiling used when Length is set to Limit to.' },
+
+  // Machine Benchmark — docs/training.md
+  'benchmark-enabled': { url: HELP_TRAIN_BENCH, text: "Re-measures this machine's GPU throughput automatically before training." },
+
+  // Mode toggles
+  'train-mode': { url: HELP_TRAIN_MODE, text: "Auto reads batch size and effort from this machine's own benchmark; Manual exposes them directly." },
+  'scheduler-mode': { url: HELP_SCHEDULER, text: "Auto uses this app's chosen defaults for all five schedule axes; Manual exposes them." },
+};
+
+/// Insert one `[?]` after each mapped field's label text — before any
+/// element nested inside the label (some labels wrap their own input),
+/// after any of the label's own leading text otherwise.
+function attachSettingHelp() {
+  for (const [id, help] of Object.entries(SETTING_HELP)) {
+    const label = document.querySelector(`label[for="${id}"]`);
+    if (!label) continue;
+    const sup = document.createElement('sup');
+    sup.className = 'setting-help';
+    const link = document.createElement('a');
+    link.href = help.url;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.title = help.text;
+    link.textContent = '[?]';
+    sup.appendChild(link);
+    label.insertBefore(sup, label.firstElementChild);
+  }
+}
+attachSettingHelp();
 
 // --- Notifications -------------------------------------------------------
 //
@@ -270,6 +402,15 @@ function setTitleProgress(label, fraction) {
 let model = null;
 let generating = false;
 let training = false;
+/// The promise a local run's own `#train-btn` handler is awaiting —
+/// exposed so another action (Branch) can wait for a stop to genuinely
+/// finish. `trainCall('stop', ...)` only flips a flag in the worker and
+/// returns immediately; the training loop exits on its own schedule, and
+/// this is the only thing that resolves once it actually has. `null`
+/// whenever no local run is in flight. Not set for a remote run — there
+/// is nothing here for Branch to wait on in that case, which is why it's
+/// scoped out of this feature for now.
+let activeTrainingCall = null;
 
 function setModelStatus(state, text) {
   const el = $('model-status');
@@ -429,6 +570,19 @@ async function reportDuplicates() {
 /// an entirely different shape — four layers on screen, eight in the
 /// model. With a model loaded the shape is fixed, so the fields state it
 /// and stop being editable.
+/// Layer sharing's own fields, keyed by mode — which fields exist and
+/// which HTML elements hold them, so the render/read/toggle logic below
+/// doesn't repeat this list three times.
+const LAYER_SHARING_FIELDS = {
+  grouped: [['unique-layers', 'uniqueLayers']],
+  recurrent: [
+    ['prelude-layers', 'preludeLayers'],
+    ['coda-layers', 'codaLayers'],
+    ['core-loop-min', 'coreLoopMin'],
+    ['core-loop-max', 'coreLoopMax'],
+  ],
+};
+
 function renderModelShape(info) {
   const fields = [
     ['cfg-layers', info && info.layers],
@@ -442,6 +596,20 @@ function renderModelShape(info) {
     const field = $(id);
     if (info) field.value = value;
     field.disabled = Boolean(info);
+  }
+  if (info) {
+    $('cfg-layer-sharing').value = info.layerSharing;
+    for (const mode of Object.keys(LAYER_SHARING_FIELDS)) {
+      const active = info.layerSharing === mode;
+      for (const [suffix, key] of LAYER_SHARING_FIELDS[mode]) {
+        if (active) $(`cfg-${suffix}`).value = info[key];
+        $(`cfg-${suffix}-field`).hidden = !active;
+      }
+    }
+  }
+  $('cfg-layer-sharing').disabled = Boolean(info);
+  for (const fieldList of Object.values(LAYER_SHARING_FIELDS)) {
+    for (const [suffix] of fieldList) $(`cfg-${suffix}`).disabled = Boolean(info);
   }
   $('shape-hint').textContent = info ? 'Fixed' : 'New model shape:';
   refreshShapeEstimate();
@@ -460,6 +628,52 @@ function renderModelShape(info) {
 /// point: the moment somebody wants this answer is the moment before
 /// there is a model to ask.
 let shapeEstimateToken = 0;
+
+/// A starting point for "Unique layers" when Layer sharing is switched to
+/// Uniform groups: the largest divisor of the layer count that is at
+/// most half of it, so turning sharing on visibly shrinks the model
+/// instead of defaulting to a value indistinguishable from sharing being
+/// off. A layer count with no such divisor (1, or a prime) has nothing
+/// to offer but full sharing, and gets that.
+function defaultUniqueLayers(numLayers) {
+  for (let d = Math.floor(numLayers / 2); d >= 1; d--) {
+    if (numLayers % d === 0) return d;
+  }
+  return numLayers;
+}
+
+/// A starting prelude/coda/loop-range split when Layer sharing is
+/// switched to Recurrent core: one non-shared layer on each end, the
+/// core looping through whatever depth is left (Geiping et al. 2025's
+/// own shape has a small prelude and coda next to a much deeper core).
+function defaultRecurrentCoreFields(numLayers) {
+  const prelude = 1;
+  const coda = 1;
+  const coreLoopMax = Math.max(1, numLayers - prelude - coda);
+  return { preludeLayers: prelude, codaLayers: coda, coreLoopMin: 1, coreLoopMax };
+}
+
+/// The Model Shape panel's current layer-sharing fields, read from
+/// whichever mode is selected — the shape passed to `describe-shape` and
+/// `create-model` alike, so the estimate can never drift from what
+/// Create actually builds.
+function currentLayerSharingFields() {
+  const layers = Number($('cfg-layers').value) || 0;
+  const layerSharing = $('cfg-layer-sharing').value;
+  if (layerSharing === 'grouped') {
+    return { layerSharing, uniqueLayers: Number($('cfg-unique-layers').value) || layers };
+  }
+  if (layerSharing === 'recurrent') {
+    return {
+      layerSharing,
+      preludeLayers: Number($('cfg-prelude-layers').value) || 0,
+      codaLayers: Number($('cfg-coda-layers').value) || 0,
+      coreLoopMin: Number($('cfg-core-loop-min').value) || 1,
+      coreLoopMax: Number($('cfg-core-loop-max').value) || 1,
+    };
+  }
+  return { layerSharing: 'off' };
+}
 
 function formatBytes(bytes) {
   if (!bytes) return '—';
@@ -481,6 +695,7 @@ async function refreshShapeEstimate() {
   try {
     estimate = await call('describe-shape', {
       layers: Number($('cfg-layers').value) || 0,
+      ...currentLayerSharingFields(),
       hidden: Number($('cfg-hidden').value) || 0,
       heads: Number($('cfg-heads').value) || 0,
       kvHeads: Number($('cfg-kv-heads').value) || 0,
@@ -551,10 +766,18 @@ function renderModel(info) {
       ? `Your model: ${params} parameters, trained ${info.step.toLocaleString()} steps, ${where}.`
       : `Your model: ${params} parameters, not trained yet, ${where}.`,
   );
+  let sharingRow = '';
+  if (info.layerSharing === 'grouped') {
+    sharingRow = `<div><dt>Layer sharing</dt><dd>Uniform groups, ${info.uniqueLayers} unique</dd></div>`;
+  } else if (info.layerSharing === 'recurrent') {
+    sharingRow = `<div><dt>Layer sharing</dt><dd>Recurrent core, ${info.preludeLayers} prelude + ` +
+      `${info.coreLoopMin}-${info.coreLoopMax} core loops + ${info.codaLayers} coda</dd></div>`;
+  }
   $('model-details').innerHTML = `
     <dl>
       <div><dt>Parameters</dt><dd>${params}</dd></div>
       <div><dt>Layers</dt><dd>${info.layers}</dd></div>
+      ${sharingRow}
       <div><dt>Hidden size</dt><dd>${info.hidden}</dd></div>
       <div><dt>Heads</dt><dd>${info.heads} (${info.kvHeads} key/value)</dd></div>
       <div><dt>Context</dt><dd>${info.contextLen} tokens, ${info.window}-token attention window</dd></div>
@@ -562,6 +785,23 @@ function renderModel(info) {
       <div><dt>Training steps</dt><dd>${info.step.toLocaleString()}</dd></div>
       <div><dt>Training and generating on</dt><dd>${escapeHtml(info.device || 'no GPU — cannot train')}</dd></div>
     </dl>`;
+  // Auto-save's suggested file name (Settings tab) is a live default
+  // until something's been explicitly chosen — refresh it now that the
+  // model its shape-based fallback reads from actually exists.
+  if (!autosaveFileName) $('autosave-filename').value = autosaveTargetBaseName();
+  if (!$('library-name').value) $('library-name').value = libraryDefaultName();
+
+  // Core loops (Inference settings) only means anything for a Recurrent
+  // core model — test-time compute scaling: the same checkpoint answers
+  // at any depth in its trained range with no retraining.
+  const recurrent = info.layerSharing === 'recurrent';
+  $('opt-core-loops-field').hidden = !recurrent;
+  if (recurrent) {
+    const field = $('opt-core-loops');
+    field.min = info.coreLoopMin;
+    field.max = info.coreLoopMax;
+    if (!field.value) field.value = info.coreLoopMax;
+  }
   updateGuidance();
 }
 
@@ -730,6 +970,7 @@ $('generate-btn').addEventListener('click', async () => {
       repetitionPenalty: Number($('opt-repetition').value),
       seed: Number($('opt-seed').value) || Math.floor(Math.random() * 1e9),
       maxTokens: $('opt-length-mode').value === 'limit' ? Number($('opt-max-tokens').value) : 0,
+      coreLoops: Number($('opt-core-loops').value) || 0,
     // A bounded deadline instead of none: the GPU readback generate does
     // before its first token (sync_from_gpu_inner) has no cancellation
     // point wgpu exposes — Stop can't reach it, and neither can anything
@@ -739,6 +980,10 @@ $('generate-btn').addEventListener('click', async () => {
     // generation is never mistaken for a hang.
     }, [], 5 * 60 * 1000);
     setProgress('generate-progress-bar', 1);
+    if (result.stopReason === 'no-data') {
+      showError('Not enough text to generate from. Add some in Corpus.');
+      return;
+    }
     const why = {
       'end-of-text': 'the model ended the piece',
       length: 'reached the length you asked for',
@@ -858,7 +1103,7 @@ async function persist(what, action) {
   }
 }
 
-function newSourceId() {
+function newId() {
   return crypto.randomUUID
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -1164,7 +1409,7 @@ async function addSources(entries) {
       entry.sourceUrl ? s.sourceUrl === entry.sourceUrl : s.title === entry.title,
     );
     const source = {
-      id: existing ? existing.id : newSourceId(),
+      id: existing ? existing.id : newId(),
       title: entry.title,
       kind: entry.kind,
       rawText,
@@ -1595,12 +1840,14 @@ async function refreshCorpusStats() {
   }
 }
 
+// A point-in-time event (a reactive rate cut just fired — see worker.js's
+// cosine-cuts branch), not a standing verdict — the Progress panel's own
+// action list (planActions, driven by trainingPhase) already covers "what
+// does the curve look like right now" persistently, so this is a toast,
+// not a second box repeating it.
 onStream('train-advice', ({ advice, step }) => {
-  const box = $('train-advice');
-  box.textContent = `At step ${step.toLocaleString()}: ${advice}`;
-  box.hidden = false;
   notice(advice, 'info');
-  console.info(`[scriptonait] advice: ${advice}`);
+  console.info(`[scriptonait] advice at step ${step.toLocaleString()}: ${advice}`);
 });
 
 // The single overwriting sample card is gone \u2014 the Samples panel (backed
@@ -2044,7 +2291,10 @@ $('live-lr-btn').addEventListener('click', async () => {
   const rate = Number($('live-lr').value);
   if (!(rate > 0)) return;
   try {
-    const result = await trainCall('update-training-settings', { peakLearningRate: rate });
+    // autoLearningRate: false, or Auto mode would recompute and silently
+    // overwrite this override on the very next settings push — the
+    // point of an override is that it actually takes effect.
+    const result = await trainCall('update-training-settings', { peakLearningRate: rate, autoLearningRate: false });
     notice(`Peak learning rate is now ${result.peakLr}.`, 'success');
   } catch (error) {
     showError(error);
@@ -2080,6 +2330,11 @@ function profileShapeMatches(profile) {
   const s = profile.shape;
   return (
     s.layers === model.layers &&
+    s.layerSharing === model.layerSharing &&
+    s.uniqueLayers === model.uniqueLayers &&
+    s.preludeLayers === model.preludeLayers &&
+    s.codaLayers === model.codaLayers &&
+    s.coreLoopMax === model.coreLoopMax &&
     s.hidden === model.hidden &&
     s.heads === model.heads &&
     s.kvHeads === model.kvHeads &&
@@ -2092,12 +2347,18 @@ function profileShapeMatches(profile) {
 function renderMachineProfile() {
   const text = $('machine-profile-text');
   if (!text) return;
-  if (!benchmarkAutoEnabled) {
-    text.textContent = 'Auto-benchmark is off. Batch size falls back to what is typed, or 1.';
-    return;
-  }
   if (benchmarking) {
     text.textContent = 'Measuring this machine…';
+    return;
+  }
+  // Auto-benchmark off only means this shape won't be *measured*
+  // automatically — chosenBatchSize() still uses an existing matching
+  // measurement regardless of this toggle, so "falls back to what is
+  // typed, or 1" is only true when there is no matching measurement to
+  // fall back on either; used to be shown whenever the toggle was off,
+  // even with a perfectly good matching profile already in hand.
+  if (!benchmarkAutoEnabled && (!machineProfile || !profileShapeMatches(machineProfile))) {
+    text.textContent = 'Auto-benchmark is off. Batch size falls back to what is typed, or 1.';
     return;
   }
   if (!machineProfile) {
@@ -2247,25 +2508,27 @@ function scheduleModeFromAxes({ stablePhase, cooldownShape }) {
 }
 
 /// The reverse of scheduleModeFromAxes, for a project saved before the
-/// four axes existed — its only record of the schedule is this string.
+/// two axes existed — its only record of the schedule is this string.
 function axesFromScheduleMode(scheduleMode) {
   if (scheduleMode === 'cosine-cuts') {
-    return { stablePhase: 'reactive-cuts', cooldownShape: 'immediate', cooldownTiming: 'fixed', planLength: 'fixed' };
+    return { stablePhase: 'reactive-cuts', cooldownShape: 'immediate' };
   }
   if (scheduleMode === 'cosine') {
-    return { stablePhase: 'flat', cooldownShape: 'immediate', cooldownTiming: 'fixed', planLength: 'fixed' };
+    return { stablePhase: 'flat', cooldownShape: 'immediate' };
   }
-  return { stablePhase: 'flat', cooldownShape: 'deferred', cooldownTiming: 'fixed', planLength: 'fixed' };
+  return { stablePhase: 'flat', cooldownShape: 'deferred' };
 }
 
 /// Which of the other Manual-mode scheduler selects a given choice rules
 /// out, and what to coerce them to rather than leave them on a value
-/// that no longer means anything. Reactive plateau-cuts is the one
-/// combination with a documented failure mode when layered on top of a
-/// deferred cooldown or an adaptively-extended plan — this session's own
-/// plateau-cut death spiral — so it forces both back to the simple,
-/// well-tested shape today's "cosine-cuts" already is, rather than
-/// leaving a combination reachable that this app has already seen fail.
+/// that no longer means anything. Reactive plateau-cuts combined with a
+/// deferred (WSD) cool-down, or with an adaptively-extended plan, is a
+/// documented failure mode — this session's own plateau-cut death
+/// spiral — so it forces the cool-down back to Immediate and the plan
+/// length back to Fixed, the simple, well-tested shape today's
+/// "cosine-cuts" already is, rather than leaving either combination
+/// reachable. Decay start only means anything once there is a deferred
+/// cool-down to place within.
 function applySchedulerCompatibility() {
   const reactive = $('stable-phase').value === 'reactive-cuts';
 
@@ -2273,21 +2536,35 @@ function applySchedulerCompatibility() {
   if (reactive) $('cooldown-shape').value = 'immediate';
 
   const deferred = $('cooldown-shape').value === 'deferred' && !reactive;
-  $('cooldown-timing').disabled = !deferred;
-  if (!deferred) $('cooldown-timing').value = 'fixed';
+  $('decay-start').disabled = !deferred;
+  if (!deferred) $('decay-start').value = 'fixed';
 
   $('plan-length').disabled = reactive;
   if (reactive) $('plan-length').value = 'fixed';
 }
 
 /// Auto owns every scheduler axis; Manual hands them back, subject to
-/// applySchedulerCompatibility's rules. Mirrors applyTrainMode exactly.
+/// applySchedulerCompatibility's rules. Mirrors applyTrainMode: Auto
+/// doesn't just disable the five selects, it resets them to this app's
+/// own considered defaults (plan-based warm-up, flat stable phase,
+/// deferred/WSD cool-down at the fixed fraction, a fixed plan length) —
+/// otherwise "Auto" would silently keep locking in whatever a previous
+/// Manual session happened to leave typed into these same controls,
+/// which is Manual with the door locked, not Auto.
 function applySchedulerMode() {
   const manual = $('scheduler-mode').value === 'manual';
-  for (const id of ['warmup-strategy', 'stable-phase', 'cooldown-shape', 'cooldown-timing', 'plan-length']) {
+  for (const id of ['warmup-strategy', 'stable-phase', 'cooldown-shape', 'decay-start', 'plan-length']) {
     $(id).disabled = !manual;
   }
-  if (manual) applySchedulerCompatibility();
+  if (manual) {
+    applySchedulerCompatibility();
+  } else {
+    $('warmup-strategy').value = 'plan';
+    $('stable-phase').value = 'flat';
+    $('cooldown-shape').value = 'deferred';
+    $('decay-start').value = 'fixed';
+    $('plan-length').value = 'fixed';
+  }
   updateGuidance();
 }
 $('scheduler-mode').addEventListener('change', applySchedulerMode);
@@ -2320,8 +2597,8 @@ async function persistTrainingPlanSettings() {
     warmupStrategy: $('warmup-strategy').value,
     stablePhase: axes.stablePhase,
     cooldownShape: axes.cooldownShape,
-    cooldownTiming: $('cooldown-timing').value,
-    planLength: $('plan-length').value,
+    decayStartAdaptive: $('decay-start').value === 'adaptive',
+    planLengthAdaptive: $('plan-length').value === 'adaptive-extend',
     // Kept alongside the axes above (not only derivable from them) so a
     // project this file writes still opens correctly in a build from
     // before the axes existed.
@@ -2331,7 +2608,7 @@ async function persistTrainingPlanSettings() {
 for (const id of [
   'train-mode', 'train-steps', 'train-effort', 'train-batch', 'train-lr', 'sample-toggle',
   'sample-every', 'opening-rate', 'metrics-every', 'show-training-window', 'training-window-chars',
-  'scheduler-mode', 'warmup-strategy', 'stable-phase', 'cooldown-shape', 'cooldown-timing', 'plan-length',
+  'scheduler-mode', 'warmup-strategy', 'stable-phase', 'cooldown-shape', 'decay-start', 'plan-length',
 ]) {
   $(id).addEventListener('change', () =>
     withNotice('Saving setting', 'Setting saved', persistTrainingPlanSettings));
@@ -2369,30 +2646,31 @@ for (const id of [
 /// it only ever takes effect on a freshly built model, there is no live
 /// version of it.
 function readTrainingSettings() {
-  const fromScratch = model && !model.pretrained;
   const manualMode = $('train-mode').value === 'manual';
   return {
     batchSize: chosenBatchSize(),
     maxSteps: Number($('train-steps').value) || 0,
     effort: chosenEffort(),
-    // Manual mode uses the typed rate as-is. Auto picks one: a new model
-    // needs a rate large enough to learn a language from nothing; a
-    // working one needs a small enough rate not to forget it.
-    //
-    // 6e-4 is what nanoGPT uses for a 768-wide GPT-2, and a narrower
-    // model tolerates more rather than less, so it is a conservative
-    // choice at the widths this page builds — and twice the 3e-4 that
-    // was here, which was simply timid. With warm-up, gradient-norm
-    // clipping at 1.0 and the plateau cut watching held-out loss, there
-    // are three separate things that catch a rate that turns out to be
-    // too high; there is nothing that catches one that is too low
-    // except hours of your time.
-    peakLearningRate: manualMode ? Number($('train-lr').value) : (fromScratch ? 6e-4 : 5e-5),
+    // Manual mode uses the typed rate as-is. Auto mode picks its own,
+    // judged against this model's *live* token count in the worker
+    // (AUTO_LR_FROM_SCRATCH/AUTO_LR_TRAINED in worker.js) rather than
+    // here: `peakLearningRate` below is simply unused in that case.
+    // This used to be decided here, off `model.pretrained` — a fact
+    // about whether the weights came from a checkpoint, which becomes
+    // true the moment this model is ever reloaded from storage and
+    // stays true forever after, regardless of how little of it had
+    // actually trained. That silently capped Auto mode at the small
+    // fine-tuning rate for any model that had survived a single page
+    // reload.
+    peakLearningRate: manualMode ? Number($('train-lr').value) : 0,
+    autoLearningRate: !manualMode,
     scheduleMode: scheduleModeFromAxes({
       stablePhase: $('stable-phase').value,
       cooldownShape: $('cooldown-shape').value,
     }),
     warmupVariance: $('warmup-strategy').value === 'variance',
+    decayStartAdaptive: $('decay-start').value === 'adaptive',
+    planLengthAdaptive: $('plan-length').value === 'adaptive-extend',
     boundarySampleRate: Number($('opening-rate').value) / 100,
     autosaveFrequencySteps: Math.max(1, Number($('autosave-frequency').value) || 1000),
     metricsEvery: Number($('metrics-every').value) || 0,
@@ -2411,6 +2689,7 @@ function readTrainingSettings() {
       topP: Number($('opt-top-p').value),
       minP: Number($('opt-min-p').value),
       repetitionPenalty: Number($('opt-repetition').value),
+      coreLoops: Number($('opt-core-loops').value) || 0,
     },
   };
 }
@@ -2428,8 +2707,9 @@ function pushLiveTrainingSettings() {
 for (const id of [
   'train-mode', 'train-steps', 'train-effort', 'train-batch', 'train-lr', 'opening-rate',
   'sample-toggle', 'sample-every', 'metrics-every', 'autosave-frequency', 'prompt-input',
-  'warmup-strategy', 'stable-phase', 'cooldown-shape', 'opt-temperature', 'opt-top-k', 'opt-top-p',
-  'opt-min-p', 'opt-repetition', 'opt-length-mode', 'opt-max-tokens',
+  'scheduler-mode', 'warmup-strategy', 'stable-phase', 'cooldown-shape', 'decay-start', 'plan-length',
+  'opt-temperature', 'opt-top-k', 'opt-top-p', 'opt-min-p', 'opt-repetition', 'opt-length-mode',
+  'opt-max-tokens',
 ]) {
   $(id).addEventListener('change', pushLiveTrainingSettings);
 }
@@ -2578,7 +2858,6 @@ $('train-btn').addEventListener('click', async () => {
   $('train-status').hidden = false;
   $('loss-chart').hidden = false;
   $('train-stats').textContent = 'Starting…';
-  $('train-advice').hidden = true;
 
   let runningRemotely = false;
   try {
@@ -2590,6 +2869,7 @@ $('train-btn').addEventListener('click', async () => {
       renderModel(
         await call('create-model', {
           layers: Number($('cfg-layers').value),
+          ...currentLayerSharingFields(),
           hidden: Number($('cfg-hidden').value),
           heads: Number($('cfg-heads').value),
           kvHeads: Number($('cfg-kv-heads').value),
@@ -2634,7 +2914,8 @@ $('train-btn').addEventListener('click', async () => {
       return;
     }
 
-    const result = await call('train', readTrainingSettings(), [], 0);
+    activeTrainingCall = call('train', readTrainingSettings(), [], 0);
+    const result = await activeTrainingCall;
 
     if (result.stopReason === 'already-training') {
       showError('A training run is already going. Press Stop first if you want to change it.');
@@ -2673,15 +2954,34 @@ $('train-btn').addEventListener('click', async () => {
       setTitleProgress(null);
       updateGuidance();
     }
+    activeTrainingCall = null;
   }
 });
 
 $('train-batch').addEventListener('input', updateGuidance);
 // Every field that changes the price, priced as it is typed.
 for (const id of ['cfg-layers', 'cfg-hidden', 'cfg-heads', 'cfg-kv-heads', 'cfg-context',
-  'cfg-window']) {
+  'cfg-window', 'cfg-unique-layers', 'cfg-prelude-layers', 'cfg-coda-layers',
+  'cfg-core-loop-min', 'cfg-core-loop-max']) {
   $(id).addEventListener('input', () => refreshShapeEstimate());
 }
+$('cfg-layer-sharing').addEventListener('change', () => {
+  const mode = $('cfg-layer-sharing').value;
+  const layers = Number($('cfg-layers').value) || 1;
+  for (const [m, fields] of Object.entries(LAYER_SHARING_FIELDS)) {
+    for (const [suffix] of fields) $(`cfg-${suffix}-field`).hidden = mode !== m;
+  }
+  if (mode === 'grouped') {
+    $('cfg-unique-layers').value = defaultUniqueLayers(layers);
+  } else if (mode === 'recurrent') {
+    const defaults = defaultRecurrentCoreFields(layers);
+    $('cfg-prelude-layers').value = defaults.preludeLayers;
+    $('cfg-coda-layers').value = defaults.codaLayers;
+    $('cfg-core-loop-min').value = defaults.coreLoopMin;
+    $('cfg-core-loop-max').value = defaults.coreLoopMax;
+  }
+  refreshShapeEstimate();
+});
 
 $('train-stop-btn').addEventListener('click', () => {
   $('train-stop-btn').disabled = true;
@@ -2903,6 +3203,59 @@ $('import-input').addEventListener('change', async (event) => {
   event.target.value = '';
 });
 
+/// Gather the current model + corpus + settings into the same project
+/// blob format Export Project, Branch, and the Library all build from —
+/// one function so the three can't quietly drift into disagreeing about
+/// what a snapshot contains. Waits for persistLater's fire-and-forget
+/// save chain first, so a source added moments ago is never missed.
+async function snapshotProjectBlob() {
+  await persistChain;
+  const checkpointBytes = model ? (await call('export-checkpoint')).bytes : null;
+  const optimizerBytes = model
+    ? await call('export-optimizer').then((r) => r.bytes).catch(() => null)
+    : null;
+  const exportedSources = await db.listSources();
+  const exportedHistory = await db.listHistory();
+  const blob = project.buildProjectFile({
+    checkpointBytes,
+    optimizerBytes,
+    sources: exportedSources,
+    history: exportedHistory,
+    settings: {
+      autosaveConfig: await db.getAutosaveConfig(),
+      devicePreference: await db.getDevicePreference(),
+      benchmarkConfig: await db.getBenchmarkConfig(),
+      trainingPlan: await db.getTrainingPlanSettings(),
+      remoteServerConfig: await db.getRemoteServerConfig(),
+      inferenceOptions: await db.getInferenceOptions(),
+      importOptions: await db.getImportOptions(),
+    },
+  });
+  console.info(
+    `[scriptonait] project snapshot: ${exportedSources.length} source(s), ` +
+      `${exportedHistory.length} history row(s), ` +
+      `checkpoint ${checkpointBytes ? `${checkpointBytes.byteLength} bytes` : 'none (no model)'}, ` +
+      `${blob.size} bytes total`,
+  );
+  return blob;
+}
+
+/// Branch and Save to Library both want a *quiescent* snapshot — one
+/// that isn't racing the last few steps of a run still writing to the
+/// checkpoint — not just whatever `snapshotProjectBlob` reads right now
+/// the way Export Project is content to. Stops training if it's running
+/// and waits for the run to actually end before taking the snapshot;
+/// returns `wasTraining` so the caller can resume it afterward, the same
+/// way a second Train press would.
+async function stopAndSnapshotProject() {
+  const wasTraining = training;
+  if (wasTraining) {
+    trainCall('stop', {}, [], 0).catch(() => {});
+    await activeTrainingCall.catch(() => {});
+  }
+  return { blob: await snapshotProjectBlob(), wasTraining };
+}
+
 $('export-project-btn').addEventListener('click', async () => {
   clearError();
   // Asked for immediately, before any await: the browser only honors
@@ -2934,38 +3287,7 @@ $('export-project-btn').addEventListener('click', async () => {
     }
   }
   await withNotice('Exporting project', 'Exported project', async () => {
-    // Source saves go through persistLater's fire-and-forget chain —
-    // addSources doesn't wait for it, so a source added moments ago
-    // could still be in flight. Wait for it to drain before reading
-    // db.listSources(), or a fast export-right-after-add misses it.
-    await persistChain;
-    const checkpointBytes = model ? (await call('export-checkpoint')).bytes : null;
-    const optimizerBytes = model
-      ? await call('export-optimizer').then((r) => r.bytes).catch(() => null)
-      : null;
-    const exportedSources = await db.listSources();
-    const exportedHistory = await db.listHistory();
-    const blob = project.buildProjectFile({
-      checkpointBytes,
-      optimizerBytes,
-      sources: exportedSources,
-      history: exportedHistory,
-      settings: {
-        autosaveConfig: await db.getAutosaveConfig(),
-        devicePreference: await db.getDevicePreference(),
-        benchmarkConfig: await db.getBenchmarkConfig(),
-        trainingPlan: await db.getTrainingPlanSettings(),
-        remoteServerConfig: await db.getRemoteServerConfig(),
-        inferenceOptions: await db.getInferenceOptions(),
-        importOptions: await db.getImportOptions(),
-      },
-    });
-    console.info(
-      `[scriptonait] exporting project: ${exportedSources.length} source(s), ` +
-        `${exportedHistory.length} history row(s), ` +
-        `checkpoint ${checkpointBytes ? `${checkpointBytes.byteLength} bytes` : 'none (no model)'}, ` +
-        `${blob.size} bytes total`,
-    );
+    const blob = await snapshotProjectBlob();
     if (handle) {
       const writable = await handle.createWritable();
       try {
@@ -2984,29 +3306,99 @@ $('export-project-btn').addEventListener('click', async () => {
   });
 });
 
-$('import-project-input').addEventListener('change', async (event) => {
-  const file = event.target.files[0];
-  if (!file) return;
-  if (!confirm(`Import "${file.name}"? This replaces the current model, corpus, history and settings.`)) {
-    event.target.value = '';
+/// One click for what was, until now, four manual steps: stop, export a
+/// copy under a name that says what step and schedule it's from, and
+/// keep training the original unaffected. Unlike Export Project, this
+/// deliberately never calls establishProjectFile — a branch's file must
+/// never become the running project's own auto-save target.
+$('branch-btn').addEventListener('click', async () => {
+  clearError();
+  if (!model) {
+    showError('No model to branch yet.');
     return;
   }
-  clearError();
-  // The same staged progress the page's own startup restore shows —
-  // several real seconds of work (parsing the file, then the model,
-  // corpus and history each round-tripping through the worker and
-  // IndexedDB) with nothing on screen in between otherwise.
-  notice(`Reading ${file.name}…`, 'info');
+  if (trainingBackendPref === 'remote') {
+    showError('Branching a remote training run is not supported yet.');
+    return;
+  }
+  const scheduleMode = scheduleModeFromAxes({
+    stablePhase: $('stable-phase').value,
+    cooldownShape: $('cooldown-shape').value,
+  });
+  // Asked for immediately, before any await — same reason Export Project
+  // does: the browser only honors showSaveFilePicker while it can still
+  // trace the call back to this click, and the stop-and-wait below is a
+  // real wait that would otherwise burn through that window.
+  let handle = null;
+  if (typeof window.showSaveFilePicker === 'function') {
+    try {
+      handle = await window.showSaveFilePicker({
+        suggestedName: branchFileName(model.step, scheduleMode),
+        types: [{ description: 'scriptonait project', accept: { 'application/octet-stream': ['.snp'] } }],
+      });
+    } catch (error) {
+      if (error && error.name === 'AbortError') return;
+      showError(error);
+      return;
+    }
+  }
+  $('branch-btn').disabled = true;
   try {
-    const buffer = await file.arrayBuffer();
+    await withNotice('Branching project', 'Branched project', async () => {
+      const { blob, wasTraining } = await stopAndSnapshotProject();
+      if (handle) {
+        const writable = await handle.createWritable();
+        try {
+          await writable.write(blob);
+        } finally {
+          await writable.close();
+        }
+      } else {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = branchFileName(model.step, scheduleMode);
+        link.click();
+        URL.revokeObjectURL(url);
+      }
+      // Resume the original run exactly as a second Train press would —
+      // by this point activeTrainingCall has settled, so the Train
+      // handler's own state (training/button/live-controls) is already
+      // back to "stopped," and pressing it again runs the same, already-
+      // exercised "a model exists, go straight to training" path.
+      if (wasTraining) $('train-btn').dispatchEvent(new Event('click'));
+      return wasTraining ? 'Branched — continuing the original run.' : 'Branched.';
+    });
+  } finally {
+    $('branch-btn').disabled = false;
+  }
+});
+
+/// Replace the live model + corpus + history + settings with what's in
+/// `buffer` — a whole project's bytes, whichever store they came from (an
+/// imported .snp file, or a Switch from the Library). The one place both
+/// agree on what "loading a project" means, so they can't quietly drift
+/// apart on it. `label` names the source for the status line and the
+/// console log. Returns whether it worked.
+async function applyProjectBuffer(buffer, label) {
+  try {
     const { header, checkpointBytes, optimizerBytes } = project.parseProjectFile(buffer);
     console.info(
-      `[scriptonait] importing ${file.name} (${buffer.byteLength} bytes): ` +
+      `[scriptonait] loading ${label} (${buffer.byteLength} bytes): ` +
         `${(header.sources || []).length} source(s), ${(header.history || []).length} history row(s), ` +
         `checkpoint ${checkpointBytes ? `${checkpointBytes.byteLength} bytes` : 'none'}, ` +
         `optimizer ${optimizerBytes ? `${optimizerBytes.byteLength} bytes` : 'none'}`,
     );
 
+    // Same reason New Project clears it (see that handler's own comment):
+    // the file/folder handle lives in this browser, not in the project
+    // file, so it survives a load untouched unless told otherwise. Left
+    // alone, applyLoadedSettings below would find the *previous* project's
+    // still-permitted handle, reconnect autosave to it, and the next
+    // autosave would silently overwrite that other project's file with
+    // this one's content. Cleared before the loaded settings are written
+    // so its persisted fileName (display-only) isn't lost by the same call.
+    await clearAutosaveTarget();
     await db.replaceAllSources(header.sources || []);
     await db.replaceAllHistory(header.history || []);
     const settings = header.settings || {};
@@ -3023,7 +3415,7 @@ $('import-project-input').addEventListener('change', async (event) => {
     // #opening-rate straight off the DOM to push the boundary-sample
     // rate to the freshly created corpus. Restoring settings afterward
     // meant that read still saw whatever was on screen before the
-    // import — so a project's own opening-window rate (and every other
+    // load — so a project's own opening-window rate (and every other
     // field this restores) never actually reached the rebuilt corpus,
     // even though it was sitting correctly in IndexedDB and the field
     // itself updated a moment later.
@@ -3036,10 +3428,10 @@ $('import-project-input').addEventListener('change', async (event) => {
         await call('import-optimizer', { bytes: optimizerBytes }, [optimizerBytes]).catch(() => {});
       }
     } else {
-      // No checkpoint in this project file: the old model belongs to
-      // the project just replaced, not this one — leaving it in
-      // IndexedDB would resume an auto-save mode's rotating snapshots
-      // from a project that's gone.
+      // No checkpoint in this project: the old model belongs to the
+      // project just replaced, not this one — leaving it in IndexedDB
+      // would resume an auto-save mode's rotating snapshots from a
+      // project that's gone.
       await db.clearModels();
       model = null;
       setModelStatus('absent', 'No model yet.');
@@ -3048,7 +3440,7 @@ $('import-project-input').addEventListener('change', async (event) => {
 
     // A full replace, not a merge: refreshSources only ever adds sources
     // it doesn't already know about, so the in-memory list has to be
-    // cleared first or a source dropped by the import would linger.
+    // cleared first or a source dropped by the load would linger.
     // syncAllSources hands each one to the model and restores its
     // persisted sample count (syncSource does that per source already).
     sources = [];
@@ -3061,14 +3453,138 @@ $('import-project-input').addEventListener('change', async (event) => {
     renderHistory();
     rebuildChartFromHistory();
     updateGuidance();
-    notice(`Imported ${file.name}.`, 'success');
+    notice(`Loaded ${label}.`, 'success');
+    return true;
   } catch (error) {
-    showError(`that project file didn't load: ${(error && error.message) || error}`);
+    showError(`${label} didn't load: ${(error && error.message) || error}`);
     setModelStatus('absent', 'No model loaded.');
+    return false;
   }
+}
+
+$('import-project-input').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  if (!confirm(`Import "${file.name}"? This replaces the current model, corpus, history and settings.`)) {
+    event.target.value = '';
+    return;
+  }
+  clearError();
+  // The same staged progress the page's own startup restore shows —
+  // several real seconds of work (parsing the file, then the model,
+  // corpus and history each round-tripping through the worker and
+  // IndexedDB) with nothing on screen in between otherwise.
+  notice(`Reading ${file.name}…`, 'info');
+  const buffer = await file.arrayBuffer();
+  await applyProjectBuffer(buffer, file.name);
   event.target.value = '';
 });
 
+// --- The model library ---------------------------------------------------
+//
+// Named snapshots of a whole project (see db.js's own header on the
+// record shape) — what turns Branch's "fork a copy" into several models
+// a click apart instead of a file picker apart: train one specialist
+// corpus, Branch it, keep training; Save to Library, switch corpora,
+// train the next; Switch back to any of them for Generate at any time.
+
+/// A default name for the next Save: the project's own base name (an
+/// Export/Import/New Project's file, or the model's shape if none has
+/// ever been chosen) plus this model's step, so saving progress on the
+/// same project more than once doesn't produce indistinguishable entries
+/// by default.
+function libraryDefaultName() {
+  if (!model) return '';
+  const stepPart = String(Math.max(0, Math.round(model.step))).padStart(10, '0');
+  return `${autosaveBaseName()}-step${stepPart}`;
+}
+
+async function renderLibrary() {
+  const entries = await db.listLibrary();
+  const list = $('library-list');
+  if (entries.length === 0) {
+    list.innerHTML = '<p class="empty-hint">Nothing saved yet.</p>';
+    return;
+  }
+  list.innerHTML = entries
+    .map(
+      (entry) => `
+    <div class="source-item" data-id="${entry.id}">
+      <div class="meta">
+        <span class="title">${escapeHtml(entry.name)}</span>
+        <span class="stats">${formatCount(entry.params)} params · step ${entry.step.toLocaleString()} · ${new Date(entry.savedAt).toLocaleString()}</span>
+      </div>
+      <div class="actions">
+        <button type="button" class="secondary switch-library" data-id="${entry.id}">Switch</button>
+        <button type="button" class="secondary delete-library" data-id="${entry.id}">Delete</button>
+      </div>
+    </div>`,
+    )
+    .join('');
+}
+
+$('library-save-btn').addEventListener('click', async () => {
+  if (!model) {
+    showError('No model to save yet.');
+    return;
+  }
+  const name = $('library-name').value.trim() || libraryDefaultName();
+  clearError();
+  $('library-save-btn').disabled = true;
+  try {
+    await withNotice('Saving to library', 'Saved to library', async () => {
+      const { blob, wasTraining } = await stopAndSnapshotProject();
+      await db.putLibraryEntry({
+        id: newId(),
+        name,
+        step: model.step,
+        params: model.params,
+        savedAt: Date.now(),
+        blob,
+      });
+      // Resume the original run exactly as a second Train press would —
+      // same reason Branch does this.
+      if (wasTraining) $('train-btn').dispatchEvent(new Event('click'));
+      return wasTraining ? 'Saved — continuing the original run.' : 'Saved to library.';
+    });
+  } finally {
+    $('library-save-btn').disabled = false;
+  }
+  $('library-name').value = '';
+  await renderLibrary();
+});
+
+// One listener on the container instead of one per row — same reason
+// sources-list does it this way.
+$('library-list').addEventListener('click', async (event) => {
+  const switchBtn = event.target.closest('.switch-library');
+  const deleteBtn = event.target.closest('.delete-library');
+  if (switchBtn) {
+    const entry = await db.getLibraryEntry(switchBtn.dataset.id);
+    if (!entry) {
+      showError('That library entry is gone.');
+      await renderLibrary();
+      return;
+    }
+    if (!confirm(`Switch to "${entry.name}"? This replaces the current model, corpus, history and settings.`)) {
+      return;
+    }
+    clearError();
+    notice(`Loading ${entry.name}…`, 'info');
+    const buffer = await entry.blob.arrayBuffer();
+    await applyProjectBuffer(buffer, entry.name);
+    await renderLibrary();
+  } else if (deleteBtn) {
+    const entry = await db.getLibraryEntry(deleteBtn.dataset.id);
+    if (!entry) {
+      await renderLibrary();
+      return;
+    }
+    if (!confirm(`Delete "${entry.name}" from the library? This can't be undone.`)) return;
+    await withNotice('Removing from library', 'Removed from library', () => db.deleteLibraryEntry(entry.id));
+    await renderLibrary();
+  }
+});
 
 // Profiling from the console: `scriptonait.profile()` runs one step per
 // command-buffer size and logs where the milliseconds go.
@@ -3194,16 +3710,64 @@ function autosaveDirectorySupported() {
   return typeof window.showDirectoryPicker === 'function';
 }
 
-/// The name Add mode builds step-suffixed filenames from, and Overwrite
-/// mode suggests to the file picker — the Settings-tab field if
-/// anything's been typed into it, else whatever file was last connected,
-/// else a plain default.
+/// A name for the model that doesn't depend on it ever having been
+/// saved anywhere: its own shape, in the same order those fields are
+/// entered on the Overview tab (layers, hidden size, heads, key/value
+/// heads, context, attention window) — e.g. 16_640_16_8_512_512. Two
+/// models trained with different shapes get different default names
+/// instead of colliding on the same generic one.
+function modelShapeName() {
+  if (!model) return null;
+  let sharing = '';
+  if (model.layerSharing === 'grouped') sharing = `_u${model.uniqueLayers}`;
+  else if (model.layerSharing === 'recurrent') {
+    sharing = `_p${model.preludeLayers}c${model.coreLoopMax}c${model.codaLayers}`;
+  }
+  return `${model.layers}${sharing}_${model.hidden}_${model.heads}_${model.kvHeads}_${model.contextLen}_${model.window}`;
+}
+
+/// The project's own base name: whatever file was last connected — an
+/// Export, an Import, or New Project's own picker already gave the
+/// project one — else the model's own shape, which is at least specific
+/// to what's actually running rather than a generic placeholder. Used
+/// where a name is wanted for the *project* (Branch's own filenames,
+/// reflecting back a just-picked autosave file's name); see
+/// autosaveTargetBaseName for what auto-save's own file should be
+/// called, which is not always the same thing.
 function autosaveBaseName() {
-  return (autosaveFileName || 'scriptonait').replace(/\.snp$/i, '');
+  return (autosaveFileName || modelShapeName() || 'scriptonait').replace(/\.snp$/i, '');
+}
+
+/// What auto-save specifically should call its own file: whatever has
+/// actually already been chosen for it — typed into the Settings field,
+/// or connected through "Choose file…"/"Choose folder…", including a
+/// name inherited from an Export/Import/New Project that happened to
+/// establish one too — used exactly as given, so reconnecting after a
+/// lost permission still offers the same name back. Only before any of
+/// that has ever happened does this make one up: the model's own shape,
+/// with '_autosave' appended so this default is never mistaken for a
+/// manually-named export.
+function autosaveTargetBaseName() {
+  // Stripped the same way autosaveBaseName is: every caller uses this as a
+  // base to append its own suffix onto (-stepN.snp, the picker's own .snp),
+  // and autosaveFileName already carries .snp from handle.name — without
+  // stripping it here first, those calls doubled it (name.snp-stepN.snp,
+  // name.snp.snp).
+  return autosaveFileName
+    ? autosaveFileName.replace(/\.snp$/i, '')
+    : `${modelShapeName() || 'scriptonait'}_autosave`;
 }
 
 function autosaveStepFileName(step) {
-  return `${autosaveBaseName()}-step${String(Math.max(0, Math.round(step))).padStart(10, '0')}.snp`;
+  return `${autosaveTargetBaseName()}-step${String(Math.max(0, Math.round(step))).padStart(10, '0')}.snp`;
+}
+
+/// The suggested name for a Branch export — the step-suffixed pattern
+/// above, plus the schedule mode, since that's the setting most likely
+/// to be the reason a branch exists at all.
+function branchFileName(step, scheduleMode) {
+  const stepPart = String(Math.max(0, Math.round(step))).padStart(10, '0');
+  return `${autosaveBaseName()}-branch-step${stepPart}-${scheduleMode}.snp`;
 }
 
 /// The whole project — model, corpus, history, settings — as one blob,
@@ -3457,8 +4021,11 @@ $('autosave-file-btn').addEventListener('click', async () => {
       // imported project's settings, an earlier Export/New Project, or
       // earlier this session — rather than always the generic default,
       // so reconnecting after an import or a lost permission is one
-      // click to the right name.
-      suggestedName: autosaveFileName || 'scriptonait.snp',
+      // click to the right name. Nothing established yet suggests the
+      // auto-save-specific default instead (project name, or the
+      // model's own shape, plus '_autosave') rather than the plain
+      // "scriptonait.snp" this picker used to fall back to.
+      suggestedName: `${autosaveTargetBaseName()}.snp`,
       types: [{ description: 'scriptonait project', accept: { 'application/octet-stream': ['.snp'] } }],
     });
   } catch (error) {
@@ -3506,7 +4073,7 @@ async function establishProjectFile(handle) {
 /// different status line.
 async function establishAutosaveDirectory(handle) {
   autosaveDirHandle = handle;
-  $('autosave-status').textContent = `Folder: ${handle.name} (files named ${autosaveBaseName()}-step<N>.snp).`;
+  $('autosave-status').textContent = `Folder: ${handle.name} (files named ${autosaveTargetBaseName()}-step<N>.snp).`;
   await db.putAutosaveDirectoryHandle(handle).catch((error) => {
     console.warn('[scriptonait] could not remember the auto-save folder', error);
   });
@@ -3559,7 +4126,7 @@ function refreshAutosaveTargetDisplay() {
   $('autosave-file-btn').textContent = autosaveMode === 'add' ? 'Choose folder…' : 'Choose file…';
   if (autosaveMode === 'add') {
     $('autosave-status').textContent = autosaveDirHandle
-      ? `Folder: ${autosaveDirHandle.name} (files named ${autosaveBaseName()}-step<N>.snp).`
+      ? `Folder: ${autosaveDirHandle.name} (files named ${autosaveTargetBaseName()}-step<N>.snp).`
       : 'Folder: not set.';
   } else {
     $('autosave-status').textContent = autosaveHandle ? `File: ${autosaveHandle.name}.` : 'File: not set.';
@@ -3573,8 +4140,11 @@ $('autosave-mode').addEventListener('change', async (event) => {
 });
 
 $('autosave-filename').addEventListener('change', async (event) => {
-  autosaveFileName = event.target.value.trim() || 'scriptonait';
-  event.target.value = autosaveFileName;
+  // Clearing the field back to empty means "go back to the default,"
+  // not "call it literally scriptonait" — null keeps autosaveTargetBaseName's
+  // own default live rather than freezing today's computed name in.
+  autosaveFileName = event.target.value.trim() || null;
+  event.target.value = autosaveTargetBaseName();
   refreshAutosaveTargetDisplay();
   await withNotice('Saving setting', 'Setting saved', () => persistAutosaveConfig());
 });
@@ -3634,7 +4204,7 @@ async function applyLoadedSettings() {
       // the handle checks right below override it with a confirmed
       // "connected" status when a live, permitted handle also exists.
       if (autosaveConfig.fileName) autosaveFileName = autosaveConfig.fileName;
-      $('autosave-filename').value = autosaveBaseName();
+      $('autosave-filename').value = autosaveTargetBaseName();
       $('autosave-status').textContent = autosaveMode === 'add'
         ? 'Folder: not set.'
         : autosaveFileName
@@ -3673,7 +4243,7 @@ async function applyLoadedSettings() {
         autosaveDirHandle = dirHandle;
         if (autosaveMode === 'add') {
           $('autosave-status').textContent =
-            `Folder: ${dirHandle.name} (files named ${autosaveBaseName()}-step<N>.snp).`;
+            `Folder: ${dirHandle.name} (files named ${autosaveTargetBaseName()}-step<N>.snp).`;
         }
       } else if (autosaveMode === 'add') {
         $('autosave-status').textContent = `Folder: ${dirHandle.name} (permission needed — choose it again).`;
@@ -3732,23 +4302,18 @@ async function applyLoadedSettings() {
       if (planSettings.trainingWindowChars > 0) {
         $('training-window-chars').value = String(planSettings.trainingWindowChars);
       }
-      // The four axes directly, if this project was saved after they
+      // The two axes directly, if this project was saved after they
       // existed; otherwise derived from the old scheduleMode string, so
       // nothing about the schedule resets on a project saved before them.
       const axes = planSettings.stablePhase
-        ? {
-            stablePhase: planSettings.stablePhase,
-            cooldownShape: planSettings.cooldownShape,
-            cooldownTiming: planSettings.cooldownTiming || 'fixed',
-            planLength: planSettings.planLength || 'fixed',
-          }
+        ? { stablePhase: planSettings.stablePhase, cooldownShape: planSettings.cooldownShape }
         : axesFromScheduleMode(planSettings.scheduleMode);
       $('scheduler-mode').value = planSettings.schedulerMode === 'manual' ? 'manual' : 'auto';
       $('warmup-strategy').value = planSettings.warmupStrategy === 'variance' ? 'variance' : 'plan';
       $('stable-phase').value = axes.stablePhase;
       $('cooldown-shape').value = axes.cooldownShape;
-      $('cooldown-timing').value = axes.cooldownTiming;
-      $('plan-length').value = axes.planLength;
+      $('decay-start').value = planSettings.decayStartAdaptive ? 'adaptive' : 'fixed';
+      $('plan-length').value = planSettings.planLengthAdaptive ? 'adaptive-extend' : 'fixed';
     }
   } catch (error) {
     console.warn('[scriptonait] could not read training-plan settings', error);
@@ -3818,6 +4383,7 @@ async function applyLoadedSettings() {
   // whole line of text exists to prevent.
   renderSources();
   updateGuidance();
+  renderLibrary();
 
   // Nothing is fetched from the network here. The page loads, shows what
   // you already have — including the model your last visit trained — and

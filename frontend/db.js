@@ -20,14 +20,15 @@
 // transaction completes.
 
 const DB_NAME = 'scriptonait-llm';
-// Version 3 added the history store: one row per measurement, kept so a
-// run can be looked at after it happened rather than only while it is
-// scrolling past.
-const DB_VERSION = 3;
+// Version 4 added the library store: named whole-project snapshots kept
+// in the browser, so switching between several trained models doesn't
+// need a round trip through the filesystem.
+const DB_VERSION = 4;
 const SOURCES_STORE = 'sources';
 const MODELS_STORE = 'models';
 const SETTINGS_STORE = 'settings';
 const HISTORY_STORE = 'history';
+const LIBRARY_STORE = 'library';
 
 let dbPromise = null;
 
@@ -57,6 +58,11 @@ function openDb() {
       if (!db.objectStoreNames.contains(HISTORY_STORE)) {
         const store = db.createObjectStore(HISTORY_STORE, { keyPath: 'id' });
         store.createIndex('runId', 'runId', { unique: false });
+      }
+      // Named snapshots of a whole project — see the module below for
+      // what a record holds.
+      if (!db.objectStoreNames.contains(LIBRARY_STORE)) {
+        db.createObjectStore(LIBRARY_STORE, { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -211,6 +217,40 @@ export async function getModel() {
 /// a reload could restore a model from a project that's gone.
 export async function clearModels() {
   await withStore(MODELS_STORE, 'readwrite', (store) => store.clear());
+}
+
+// --- The model library ---------------------------------------------------
+//
+// Named snapshots of a whole project — the same .snp bytes Export Project
+// and Branch already build, kept here instead of (or as well as) on disk.
+// This is what lets several trained models — Branch's own use case, run
+// more than once from one seed to get a specialist model per corpus —
+// stay a click apart instead of a file picker apart.
+//
+// A record: { id, name, step, params, savedAt, blob }. `step`/`params`
+// ride along unpacked, the same reason `putModel` carries them alongside
+// `bytes`: showing a library list shouldn't mean opening every entry's
+// project header first. `blob` is the `Blob` project.buildProjectFile
+// already returns — IndexedDB stores a Blob by reference until something
+// actually reads its bytes, so listing entries stays cheap regardless of
+// how large the checkpoints inside them are.
+
+export async function putLibraryEntry(record) {
+  await withStore(LIBRARY_STORE, 'readwrite', (store) => store.put(record));
+  return record;
+}
+
+export async function listLibrary() {
+  const all = (await withStore(LIBRARY_STORE, 'readonly', (store) => store.getAll())) || [];
+  return all.sort((a, b) => b.savedAt - a.savedAt);
+}
+
+export async function getLibraryEntry(id) {
+  return withStore(LIBRARY_STORE, 'readonly', (store) => store.get(id));
+}
+
+export async function deleteLibraryEntry(id) {
+  await withStore(LIBRARY_STORE, 'readwrite', (store) => store.delete(id));
 }
 
 // --- The machine profile -----------------------------------------------
@@ -379,8 +419,8 @@ export async function getBenchmarkConfig() {
 ///   sampleToggle, sampleEvery, boundarySampleRate, metricsEvery,
 ///   showTrainingWindow, trainingWindowChars, schedulerMode: 'auto'|'manual',
 ///   warmupStrategy: 'plan'|'variance', stablePhase: 'flat'|'reactive-cuts',
-///   cooldownShape: 'deferred'|'immediate', cooldownTiming: 'fixed'|'adaptive',
-///   planLength: 'fixed'|'adaptive-extend', scheduleMode }
+///   cooldownShape: 'deferred'|'immediate', decayStartAdaptive, planLengthAdaptive,
+///   scheduleMode }
 ///
 /// The Training tab's own settings, previously DOM-only: they reset to
 /// the markup's hardcoded defaults on every reload, which is the gap
@@ -398,13 +438,23 @@ export async function getBenchmarkConfig() {
 /// recording a Metrics row — see worker.js's `VALIDATE_EVERY`. Missing
 /// or 0 falls back to that default, the same as `boundarySampleRate`.
 ///
-/// `schedulerMode` through `planLength` are the Settings tab's Scheduler
-/// panel — see app.js's `scheduleModeFromAxes`/`axesFromScheduleMode`.
-/// `scheduleMode` ('wsd'|'cosine-cuts'|'cosine') is kept alongside them,
-/// not only derivable from them, purely for a project written by this
-/// build to still open correctly in one from before the axes existed;
-/// on a project saved before either existed, callers derive the axes
-/// from `scheduleMode` instead of resetting to a hardcoded default.
+/// `schedulerMode`, `warmupStrategy`, `stablePhase` and `cooldownShape`
+/// are the Settings tab's Scheduler panel — see app.js's
+/// `scheduleModeFromAxes`/`axesFromScheduleMode`. `scheduleMode`
+/// ('wsd'|'cosine-cuts'|'cosine') is kept alongside them, not only
+/// derivable from them, purely for a project written by this build to
+/// still open correctly in one from before the two axes existed; on a
+/// project saved before either existed, callers derive the axes from
+/// `scheduleMode` instead of resetting to a hardcoded default.
+///
+/// `decayStartAdaptive` and `planLengthAdaptive` are the Scheduler
+/// panel's "Decay start" and "Plan length" controls — whether the
+/// worker may pin a `Wsd` run's decay window early on a detected
+/// plateau, and whether it may grow the plan when still improving past
+/// its planned length; see worker.js's own `live.decayStartAdaptive`/
+/// `live.planLengthAdaptive` and `llm.set_decay_start`/`extend_plan`.
+/// Missing (a project saved before either existed) is `false` for both,
+/// today's only behavior until they did.
 export async function putTrainingPlanSettings(settings) {
   const record = { ...settings, id: TRAINING_PLAN_SETTINGS, savedAt: Date.now() };
   await withStore(SETTINGS_STORE, 'readwrite', (store) => store.put(record));

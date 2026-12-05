@@ -17,6 +17,21 @@ use crate::buffers;
 use crate::context::GpuContext;
 
 /// Per-layer tensors, in the order `ParamSet` stores them.
+///
+/// A Mixture-of-Experts FFN (see `llm_core::model::layer`'s `ffn_forward`
+/// for where that seam lives on the CPU side) would need N sets of
+/// `T_W_GATE`/`T_W_UP`/`T_W_DOWN` per layer instead of one, plus a
+/// router. That means `TENSORS_PER_LAYER` becoming a value computed from
+/// `ModelConfig` (an expert count) rather than this fixed `const`, and
+/// `T_W_GATE`/`T_W_UP`/`T_W_DOWN` becoming index-computing functions of
+/// an expert number rather than plain constants — `layer()`'s offset
+/// arithmetic below, and `shapes()`/`from_weights()`'s per-layer literal
+/// arrays, would all need to loop over experts instead of listing 9
+/// fixed fields. Not done here: no expert count, router shape, or
+/// checkpoint format for either exists yet (see `PLAN.md` and
+/// `checkpoint.rs`'s own note on its version scheme) — this note exists
+/// so that design starts from what actually has to change instead of
+/// rediscovering it.
 pub(super) const T_ATTN_GAIN: usize = 0;
 pub(super) const T_WQ: usize = 1;
 pub(super) const T_WK: usize = 2;
@@ -43,13 +58,15 @@ pub(super) struct ParamSet {
 }
 
 impl ParamSet {
-    /// The fixed order: embed, then each layer's nine tensors, then the
-    /// final norm gain. `ModelWeights::tensors()` uses the same order,
-    /// which is what makes a downloaded set restore field-for-field.
+    /// The fixed order: embed, then each *unique* layer's nine tensors
+    /// (`unique_layers` of them, not `num_layers` — see
+    /// `ModelConfig::layer_group`), then the final norm gain.
+    /// `ModelWeights::tensors()` uses the same order, which is what makes
+    /// a downloaded set restore field-for-field.
     pub(super) fn shapes(config: &ModelConfig) -> Vec<(&'static str, usize, bool)> {
         let (h, ffn, kv, vocab) = (config.hidden_dim, config.ffn_dim(), config.kv_dim(), config.vocab_size());
         let mut out = vec![("embed", vocab * h, true)];
-        for _ in 0..config.num_layers {
+        for _ in 0..config.unique_layer_count() {
             out.extend_from_slice(&[
                 ("attn_norm_gain", h, false),
                 ("wq", h * h, true),
@@ -107,12 +124,17 @@ impl ParamSet {
         &self.slots[0].buffer
     }
 
-    pub(super) fn layer(&self, layer: usize, which: usize) -> &wgpu::Buffer {
-        &self.slots[1 + layer * TENSORS_PER_LAYER + which].buffer
+    /// `group` is a *weight-group* index (`0..unique_layer_count()`), not
+    /// a depth position — callers walking depth positions (a step's
+    /// `LayerLayout`) must resolve one to the other via
+    /// `LayerLayout::group` first, the same way `ModelWeights.layers
+    /// [group]` does on the CPU side.
+    pub(super) fn layer(&self, group: usize, which: usize) -> &wgpu::Buffer {
+        &self.slots[1 + group * TENSORS_PER_LAYER + which].buffer
     }
 
     pub(super) fn final_gain(&self, config: &ModelConfig) -> &wgpu::Buffer {
-        &self.slots[1 + config.num_layers * TENSORS_PER_LAYER].buffer
+        &self.slots[1 + config.unique_layer_count() * TENSORS_PER_LAYER].buffer
     }
 }
 

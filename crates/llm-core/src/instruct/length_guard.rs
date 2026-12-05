@@ -99,6 +99,10 @@ pub struct Response {
 ///
 /// `on_progress` is called with each new piece of text and the running
 /// word count; returning `false` stops early (a Stop button).
+///
+/// `core_loops`: see `generate::Generator::new` — the depth to decode at
+/// when `config.layer_sharing` is `RecurrentCore`, ignored otherwise.
+#[allow(clippy::too_many_arguments)]
 pub fn generate_response(
     weights: &ModelWeights,
     config: &ModelConfig,
@@ -106,6 +110,7 @@ pub fn generate_response(
     request: &Request,
     sampling: &SamplingConfig,
     max_tokens_override: Option<usize>,
+    core_loops: Option<usize>,
     on_progress: &mut dyn FnMut(&str, usize) -> bool,
 ) -> Response {
     let prompt_tokens = request.to_prompt_tokens(tokenizer);
@@ -119,6 +124,7 @@ pub fn generate_response(
         &prompt_tokens,
         max_new_tokens,
         sampling,
+        core_loops,
         &mut |piece, _| {
             let keep_going = guard.observe(piece);
             if !on_progress(piece, guard.words()) {
@@ -131,7 +137,15 @@ pub fn generate_response(
     Response {
         word_count: text.split_whitespace().count(),
         tokens_generated: tokenizer.encode(&text).len(),
-        stop_reason: if guard.stopped_by_length() { StopReason::Caller } else { reason },
+        // generate_stream only knows "the callback returned false," not
+        // why — both a real Stop button (on_progress) and the length
+        // guard reaching its target end up as StopReason::Caller from
+        // its point of view. This is the one place that can tell them
+        // apart, from the guard's own flag, and correct it to Budget
+        // (labeled "length" in dto.rs) so the length-target UI message
+        // is reachable at all, instead of every guard-triggered stop
+        // reading identically to a manual Stop.
+        stop_reason: if guard.stopped_by_length() { StopReason::Budget } else { reason },
         text,
     }
 }
@@ -162,6 +176,7 @@ pub struct ResponseSession<'a> {
 }
 
 impl<'a> ResponseSession<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         weights: &'a ModelWeights,
         config: &'a ModelConfig,
@@ -169,11 +184,12 @@ impl<'a> ResponseSession<'a> {
         request: &Request,
         sampling: SamplingConfig,
         max_tokens_override: Option<usize>,
+        core_loops: Option<usize>,
     ) -> Self {
         let prompt_tokens = request.to_prompt_tokens(tokenizer);
         let guard = LengthGuard::new(request.target_words);
         let max_new_tokens = max_tokens_override.unwrap_or_else(|| guard.token_budget());
-        let generator = generate::Generator::new(weights, config, &prompt_tokens, sampling.seed);
+        let generator = generate::Generator::new(weights, config, &prompt_tokens, sampling.seed, core_loops);
         Self {
             generator,
             tokenizer,
@@ -228,7 +244,12 @@ impl<'a> ResponseSession<'a> {
         self.tokens_this_far += 1;
         if !self.guard.observe(&piece) {
             self.done = true;
-            self.reason = StopReason::Caller;
+            // Not Caller: the length guard decided this, not `cancel()`
+            // (a real Stop button) — Budget is what dto.rs labels
+            // "length", so reaching the target reads as "reached the
+            // length you asked for" instead of an indistinguishable
+            // "stopped".
+            self.reason = StopReason::Budget;
             let flushed = self.flush_pending();
             self.guard.observe(&flushed);
             let mut combined = piece;
@@ -261,7 +282,10 @@ impl<'a> ResponseSession<'a> {
         Response {
             word_count: text.split_whitespace().count(),
             tokens_generated: self.tokenizer.encode(&text).len(),
-            stop_reason: if self.guard.stopped_by_length() { StopReason::Caller } else { self.reason },
+            // Unlike generate_response, step() above already has direct
+            // control and sets the correct reason itself — no need to
+            // recover it after the fact from the guard's own flag.
+            stop_reason: self.reason,
             text,
         }
     }
@@ -329,6 +353,7 @@ mod tests {
             &request,
             &SamplingConfig { seed: 1, ..Default::default() },
             None,
+            None,
             &mut |_, _| true,
         );
         assert!(
@@ -373,6 +398,7 @@ mod tests {
             &request,
             &SamplingConfig { seed: 1, ..Default::default() },
             Some(5),
+            None,
             &mut |_, _| {
                 pieces += 1;
                 true
@@ -404,6 +430,7 @@ mod tests {
             &Tokenizer::byte_level(),
             &request,
             &SamplingConfig::default(),
+            None,
             None,
             &mut |_, _| {
                 pieces += 1;
@@ -440,12 +467,12 @@ mod tests {
         let sampling = SamplingConfig { seed: 1, ..Default::default() };
 
         let mut expected_pieces = Vec::new();
-        let expected = generate_response(&weights, &config, &t, &request, &sampling, None, &mut |piece, _| {
+        let expected = generate_response(&weights, &config, &t, &request, &sampling, None, None, &mut |piece, _| {
             expected_pieces.push(piece.to_string());
             true
         });
 
-        let mut session = ResponseSession::new(&weights, &config, &t, &request, sampling, None);
+        let mut session = ResponseSession::new(&weights, &config, &t, &request, sampling, None, None);
         let mut actual_pieces = Vec::new();
         loop {
             let (piece, reason) = session.step();
@@ -461,6 +488,11 @@ mod tests {
         assert_eq!(actual.word_count, expected.word_count);
         assert_eq!(actual.tokens_generated, expected.tokens_generated);
         assert_eq!(actual.stop_reason, expected.stop_reason);
+        // The actual bug this test was extended to catch: reaching the
+        // word target has to report Budget (dto.rs labels it "length"),
+        // not Caller (labeled "stopped") — which is indistinguishable
+        // from a real Stop button pressed mid-generation.
+        assert_eq!(expected.stop_reason, StopReason::Budget);
     }
 
     #[test]
@@ -478,7 +510,7 @@ mod tests {
         let request = parse_prompt("a 500 word story about rain");
         let t = Tokenizer::byte_level();
         let mut session =
-            ResponseSession::new(&weights, &config, &t, &request, SamplingConfig::default(), None);
+            ResponseSession::new(&weights, &config, &t, &request, SamplingConfig::default(), None, None);
         let mut pieces = 0;
         loop {
             let (_, reason) = session.step();

@@ -24,7 +24,7 @@
 //! into the key itself, so "the last `window` keys" is the same set of
 //! numbers whichever order they sit in.
 
-use llm_core::config::ModelConfig;
+use llm_core::config::{LayerLayout, ModelConfig};
 use llm_core::model::{GenCache, ModelWeights};
 
 use crate::buffers;
@@ -185,6 +185,23 @@ fn dispatch_rmsnorm(
     dispatch(encoder, ctx, &ctx.pipelines.rmsnorm, &entries, (1, 1, 1));
 }
 
+/// Mirrors rope.wgsl's `Params` field-for-field (including its layout —
+/// `theta` sits where a plain word count like `P8` would put its sixth
+/// u32) rather than reusing `P8`, since `P8` is u32-only and this shader's
+/// base has to travel as a real `f32`, not a bit-pattern.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct RopeParams {
+    pub t_len: u32,
+    pub heads: u32,
+    pub head_dim: u32,
+    pub pos0: u32,
+    pub inverse: u32,
+    pub theta: f32,
+    pub _p1: u32,
+    pub _p2: u32,
+}
+
 fn dispatch_rope(
     encoder: &mut wgpu::CommandEncoder,
     ctx: &GpuContext,
@@ -192,11 +209,21 @@ fn dispatch_rope(
     heads: usize,
     head_dim: usize,
     pos: usize,
+    theta: f32,
 ) {
     let params = ctx.params.alloc(
         &ctx.device,
         &ctx.queue,
-        P8 { a: 1, b: heads as u32, c: head_dim as u32, d: pos as u32, e: 0, f: 0, g: 0, h: 0 },
+        RopeParams {
+            t_len: 1,
+            heads: heads as u32,
+            head_dim: head_dim as u32,
+            pos0: pos as u32,
+            inverse: 0,
+            theta,
+            _p1: 0,
+            _p2: 0,
+        },
     );
     let entries = [
         wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
@@ -262,7 +289,13 @@ fn dispatch_attention_decode(
     );
 }
 
-struct GpuLayer {
+/// One *unique* weight set — `unique_layer_count()` of these exist, not
+/// `num_layers` (see `ModelConfig::layer_layout`). Deliberately holds only
+/// weights: the KV cache is per depth position, not per weight set (two
+/// depths sharing a weight set still see different residual-stream
+/// activations, so they cache different keys and values), which is what
+/// `GpuLayerKv` is for.
+struct GpuLayerWeights {
     ple: Option<wgpu::Buffer>,
     attn_norm_gain: wgpu::Buffer,
     wq: wgpu::Buffer,
@@ -273,6 +306,11 @@ struct GpuLayer {
     w_gate: wgpu::Buffer,
     w_up: wgpu::Buffer,
     w_down: wgpu::Buffer,
+}
+
+/// One depth position's decoding cache — `num_layers` of these always
+/// exist, whether or not their weights are shared with another depth.
+struct GpuLayerKv {
     /// Ring buffers, `[capacity, kv_dim]`.
     k_cache: wgpu::Buffer,
     v_cache: wgpu::Buffer,
@@ -301,7 +339,8 @@ struct Scratch {
 pub struct GpuModel {
     config: ModelConfig,
     embed: wgpu::Buffer,
-    layers: Vec<GpuLayer>,
+    layer_weights: Vec<GpuLayerWeights>,
+    layer_kv: Vec<GpuLayerKv>,
     final_norm_gain: wgpu::Buffer,
     scratch: Scratch,
     /// Ring capacity: the attention window.
@@ -310,6 +349,13 @@ pub struct GpuModel {
     position: usize,
     /// How many ring slots hold live keys.
     cached_len: usize,
+    /// This generation's depth (see `ModelConfig::layer_layout`) — the
+    /// model's maximum until `seed_from_cpu_cache` sets it to whatever
+    /// the CPU prefill actually used, and fixed from then on for the
+    /// same reason `llm_core::model::GenCache` fixes its own: a cached
+    /// key belongs to a specific depth position, so decoding has to keep
+    /// using the layout that wrote it.
+    layout: LayerLayout,
 }
 
 impl GpuModel {
@@ -335,10 +381,10 @@ impl GpuModel {
             buffers::upload_f32(&ctx.device, label, data, wgpu::BufferUsages::empty())
         };
 
-        let layers = weights
+        let layer_weights = weights
             .layers
             .iter()
-            .map(|layer| GpuLayer {
+            .map(|layer| GpuLayerWeights {
                 ple: if config.use_ple { Some(store("ple", &layer.ple)) } else { None },
                 attn_norm_gain: store("attn_norm_gain", &layer.attn_norm_gain),
                 wq: store("wq", &layer.wq),
@@ -349,6 +395,14 @@ impl GpuModel {
                 w_gate: store("w_gate", &layer.w_gate),
                 w_up: store("w_up", &layer.w_up),
                 w_down: store("w_down", &layer.w_down),
+            })
+            .collect();
+        // One KV cache per depth position, unconditionally — even a
+        // shared weight set produces different keys and values at each
+        // depth it's used at, since the residual stream it reads from has
+        // already moved through however many layers came before.
+        let layer_kv = (0..config.num_layers)
+            .map(|_| GpuLayerKv {
                 k_cache: buffers::storage_f32(&ctx.device, "k_cache", capacity * kv_dim, false),
                 v_cache: buffers::storage_f32(&ctx.device, "v_cache", capacity * kv_dim, false),
             })
@@ -382,12 +436,14 @@ impl GpuModel {
         Ok(Self {
             config: *config,
             embed: store("embed", &weights.embed),
-            layers,
+            layer_weights,
+            layer_kv,
             final_norm_gain: store("final_norm_gain", &weights.final_norm_gain),
             scratch,
             capacity,
             position: 0,
             cached_len: 0,
+            layout: config.layer_layout(None),
         })
     }
 
@@ -404,18 +460,29 @@ impl GpuModel {
     /// The CPU cache holds the last `window` positions oldest-first, and
     /// this backend's ring is the same size, so with a fresh ring the
     /// two layouts coincide and it's a straight copy.
+    ///
+    /// `self.layer_kv` is always sized to the model's maximum depth
+    /// (`config.num_layers`), but `cache` — for a `RecurrentCore` model
+    /// decoding at fewer than `core_loop_max` loops — can hold fewer:
+    /// only its own `cache.num_layers()` ring slots are written; the rest
+    /// stay whatever they were, harmlessly, since `decode_step` only
+    /// walks `0..self.layout.depth()` after this sets it below.
     pub fn seed_from_cpu_cache(&mut self, ctx: &GpuContext, cache: &GenCache) {
         let kv_dim = self.config.kv_dim();
         let mut cached = 0usize;
-        for (index, layer) in self.layers.iter().enumerate() {
+        for (index, kv) in self.layer_kv.iter().take(cache.num_layers()).enumerate() {
             let keys = cache.layer_keys(index);
             let values = cache.layer_values(index);
             cached = keys.len() / kv_dim;
-            ctx.queue.write_buffer(&layer.k_cache, 0, bytemuck::cast_slice(keys));
-            ctx.queue.write_buffer(&layer.v_cache, 0, bytemuck::cast_slice(values));
+            ctx.queue.write_buffer(&kv.k_cache, 0, bytemuck::cast_slice(keys));
+            ctx.queue.write_buffer(&kv.v_cache, 0, bytemuck::cast_slice(values));
         }
         self.cached_len = cached.min(self.capacity);
         self.position = cache.position();
+        // Adopt the CPU prefill's layout exactly, so a `RecurrentCore`
+        // model decodes at whatever depth the prompt was actually
+        // prefilled at rather than silently defaulting back to maximum.
+        self.layout = cache.layout().clone();
     }
 
     /// Decode one token and return its logits.
@@ -444,7 +511,9 @@ impl GpuModel {
 
         dispatch_gather(&mut encoder, ctx, &self.embed, &self.scratch.token, &self.scratch.hidden, hidden);
 
-        for layer in &self.layers {
+        for depth in 0..self.layout.depth() {
+            let layer = &self.layer_weights[self.layout.group(depth)];
+            let kv_cache = &self.layer_kv[depth];
             if let Some(ple) = &layer.ple {
                 dispatch_gather(&mut encoder, ctx, ple, &self.scratch.token, &self.scratch.ple_row, hidden);
                 dispatch_add_inplace(&mut encoder, ctx, &self.scratch.hidden, &self.scratch.ple_row, hidden);
@@ -455,17 +524,17 @@ impl GpuModel {
             dispatch_linear(&mut encoder, ctx, &self.scratch.normed, &layer.wq, &self.scratch.q, 1, hidden, hidden);
             dispatch_linear(&mut encoder, ctx, &self.scratch.normed, &layer.wk, &self.scratch.k, 1, hidden, kv_dim);
             dispatch_linear(&mut encoder, ctx, &self.scratch.normed, &layer.wv, &self.scratch.v, 1, hidden, kv_dim);
-            dispatch_rope(&mut encoder, ctx, &self.scratch.q, heads, head_dim, self.position);
-            dispatch_rope(&mut encoder, ctx, &self.scratch.k, kv_heads, head_dim, self.position);
+            dispatch_rope(&mut encoder, ctx, &self.scratch.q, heads, head_dim, self.position, config.rope_theta);
+            dispatch_rope(&mut encoder, ctx, &self.scratch.k, kv_heads, head_dim, self.position, config.rope_theta);
 
             // Append this position's key and value to the ring. A buffer
             // copy rather than a kernel: there is nothing to compute.
             let offset = (slot * kv_dim * 4) as u64;
             let bytes = (kv_dim * 4) as u64;
-            encoder.copy_buffer_to_buffer(&self.scratch.k, 0, &layer.k_cache, offset, bytes);
-            encoder.copy_buffer_to_buffer(&self.scratch.v, 0, &layer.v_cache, offset, bytes);
+            encoder.copy_buffer_to_buffer(&self.scratch.k, 0, &kv_cache.k_cache, offset, bytes);
+            encoder.copy_buffer_to_buffer(&self.scratch.v, 0, &kv_cache.v_cache, offset, bytes);
 
-            dispatch_attention_decode(&mut encoder, ctx, &self.scratch.q, &layer.k_cache, &layer.v_cache, &self.scratch.attn, cached_len, heads, kv_heads, head_dim);
+            dispatch_attention_decode(&mut encoder, ctx, &self.scratch.q, &kv_cache.k_cache, &kv_cache.v_cache, &self.scratch.attn, cached_len, heads, kv_heads, head_dim);
             dispatch_linear(&mut encoder, ctx, &self.scratch.attn, &layer.wo, &self.scratch.proj, 1, hidden, hidden);
             dispatch_add_inplace(&mut encoder, ctx, &self.scratch.hidden, &self.scratch.proj, hidden);
 
@@ -504,7 +573,8 @@ impl GpuModel {
         prompt_tokens: &[u32],
         next_token: u32,
     ) -> Result<f64, String> {
-        let (_, mut cpu_cache) = llm_core::model::prefill(weights, &self.config, prompt_tokens);
+        let layout = self.config.layer_layout(None);
+        let (_, mut cpu_cache) = llm_core::model::prefill(weights, &self.config, prompt_tokens, &layout);
         self.seed_from_cpu_cache(ctx, &cpu_cache);
         let gpu_logits = self.decode_step(ctx, next_token).await?;
         let cpu_logits =
