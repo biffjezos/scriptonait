@@ -124,7 +124,9 @@ const REMOTE_AUTO_LR_TRAINED = 5e-5;
 /// one first if there wasn't one), carrying the already-learned
 /// vocabulary the remote session has to match.
 async function startRemoteTraining(settings) {
-  const { bytes } = await call('export-checkpoint');
+  // No time limit: the worker answers requests in order, and with a large
+  // corpus it can still be taking in sources when this one arrives.
+  const { bytes } = await call('export-checkpoint', {}, [], 0);
   const checkpointBase64 = bytesToBase64(new Uint8Array(bytes));
   // Auto mode's rate isn't in `settings` (see readTrainingSettings) — a
   // remote job needs the one number decided now, from this model's
@@ -132,7 +134,7 @@ async function startRemoteTraining(settings) {
   // it the way the local worker's own loop does.
   let peakLearningRate = settings.peakLearningRate;
   if (settings.autoLearningRate) {
-    const { numbers } = await call('training-plan', { batchSize: settings.batchSize });
+    const { numbers } = await call('training-plan', { batchSize: settings.batchSize }, [], 0);
     peakLearningRate = numbers.tokensSeen < numbers.params * REMOTE_TOKENS_PER_PARAM
       ? REMOTE_AUTO_LR_FROM_SCRATCH
       : REMOTE_AUTO_LR_TRAINED;
