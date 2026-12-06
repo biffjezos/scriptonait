@@ -222,29 +222,25 @@ pub fn describe_shape(
     corpus_chars: f64,
     vocab_size: u32,
 ) -> String {
-    let mut config = ModelConfig {
-        num_layers: layers as usize,
-        hidden_dim: hidden as usize,
-        num_heads: heads.max(1) as usize,
-        num_kv_heads: kv_heads.max(1) as usize,
-        context_len: context_len as usize,
-        local_window: window as usize,
+    // `validate()` below is what turns an inconsistent shape (e.g.
+    // `unique_layers` not dividing `layers`) into a message the estimate can
+    // show, not a panic while typing.
+    let mut config = crate::dto::shape_config(
+        layers,
+        layer_sharing_mode,
+        unique_layers,
+        prelude_layers,
+        coda_layers,
+        core_loop_min,
+        core_loop_max,
+        hidden,
+        heads.max(1),
+        kv_heads.max(1),
+        context_len,
+        window,
         rope_theta,
-        vocab_size: llm_core::config::MIN_VOCAB_SIZE,
-        // Layer sharing (Settings' Model Shape panel) — `validate()`
-        // below is what turns an inconsistent shape (e.g. `unique_layers`
-        // not dividing `layers`) into a message the estimate can show,
-        // not a panic while typing.
-        layer_sharing: crate::dto::layer_sharing_from_raw(
-            layer_sharing_mode,
-            unique_layers,
-            prelude_layers,
-            coda_layers,
-            core_loop_min,
-            core_loop_max,
-        ),
-        ..ModelConfig::default()
-    };
+        llm_core::config::MIN_VOCAB_SIZE,
+    );
     // 0 asks for the computed size; anything else is the chosen one.
     let vocab = if vocab_size > 0 {
         (vocab_size as usize).clamp(llm_core::config::MIN_VOCAB_SIZE, llm_core::config::MAX_VOCAB_SIZE)

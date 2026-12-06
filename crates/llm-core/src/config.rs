@@ -271,6 +271,19 @@ impl LayerLayout {
 }
 
 impl ModelConfig {
+    /// This step's core loop count, sampled uniformly from
+    /// `core_loop_min..=core_loop_max` — `None` (every depth position, as
+    /// usual) unless `layer_sharing` is `RecurrentCore`.
+    pub fn sample_core_loops(&self, rng: &mut crate::rng::Rng) -> Option<usize> {
+        match self.layer_sharing {
+            LayerSharing::RecurrentCore { core_loop_min, core_loop_max, .. } => {
+                let span = core_loop_max.saturating_sub(core_loop_min) + 1;
+                Some(core_loop_min + rng.gen_range(span))
+            }
+            LayerSharing::Off | LayerSharing::UniformGroups { .. } => None,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), ConfigError> {
         if self.num_layers == 0 {
             return Err(ConfigError::TooSmall { field: "num_layers", min: 1 });

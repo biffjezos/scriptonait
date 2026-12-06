@@ -8,7 +8,6 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
 use llm_core::checkpoint::{Checkpoint, WeightDtype};
-use llm_core::config::ModelConfig;
 use llm_core::corpus::Corpus;
 use llm_core::model::ModelWeights;
 use llm_core::rng::Rng;
@@ -92,25 +91,23 @@ impl WasmLLM {
         seed: f64,
     ) -> Result<WasmLLM, JsValue> {
         let tokenizer = Tokenizer::byte_level();
-        let config = ModelConfig {
-            num_layers: num_layers as usize,
-            hidden_dim: hidden_dim as usize,
-            num_heads: num_heads as usize,
-            num_kv_heads: num_kv_heads as usize,
-            context_len: context_len as usize,
-            local_window: local_window as usize,
+        let config = crate::dto::shape_config(
+            num_layers,
+            layer_sharing_mode,
+            unique_layers,
+            prelude_layers,
+            coda_layers,
+            core_loop_min,
+            core_loop_max,
+            hidden_dim,
+            num_heads,
+            num_kv_heads,
+            context_len,
+            local_window,
             rope_theta,
-            vocab_size: tokenizer.vocab_size(),
-            layer_sharing: crate::dto::layer_sharing_from_raw(
-                layer_sharing_mode,
-                unique_layers,
-                prelude_layers,
-                coda_layers,
-                core_loop_min,
-                core_loop_max,
-            ),
-            ..Default::default()
-        };
+            tokenizer.vocab_size(),
+        );
+
         config.validate().map_err(js_err)?;
         Ok(WasmLLM(Rc::new(RefCell::new(Inner {
             busy: Cell::new(false),

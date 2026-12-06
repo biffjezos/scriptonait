@@ -1094,6 +1094,29 @@ function reportPlan(state) {
 /// of a number six hours old.
 let runId = null;
 
+/// The model-shape arguments `WasmLLM` and `describe_shape` both take
+/// first, in order, with the defaults a client that predates layer
+/// sharing leaves out. Each caller adds its own after them.
+function shapeArguments({
+  layers, layerSharing, uniqueLayers, preludeLayers, codaLayers, coreLoopMin, coreLoopMax,
+  hidden, heads, kvHeads, contextLen, window,
+}) {
+  return [
+    layers,
+    layerSharingModeTag(layerSharing),
+    uniqueLayers || layers,
+    preludeLayers || 0,
+    codaLayers || 0,
+    coreLoopMin || 1,
+    coreLoopMax || 1,
+    hidden,
+    heads,
+    kvHeads,
+    contextLen,
+    window,
+  ];
+}
+
 /// The schedule the server's training loop runs (flat, then decay).
 const REMOTE_SCHEDULE_MODE = 'wsd';
 
@@ -1912,18 +1935,10 @@ const handlers = {
     await ensureWasm();
     log('creating model', { layers, layerSharing, hidden, heads, kvHeads, contextLen, window: attentionWindow });
     llm = new wasm.WasmLLM(
-      layers,
-      layerSharingModeTag(layerSharing),
-      uniqueLayers || layers,
-      preludeLayers || 0,
-      codaLayers || 0,
-      coreLoopMin || 1,
-      coreLoopMax || 1,
-      hidden,
-      heads,
-      kvHeads,
-      contextLen,
-      attentionWindow,
+      ...shapeArguments({
+        layers, layerSharing, uniqueLayers, preludeLayers, codaLayers, coreLoopMin, coreLoopMax,
+        hidden, heads, kvHeads, contextLen, window: attentionWindow,
+      }),
       ropeTheta,
       seed,
     );
@@ -2093,18 +2108,10 @@ const handlers = {
     await ensureWasm();
     return JSON.parse(
       wasm.describe_shape(
-        layers,
-        layerSharingModeTag(layerSharing),
-        uniqueLayers || layers,
-        preludeLayers || 0,
-        codaLayers || 0,
-        coreLoopMin || 1,
-        coreLoopMax || 1,
-        hidden,
-        heads,
-        kvHeads,
-        contextLen,
-        win,
+        ...shapeArguments({
+          layers, layerSharing, uniqueLayers, preludeLayers, codaLayers, coreLoopMin, coreLoopMax,
+          hidden, heads, kvHeads, contextLen, window: win,
+        }),
         ropeTheta,
         corpusChars || 0,
         vocabSize || 0,

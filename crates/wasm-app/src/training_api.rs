@@ -7,9 +7,7 @@ use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
 
-use llm_core::config::{LayerSharing, ModelConfig};
 use llm_core::model::AdamState;
-use llm_core::rng::Rng;
 use llm_core::train::{ScheduleKind, TrainConfig};
 
 use crate::dto::{json_batch_draws, StepReport};
@@ -362,7 +360,7 @@ impl WasmLLM {
             // this batch decodes at the same depth. See llm-core's
             // train.rs (the native/CPU trainer) for the same choice and
             // its reasoning.
-            let core_loops = sample_core_loops(&inner.config, &mut inner.rng);
+            let core_loops = inner.config.sample_core_loops(&mut inner.rng);
             (inner.config, inner.train, inner.step, batch, sources_json, core_loops)
         };
         let lr = train.lr_at(step);
@@ -417,12 +415,7 @@ impl WasmLLM {
                 core_loops,
             )
             .await;
-        {
-            let inner = &mut *self.0.borrow_mut();
-            if let Some(gpu) = inner.gpu.as_mut() {
-                gpu.trainer = Some(trainer);
-            }
-        }
+        self.put_trainer(trainer);
         let report = result.map_err(js_err)?;
 
         let inner = &mut *self.0.borrow_mut();
@@ -450,7 +443,7 @@ impl WasmLLM {
     /// a step is bound by per-submission cost or by arithmetic: if the
     /// total falls as this rises, it was the submissions.
     async fn profile_step_inner(&self, batch_size: u32, dispatches_per_submit: u32) -> Result<String, JsValue> {
-        let (config, train, step, batch) = {
+        let (train, step, batch) = {
             let inner = &mut *self.0.borrow_mut();
             if inner.gpu.is_none() {
                 return Err(js_err("profiling needs a GPU device"));
@@ -461,22 +454,11 @@ impl WasmLLM {
             else {
                 return Err(js_err("not enough text to sample a batch"));
             };
-            (inner.config, inner.train, inner.step, batch)
+            (inner.train, inner.step, batch)
         };
         let lr = train.lr_at(step);
 
-        let (ctx, trainer) = {
-            let inner = &mut *self.0.borrow_mut();
-            let gpu = inner.gpu.as_mut().expect("checked above");
-            (Rc::clone(&gpu.ctx), gpu.trainer.take())
-        };
-        let mut trainer = match trainer {
-            Some(existing) => existing,
-            None => {
-                let weights = self.0.borrow().weights.clone();
-                llm_gpu::GpuTrainer::new(&ctx, &config, &weights, batch.context_len).map_err(js_err)?
-            }
-        };
+        let (ctx, mut trainer) = self.take_or_build_trainer("no GPU device", batch.context_len)?;
         let previous = dispatches_per_submit.max(1);
         trainer.set_dispatches_per_submit(previous);
         let result = trainer
@@ -525,7 +507,7 @@ impl WasmLLM {
         batch_size: u32,
         dispatches_per_submit: u32,
     ) -> Result<f64, JsValue> {
-        let (config, batch) = {
+        let batch = {
             let inner = &mut *self.0.borrow_mut();
             if inner.gpu.is_none() {
                 return Err(js_err("benchmarking needs a GPU device"));
@@ -536,49 +518,25 @@ impl WasmLLM {
             else {
                 return Err(js_err("not enough text to sample a batch"));
             };
-            (inner.config, batch)
+            batch
         };
 
-        let (ctx, trainer) = {
-            let inner = &mut *self.0.borrow_mut();
-            let gpu = inner.gpu.as_mut().expect("checked above");
-            (Rc::clone(&gpu.ctx), gpu.trainer.take())
-        };
-        let mut trainer = match trainer {
-            Some(existing) => existing,
-            None => {
-                let weights = self.0.borrow().weights.clone();
-                llm_gpu::GpuTrainer::new(&ctx, &config, &weights, batch.context_len)
-                    .map_err(js_err)?
-            }
-        };
+        let (ctx, mut trainer) = self.take_or_build_trainer("no GPU device", batch.context_len)?;
         trainer.set_dispatches_per_submit(dispatches_per_submit.max(1));
         let result = trainer.bench_step(&ctx, &batch.inputs, &batch.targets).await;
-        {
-            let inner = &mut *self.0.borrow_mut();
-            if let Some(gpu) = inner.gpu.as_mut() {
-                gpu.trainer = Some(trainer);
-            }
-        }
+        self.put_trainer(trainer);
         result.map_err(js_err)
     }
 
     async fn profile_kernels_inner(&self, reps: u32) -> Result<String, JsValue> {
-        let (ctx, trainer) = {
-            let inner = &mut *self.0.borrow_mut();
-            let Some(gpu) = inner.gpu.as_mut() else {
-                return Err(js_err("profiling needs a GPU device"));
-            };
-            (Rc::clone(&gpu.ctx), gpu.trainer.take())
+        let Some((ctx, trainer)) = self.take_gpu() else {
+            return Err(js_err("profiling needs a GPU device"));
         };
         let Some(mut trainer) = trainer else {
             return Err(js_err("no training state yet — train a few steps first"));
         };
         let result = trainer.profile_kernels(&ctx, reps).await;
-        let inner = &mut *self.0.borrow_mut();
-        if let Some(gpu) = inner.gpu.as_mut() {
-            gpu.trainer = Some(trainer);
-        }
+        self.put_trainer(trainer);
         result.map_err(js_err)
     }
 
@@ -623,12 +581,7 @@ impl WasmLLM {
         };
         let mut trainer = trainer.expect("checked above");
         let result = trainer.eval_loss(&ctx, &batch.inputs, &batch.targets).await;
-        {
-            let inner = &mut *self.0.borrow_mut();
-            if let Some(gpu) = inner.gpu.as_mut() {
-                gpu.trainer = Some(trainer);
-            }
-        }
+        self.put_trainer(trainer);
         result.map_err(js_err)
     }
 
@@ -640,12 +593,7 @@ impl WasmLLM {
         };
         let Some(trainer) = trainer else { return Ok(Vec::new()) };
         let downloaded = trainer.download_optimizer(&ctx).await;
-        {
-            let inner = &mut *self.0.borrow_mut();
-            if let Some(gpu) = inner.gpu.as_mut() {
-                gpu.trainer = Some(trainer);
-            }
-        }
+        self.put_trainer(trainer);
         let (m, v, step) = downloaded.map_err(js_err)?;
         Ok(AdamState::from_parts(m, v, step).to_bytes())
     }
@@ -658,45 +606,11 @@ impl WasmLLM {
         let state = AdamState::from_bytes(bytes, &config).map_err(js_err)?;
         // The trainer is built lazily by the first step; build it now so
         // the restored moments have somewhere to live.
-        let (ctx, trainer) = {
-            let inner = &mut *self.0.borrow_mut();
-            let Some(gpu) = inner.gpu.as_mut() else {
-                return Err(js_err("no GPU device to restore optimizer state onto"));
-            };
-            (Rc::clone(&gpu.ctx), gpu.trainer.take())
-        };
-        let mut trainer = match trainer {
-            Some(existing) => existing,
-            None => {
-                let (weights, t_len) = {
-                    let inner = self.0.borrow();
-                    (inner.weights.clone(), inner.config.context_len)
-                };
-                llm_gpu::GpuTrainer::new(&ctx, &config, &weights, t_len).map_err(js_err)?
-            }
-        };
+        let (ctx, mut trainer) = self.take_or_build_trainer("no GPU device to restore optimizer state onto", config.context_len)?;
         let (m, v, step) = state.parts();
         let result = trainer.upload_optimizer(&ctx, m, v, step);
-        let inner = &mut *self.0.borrow_mut();
-        if let Some(gpu) = inner.gpu.as_mut() {
-            gpu.trainer = Some(trainer);
-        }
+        self.put_trainer(trainer);
         result.map_err(js_err)
     }
 }
 
-/// This step's core loop count, sampled uniformly from
-/// `core_loop_min..=core_loop_max` — `None` (every depth position, as
-/// usual) unless `layer_sharing` is `RecurrentCore`. Mirrors
-/// `llm_core::train`'s own private `sample_core_loops` for the native
-/// trainer; duplicated rather than shared because that one is behind the
-/// `native-trainer` feature this crate never enables.
-fn sample_core_loops(config: &ModelConfig, rng: &mut Rng) -> Option<usize> {
-    match config.layer_sharing {
-        LayerSharing::RecurrentCore { core_loop_min, core_loop_max, .. } => {
-            let span = core_loop_max.saturating_sub(core_loop_min) + 1;
-            Some(core_loop_min + rng.gen_range(span))
-        }
-        LayerSharing::Off | LayerSharing::UniformGroups { .. } => None,
-    }
-}

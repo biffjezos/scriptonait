@@ -183,6 +183,19 @@ fn prune_old(dir: &Path, sessions: &HashMap<SessionId, Session>, current: &str) 
     }
 }
 
+/// The session with this id, its stored text read back in and marked as
+/// just used. The one lookup every command that works on a session starts
+/// with.
+fn loaded_session<'a>(
+    sessions: &'a mut HashMap<SessionId, Session>,
+    id: &str,
+    persist: &Persist,
+) -> Result<&'a mut Session, String> {
+    let session = sessions.get_mut(id).ok_or_else(|| format!("no session {id}"))?;
+    ensure_loaded(session, id, persist)?;
+    Ok(session)
+}
+
 /// Read the stored text back into the session's corpus, if it is not there.
 fn ensure_loaded(session: &mut Session, id: &str, persist: &Persist) -> Result<(), String> {
     session.last_used = Instant::now();
@@ -693,14 +706,13 @@ fn handle(
         }
 
         Command::LearnVocabulary { session_id, vocab_size, reply } => {
-            let Some(session) = sessions.get_mut(&session_id) else {
-                let _ = reply.send(Err(format!("no session {session_id}")));
-                return;
+            let session = match loaded_session(sessions, &session_id, persist) {
+                Ok(session) => session,
+                Err(err) => {
+                    let _ = reply.send(Err(err));
+                    return;
+                }
             };
-            if let Err(err) = ensure_loaded(session, &session_id, persist) {
-                let _ = reply.send(Err(err));
-                return;
-            }
             // A trained model's weights are indexed by the vocabulary that
             // trained them.
             if session.step > 0 {
@@ -728,14 +740,13 @@ fn handle(
         }
 
         Command::Benchmark { session_id, ceiling_ms, reply } => {
-            let Some(session) = sessions.get_mut(&session_id) else {
-                let _ = reply.send(Err(format!("no session {session_id}")));
-                return;
+            let session = match loaded_session(sessions, &session_id, persist) {
+                Ok(session) => session,
+                Err(err) => {
+                    let _ = reply.send(Err(err));
+                    return;
+                }
             };
-            if let Err(err) = ensure_loaded(session, &session_id, persist) {
-                let _ = reply.send(Err(err));
-                return;
-            }
             let result = benchmark_session(ctx, session, ceiling_ms);
             // The timed steps changed the trainer's own copy of the
             // weights and its Adam state. Dropping it means the real run
@@ -786,15 +797,13 @@ fn run_training(
     settings: TrainSettings,
     reply: oneshot::Sender<Result<(), String>>,
 ) {
-    let Some(session) = sessions.get_mut(&session_id) else {
-        let _ = reply.send(Err(format!("no such session {session_id}")));
-        return;
+    let session = match loaded_session(sessions, &session_id, persist) {
+        Ok(session) => session,
+        Err(err) => {
+            let _ = reply.send(Err(err));
+            return;
+        }
     };
-
-    if let Err(err) = ensure_loaded(session, &session_id, persist) {
-        let _ = reply.send(Err(err));
-        return;
-    }
     let t_len = session.config.context_len;
     session.corpus.set_balance(llm_core::corpus::SourceBalance::from_name(&settings.source_balance));
     if let Some(rate) = settings.boundary_sample_rate {

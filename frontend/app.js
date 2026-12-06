@@ -11,6 +11,7 @@
 import * as db from './db.js';
 import * as project from './project.js';
 import * as ingest from './ingest.js';
+import { FILE_TYPES, saveFileSupported, isCancelled, pickSaveFile, writeSaveFile, writeToHandle } from './save-file.js';
 import { LocalWasmBackend } from './backend/local-wasm-backend.js';
 import { RemoteBackend } from './backend/remote-backend.js';
 
@@ -1822,35 +1823,16 @@ $('save-documents-btn').addEventListener('click', async () => {
   clearError();
   // Before any await, like every other save: the picker needs the click.
   let handle = null;
-  if (typeof window.showSaveFilePicker === 'function') {
-    try {
-      handle = await window.showSaveFilePicker({
-        suggestedName: 'documents.md',
-        types: [{ description: 'documents', accept: { 'text/markdown': ['.md'] } }],
-      });
-    } catch (error) {
-      if (error && error.name === 'AbortError') return;
-      showError(error);
-      return;
-    }
+  try {
+    handle = await pickSaveFile('documents.md', FILE_TYPES.documents);
+  } catch (error) {
+    if (isCancelled(error)) return;
+    showError(error);
+    return;
   }
   await withNotice('Saving documents', 'Saved documents', async () => {
     const blob = new Blob(sources.map(ingest.formatDocument), { type: 'text/markdown' });
-    if (handle) {
-      const writable = await handle.createWritable();
-      try {
-        await writable.write(blob);
-      } finally {
-        await writable.close();
-      }
-      return;
-    }
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'documents.md';
-    link.click();
-    URL.revokeObjectURL(url);
+    await writeSaveFile(handle, blob, 'documents.md');
   });
 });
 
@@ -1863,7 +1845,7 @@ $('save-documents-folder-btn').addEventListener('click', async () => {
   try {
     directory = await window.showDirectoryPicker({ mode: 'readwrite' });
   } catch (error) {
-    if (error && error.name === 'AbortError') return;
+    if (isCancelled(error)) return;
     showError(error);
     return;
   }
@@ -1871,12 +1853,7 @@ $('save-documents-folder-btn').addEventListener('click', async () => {
     const used = new Set();
     for (const source of sources.slice()) {
       const file = await directory.getFileHandle(documentFileName(source, used), { create: true });
-      const writable = await file.createWritable();
-      try {
-        await writable.write(ingest.formatDocument(source));
-      } finally {
-        await writable.close();
-      }
+      await writeToHandle(file, ingest.formatDocument(source));
     }
   });
 });
@@ -3625,13 +3602,10 @@ $('new-project-btn').addEventListener('click', async () => {
     // and the new, blank project's first autosave silently overwrote it.
     if (autosaveSupported()) {
       try {
-        const handle = await window.showSaveFilePicker({
-          suggestedName: autosaveFileName || 'scriptonait.snp',
-          types: [{ description: 'scriptonait project', accept: { 'application/octet-stream': ['.snp'] } }],
-        });
+        const handle = await pickSaveFile(autosaveFileName || 'scriptonait.snp', FILE_TYPES.project);
         await establishProjectFile(handle);
       } catch (error) {
-        if (error && error.name !== 'AbortError') {
+        if (!isCancelled(error)) {
           console.warn('[scriptonait] could not set the new project\'s autosave file', error);
         }
         await clearAutosaveTarget();
@@ -3653,36 +3627,17 @@ $('export-btn').addEventListener('click', async () => {
   // back to this click. Ask first, while that's still true; do the slow
   // work after, into the handle already granted.
   let handle = null;
-  if (typeof window.showSaveFilePicker === 'function') {
-    try {
-      handle = await window.showSaveFilePicker({
-        suggestedName: 'scriptonait.ckpt',
-        types: [{ description: 'scriptonait checkpoint', accept: { 'application/octet-stream': ['.ckpt'] } }],
-      });
-    } catch (error) {
-      if (error && error.name === 'AbortError') return;
-      showError(error);
-      return;
-    }
+  try {
+    handle = await pickSaveFile('scriptonait.ckpt', FILE_TYPES.checkpoint);
+  } catch (error) {
+    if (isCancelled(error)) return;
+    showError(error);
+    return;
   }
   await withNotice('Exporting checkpoint', 'Exported checkpoint', async () => {
     const { bytes } = await call('export-checkpoint');
     const blob = new Blob([bytes], { type: 'application/octet-stream' });
-    if (handle) {
-      const writable = await handle.createWritable();
-      try {
-        await writable.write(blob);
-      } finally {
-        await writable.close();
-      }
-      return;
-    }
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'scriptonait.ckpt';
-    link.click();
-    URL.revokeObjectURL(url);
+    await writeSaveFile(handle, blob, 'scriptonait.ckpt');
   });
 });
 
@@ -3708,6 +3663,21 @@ $('import-input').addEventListener('change', async (event) => {
   event.target.value = '';
 });
 
+/// The settings a project file carries, as stored. One list, read by
+/// every snapshot, so a new setting is added to the file in one place.
+async function readProjectSettings() {
+  return {
+    autosaveConfig: await db.getAutosaveConfig(),
+    devicePreference: await db.getDevicePreference(),
+    benchmarkConfig: await db.getBenchmarkConfig(),
+    trainingPlan: await db.getTrainingPlanSettings(),
+    remoteServerConfig: await db.getRemoteServerConfig(),
+    inferenceOptions: await db.getInferenceOptions(),
+    importOptions: await db.getImportOptions(),
+    distillOptions: await db.getDistillOptions(),
+  };
+}
+
 /// Gather the current model + corpus + settings into the same project
 /// blob format Export Project, Branch, and the Library all build from —
 /// one function so the three can't quietly drift into disagreeing about
@@ -3726,16 +3696,7 @@ async function snapshotProjectBlob() {
     optimizerBytes,
     sources: exportedSources,
     history: exportedHistory,
-    settings: {
-      autosaveConfig: await db.getAutosaveConfig(),
-      devicePreference: await db.getDevicePreference(),
-      benchmarkConfig: await db.getBenchmarkConfig(),
-      trainingPlan: await db.getTrainingPlanSettings(),
-      remoteServerConfig: await db.getRemoteServerConfig(),
-      inferenceOptions: await db.getInferenceOptions(),
-      importOptions: await db.getImportOptions(),
-      distillOptions: await db.getDistillOptions(),
-    },
+    settings: await readProjectSettings(),
   });
   console.info(
     `[scriptonait] project snapshot: ${exportedSources.length} source(s), ` +
@@ -3771,44 +3732,21 @@ $('export-project-btn').addEventListener('click', async () => {
   // the picker was ever shown — exactly what "must be handling a user
   // gesture" was reporting.
   let handle = null;
-  if (typeof window.showSaveFilePicker === 'function') {
-    try {
-      handle = await window.showSaveFilePicker({
-        // Whatever the project's file is already called, so saving
-        // again offers the same name back instead of the generic
-        // default — this is one of the three places (with New Project
-        // and "Choose…") that can set it.
-        suggestedName: autosaveFileName || 'scriptonait.snp',
-        types: [{ description: 'scriptonait project', accept: { 'application/octet-stream': ['.snp'] } }],
-      });
-      // Saving a project this way establishes it as the file auto-save
-      // continues writing into — the whole point of asking "what is the
-      // project's file" once instead of separately in Settings.
-      await establishProjectFile(handle);
-    } catch (error) {
-      // A cancelled picker is not an error.
-      if (error && error.name === 'AbortError') return;
-      showError(error);
-      return;
-    }
+  try {
+    handle = await pickSaveFile(autosaveFileName || 'scriptonait.snp', FILE_TYPES.project);
+    // Saving a project this way establishes it as the file auto-save
+    // continues writing into — the whole point of asking "what is the
+    // project's file" once instead of separately in Settings.
+    if (handle) await establishProjectFile(handle);
+  } catch (error) {
+    // A cancelled picker is not an error.
+    if (isCancelled(error)) return;
+    showError(error);
+    return;
   }
   await withNotice('Exporting project', 'Exported project', async () => {
     const blob = await snapshotProjectBlob();
-    if (handle) {
-      const writable = await handle.createWritable();
-      try {
-        await writable.write(blob);
-      } finally {
-        await writable.close();
-      }
-      return;
-    }
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'scriptonait.snp';
-    link.click();
-    URL.revokeObjectURL(url);
+    await writeSaveFile(handle, blob, 'scriptonait.snp');
   });
 });
 
@@ -3862,37 +3800,18 @@ $('branch-btn').addEventListener('click', async () => {
   // trace the call back to this click, and the stop-and-wait below is a
   // real wait that would otherwise burn through that window.
   let handle = null;
-  if (typeof window.showSaveFilePicker === 'function') {
-    try {
-      handle = await window.showSaveFilePicker({
-        suggestedName: branchFileName(model.step, scheduleMode),
-        types: [{ description: 'scriptonait project', accept: { 'application/octet-stream': ['.snp'] } }],
-      });
-    } catch (error) {
-      if (error && error.name === 'AbortError') return;
-      showError(error);
-      return;
-    }
+  try {
+    handle = await pickSaveFile(branchFileName(model.step, scheduleMode), FILE_TYPES.project);
+  } catch (error) {
+    if (isCancelled(error)) return;
+    showError(error);
+    return;
   }
   $('branch-btn').disabled = true;
   try {
     await withNotice('Branching project', 'Branched project', async () => {
       const { blob, wasTraining } = await stopAndSnapshotProject();
-      if (handle) {
-        const writable = await handle.createWritable();
-        try {
-          await writable.write(blob);
-        } finally {
-          await writable.close();
-        }
-      } else {
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = branchFileName(model.step, scheduleMode);
-        link.click();
-        URL.revokeObjectURL(url);
-      }
+      await writeSaveFile(handle, blob, branchFileName(model.step, scheduleMode));
       // Resume the original run exactly as a second Train press would —
       // by this point activeTrainingCall has settled, so the Train
       // handler's own state (training/button/live-controls) is already
@@ -4284,7 +4203,7 @@ let autosaveInFlight = false;
 let autosavePending = null;
 
 function autosaveSupported() {
-  return typeof window.showSaveFilePicker === 'function';
+  return saveFileSupported();
 }
 
 function autosaveDirectorySupported() {
@@ -4362,31 +4281,13 @@ async function buildProjectBlob(checkpointBytes, optimizerBytes) {
     optimizerBytes,
     sources,
     history,
-    settings: {
-      autosaveConfig: await db.getAutosaveConfig(),
-      devicePreference: await db.getDevicePreference(),
-      benchmarkConfig: await db.getBenchmarkConfig(),
-      trainingPlan: await db.getTrainingPlanSettings(),
-      remoteServerConfig: await db.getRemoteServerConfig(),
-      inferenceOptions: await db.getInferenceOptions(),
-      importOptions: await db.getImportOptions(),
-      distillOptions: await db.getDistillOptions(),
-    },
+    settings: await readProjectSettings(),
   });
-}
-
-async function writeBlobTo(handle, blob) {
-  const writable = await handle.createWritable();
-  try {
-    await writable.write(blob);
-  } finally {
-    await writable.close();
-  }
 }
 
 /// Overwrite mode: replace the one chosen file every time.
 async function writeProjectToFile(checkpointBytes, optimizerBytes) {
-  await writeBlobTo(autosaveHandle, await buildProjectBlob(checkpointBytes, optimizerBytes));
+  await writeToHandle(autosaveHandle, await buildProjectBlob(checkpointBytes, optimizerBytes));
 }
 
 /// Add mode: one more step-suffixed file in the chosen folder every
@@ -4398,7 +4299,7 @@ async function writeProjectToFile(checkpointBytes, optimizerBytes) {
 /// happen.
 async function writeProjectToNewFile(step, checkpointBytes, optimizerBytes) {
   const fileHandle = await autosaveDirHandle.getFileHandle(autosaveStepFileName(step), { create: true });
-  await writeBlobTo(fileHandle, await buildProjectBlob(checkpointBytes, optimizerBytes));
+  await writeToHandle(fileHandle, await buildProjectBlob(checkpointBytes, optimizerBytes));
 }
 
 /// Save without interrupting anything, on a step boundary.
@@ -4576,7 +4477,7 @@ $('autosave-file-btn').addEventListener('click', async () => {
     } catch (error) {
       // A cancelled picker is not an error, and not something to notify
       // about either.
-      if (error && error.name !== 'AbortError') showError(error);
+      if (!isCancelled(error)) showError(error);
       return;
     }
     await withNotice('Choosing autosave folder', 'Autosave folder set', async () => {
@@ -4598,18 +4499,9 @@ $('autosave-file-btn').addEventListener('click', async () => {
   }
   let handle;
   try {
-    handle = await window.showSaveFilePicker({
-      // Whatever the project's file is already called — from an
-      // imported project's settings, an earlier Export/New Project, or
-      // earlier this session — rather than always the generic default,
-      // so reconnecting after an import or a lost permission is one
-      // click to the right name. Nothing established yet suggests the
-      // auto-save-specific default instead (project name, or the
-      // model's own shape, plus '_autosave') rather than the plain
-      // "scriptonait.snp" this picker used to fall back to.
-      suggestedName: `${autosaveTargetBaseName()}.snp`,
-      types: [{ description: 'scriptonait project', accept: { 'application/octet-stream': ['.snp'] } }],
-    });
+    // The project's own file name when one is established, else the
+    // auto-save default (project name or the model's shape, plus '_autosave').
+    handle = await pickSaveFile(`${autosaveTargetBaseName()}.snp`, FILE_TYPES.project);
   } catch (error) {
     // A cancelled picker is not an error, and not something to notify
     // about either.

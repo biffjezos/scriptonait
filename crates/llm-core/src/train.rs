@@ -18,7 +18,7 @@
 // below, which is feature-gated (see this crate's Cargo.toml) — gated
 // the same way so an unused-import warning doesn't follow it.
 #[cfg(feature = "native-trainer")]
-use crate::config::{LayerLayout, LayerSharing, ModelConfig};
+use crate::config::{LayerLayout, ModelConfig};
 #[cfg(feature = "native-trainer")]
 use crate::corpus::{Batch, Corpus};
 #[cfg(feature = "native-trainer")]
@@ -414,7 +414,7 @@ impl Trainer {
         // batch's sequences to run different depths in the same step,
         // which this app's one-sequence-at-a-time accumulation doesn't
         // need to pay for — see PLAN.md.
-        let core_loops = sample_core_loops(&self.config, &mut self.rng);
+        let core_loops = self.config.sample_core_loops(&mut self.rng);
         let layout = self.config.layer_layout(core_loops);
         let total_loss = self.accumulate_gradients(&batch, &layout);
         self.grad_accum.scale_(1.0 / batch.batch_size as f32);
@@ -534,20 +534,6 @@ impl Trainer {
         };
         model::backward_into(weights, config, &cache, &d_logits, grads);
         loss
-    }
-}
-
-/// This step's core loop count, sampled uniformly from
-/// `core_loop_min..=core_loop_max` — `None` (meaning "every depth
-/// position, as usual") unless `layer_sharing` is `RecurrentCore`.
-#[cfg(feature = "native-trainer")]
-fn sample_core_loops(config: &ModelConfig, rng: &mut Rng) -> Option<usize> {
-    match config.layer_sharing {
-        LayerSharing::RecurrentCore { core_loop_min, core_loop_max, .. } => {
-            let span = core_loop_max.saturating_sub(core_loop_min) + 1;
-            Some(core_loop_min + rng.gen_range(span))
-        }
-        LayerSharing::Off | LayerSharing::UniformGroups { .. } => None,
     }
 }
 

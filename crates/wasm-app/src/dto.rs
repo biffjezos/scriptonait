@@ -5,7 +5,7 @@
 
 use wasm_bindgen::prelude::*;
 
-use llm_core::config::LayerSharing;
+use llm_core::config::{LayerSharing, ModelConfig};
 use llm_core::generate::StopReason;
 use llm_core::instruct;
 
@@ -30,6 +30,47 @@ pub(crate) fn layer_sharing_from_raw(
             core_loop_max: core_loop_max.max(1) as usize,
         },
         _ => LayerSharing::Off,
+    }
+}
+
+/// A `ModelConfig` from the flat shape arguments `WasmLLM::new` and
+/// `describe_shape` both take from JS, everything else left at its default.
+/// Not validated: each caller decides what an inconsistent shape means.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shape_config(
+    layers: u32,
+    layer_sharing_mode: u32,
+    unique_layers: u32,
+    prelude_layers: u32,
+    coda_layers: u32,
+    core_loop_min: u32,
+    core_loop_max: u32,
+    hidden: u32,
+    heads: u32,
+    kv_heads: u32,
+    context_len: u32,
+    window: u32,
+    rope_theta: f32,
+    vocab_size: usize,
+) -> ModelConfig {
+    ModelConfig {
+        num_layers: layers as usize,
+        hidden_dim: hidden as usize,
+        num_heads: heads as usize,
+        num_kv_heads: kv_heads as usize,
+        context_len: context_len as usize,
+        local_window: window as usize,
+        rope_theta,
+        vocab_size,
+        layer_sharing: layer_sharing_from_raw(
+            layer_sharing_mode,
+            unique_layers,
+            prelude_layers,
+            coda_layers,
+            core_loop_min,
+            core_loop_max,
+        ),
+        ..ModelConfig::default()
     }
 }
 

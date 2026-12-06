@@ -153,12 +153,7 @@ impl WasmLLM {
         };
         let trainer = trainer.expect("checked above");
         let downloaded = trainer.download_weights(&ctx).await;
-        {
-            let inner = &mut *self.0.borrow_mut();
-            if let Some(gpu) = inner.gpu.as_mut() {
-                gpu.trainer = Some(trainer);
-            }
-        }
+        self.put_trainer(trainer);
         let weights = downloaded.map_err(js_err)?;
 
         let config = self.0.borrow().config;
@@ -174,41 +169,70 @@ impl WasmLLM {
     }
 
     async fn debug_compare_distill_inner(&self, tokens: Vec<u32>, targets: Vec<u32>) -> Result<String, JsValue> {
-        let (ctx, trainer) = {
-            let inner = &mut *self.0.borrow_mut();
-            let Some(gpu) = inner.gpu.as_mut() else {
-                return Err(js_err("no GPU device"));
-            };
-            (Rc::clone(&gpu.ctx), gpu.trainer.take())
+        let Some((ctx, trainer)) = self.take_gpu() else {
+            return Err(js_err("no GPU device"));
         };
         let Some(mut trainer) = trainer else {
             return Err(js_err("no training state on the GPU yet - run a step first"));
         };
         let result = trainer.debug_compare_distill(&ctx, &tokens, &targets).await;
-        let inner = &mut *self.0.borrow_mut();
-        if let Some(gpu) = inner.gpu.as_mut() {
-            gpu.trainer = Some(trainer);
-        }
+        self.put_trainer(trainer);
         let (gradient, loss) = result.map_err(js_err)?;
         Ok(format!("{{\"gradient\":{gradient},\"loss\":{loss}}}"))
     }
 
     async fn debug_compare_forward_inner(&self, tokens: Vec<u32>) -> Result<f32, JsValue> {
-        let (ctx, trainer) = {
-            let inner = &mut *self.0.borrow_mut();
-            let Some(gpu) = inner.gpu.as_mut() else {
-                return Err(js_err("no GPU device"));
-            };
-            (Rc::clone(&gpu.ctx), gpu.trainer.take())
+        let Some((ctx, trainer)) = self.take_gpu() else {
+            return Err(js_err("no GPU device"));
         };
         let Some(mut trainer) = trainer else {
             return Err(js_err("no training state on the GPU yet — run a step first"));
         };
         let result = trainer.debug_compare_forward(&ctx, &tokens).await;
+        self.put_trainer(trainer);
+        result.map_err(js_err)
+    }
+}
+
+/// The GPU trainer is checked out of `WasmLLM` for the length of an
+/// awaited operation (the `RefCell` cannot stay borrowed across it) and
+/// put back after. These three are the only places that do the checkout.
+impl WasmLLM {
+    /// The device context and the trainer, taking the trainer out. `None`
+    /// without a GPU device; the trainer is `None` until the first step
+    /// builds it. Give it back with `put_trainer`.
+    pub(crate) fn take_gpu(&self) -> Option<(Rc<llm_gpu::GpuContext>, Option<llm_gpu::GpuTrainer>)> {
         let inner = &mut *self.0.borrow_mut();
-        if let Some(gpu) = inner.gpu.as_mut() {
+        let gpu = inner.gpu.as_mut()?;
+        Some((Rc::clone(&gpu.ctx), gpu.trainer.take()))
+    }
+
+    /// `take_gpu`, building the trainer from the current weights when
+    /// there is none yet. `no_gpu` is the message when there is no device.
+    pub(crate) fn take_or_build_trainer(
+        &self,
+        no_gpu: &str,
+        context_len: usize,
+    ) -> Result<(Rc<llm_gpu::GpuContext>, llm_gpu::GpuTrainer), JsValue> {
+        let Some((ctx, trainer)) = self.take_gpu() else {
+            return Err(js_err(no_gpu));
+        };
+        let trainer = match trainer {
+            Some(existing) => existing,
+            None => {
+                let (config, weights) = {
+                    let inner = self.0.borrow();
+                    (inner.config, inner.weights.clone())
+                };
+                llm_gpu::GpuTrainer::new(&ctx, &config, &weights, context_len).map_err(js_err)?
+            }
+        };
+        Ok((ctx, trainer))
+    }
+
+    pub(crate) fn put_trainer(&self, trainer: llm_gpu::GpuTrainer) {
+        if let Some(gpu) = self.0.borrow_mut().gpu.as_mut() {
             gpu.trainer = Some(trainer);
         }
-        result.map_err(js_err)
     }
 }

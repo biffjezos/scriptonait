@@ -107,28 +107,7 @@ pub async fn read_f32(
     buffer: &wgpu::Buffer,
     len: usize,
 ) -> Result<Vec<f32>, String> {
-    let byte_len = (len * std::mem::size_of::<f32>()) as u64;
-    let staging = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("readback-staging"),
-        size: byte_len,
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("readback") });
-    encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, byte_len);
-    queue.submit(Some(encoder.finish()));
-
-    let slice = staging.slice(..);
-    await_mapped(device, slice).await?;
-
-    let data = slice
-        .get_mapped_range()
-        .map_err(|err| format!("GPU buffer reported mapped but could not be read: {err:?}"))?;
-    let result: Vec<f32> = bytemuck::cast_slice(&data).to_vec();
-    drop(data);
-    staging.unmap();
-    Ok(result)
+    read_f32_concat(device, queue, &[(buffer, len)]).await
 }
 
 /// Reads several buffers back to the host as one flat, concatenated
