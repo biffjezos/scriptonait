@@ -66,6 +66,13 @@ export class RemoteBackend extends Backend {
         return this.stopTraining();
       case 'health':
         return this.health();
+      case 'update-training-settings':
+        // The server's job is fixed once started; the one setting that
+        // lives on this side is how often its weights are fetched.
+        if (Number(payload.autosaveFrequencySteps) > 0) {
+          this.syncEveryStep = Math.floor(Number(payload.autosaveFrequencySteps));
+        }
+        return Promise.resolve({});
       default:
         return Promise.reject(
           new Error(`"${type}" is not supported by a remote training backend`),
