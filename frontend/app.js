@@ -2453,6 +2453,7 @@ async function remoteSample(step) {
 
 onStream('remote-checkpoint', async ({ step, bytes }) => {
   try {
+    notice(`Downloaded the model from the server at step ${step.toLocaleString()} (${(bytes.byteLength / 1048576).toFixed(1)} MB)`, 'info');
     const info = await call('import-checkpoint', { bytes });
     if (info && !info.error) renderModel(info);
     await remoteSample(step).catch((error) => console.warn('[scriptonait] remote sample failed', error));
