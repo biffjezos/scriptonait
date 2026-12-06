@@ -8,6 +8,17 @@
   generating, so a misread prompt is visibly misread.
 - The same parse builds the instruction-format line the model was
   trained against — see [model.md](model.md).
+- **Prompt tagger (optional).** When the page ships a tagger model
+  (`frontend/models/tagger.ckpt`, trained in this app from
+  `tools/tagger`), the prompt is read by it instead: form, genre, length
+  (words, minutes or pages), tone, style, point of view, characters,
+  places, era, topics and what to avoid. The chips show those fields,
+  and the writing model receives them as its usual instruction line —
+  form and length in their own slots, everything else folded into the
+  subject, the style as the reference. A model answer that is not valid
+  under the schema, or names nothing, falls back to the keyword parse
+  for that prompt. With no file, nothing changes. Details and the
+  schema: [tools/tagger/README.md](../tools/tagger/README.md).
 
 ## Sampling settings (Settings tab → Inference)
 
