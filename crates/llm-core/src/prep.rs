@@ -64,6 +64,33 @@ fn decode_entities(input: &str) -> String {
         .replace("&apos;", "'")
 }
 
+/// Cut the Project Gutenberg licence text off a book: everything up to and
+/// including the `*** START OF … PROJECT GUTENBERG …` line, and everything
+/// from the `*** END OF …` line (or the older "End of the Project
+/// Gutenberg …" line) on. A text with no such markers comes back as it is.
+/// The licence is the same few hundred words in every book of a corpus
+/// built from Gutenberg files, which a small model learns by heart.
+pub fn strip_gutenberg(input: &str) -> String {
+    let lower = input.to_ascii_lowercase();
+    let mut start = 0usize;
+    let mut end = input.len();
+    let mut offset = 0usize;
+    for line in lower.split_inclusive('\n') {
+        let next = offset + line.len();
+        let marked = line.contains("project gutenberg");
+        if marked && line.contains("*** start of") && start == 0 {
+            start = next;
+        } else if marked && start > 0 && end == input.len() && (line.contains("*** end of") || line.trim_start().starts_with("end of the project gutenberg") || line.trim_start().starts_with("end of project gutenberg")) {
+            end = offset;
+        }
+        offset = next;
+    }
+    if start >= end {
+        return input.to_string();
+    }
+    input[start..end].to_string()
+}
+
 /// Collapse runs of whitespace within each line, collapse blank-line runs
 /// down to at most one, and trim trailing whitespace — but keep each
 /// line's *leading* indentation. Plain-text script exports (Fountain,
@@ -149,7 +176,7 @@ pub fn prepare(
     let cleaned = if is_html {
         normalize_whitespace(&strip_html(raw))
     } else {
-        normalize_whitespace(raw)
+        normalize_whitespace(&strip_gutenberg(raw))
     };
     let tokens = tokenizer.encode(&cleaned);
     let stats = PreparedStats {
@@ -215,6 +242,18 @@ mod tests {
         assert_eq!(tokens.len(), stats.token_count);
         assert_eq!(stats.byte_count, "Hi there".len());
         assert_eq!(stats.char_count, 8);
+    }
+
+    #[test]
+    fn gutenberg_licence_is_cut_from_both_ends() {
+        let book = "The Project Gutenberg eBook of Flatland\n\nlicence words\n*** START OF THE PROJECT GUTENBERG EBOOK FLATLAND ***\n\nChapter 1\nIt was a flat world.\n\n*** END OF THE PROJECT GUTENBERG EBOOK FLATLAND ***\nmore licence\n";
+        let cut = strip_gutenberg(book);
+        assert!(cut.contains("It was a flat world."));
+        assert!(!cut.to_lowercase().contains("gutenberg"));
+        assert!(!cut.contains("licence"));
+        let old = "header\n*** START OF THIS PROJECT GUTENBERG EBOOK X ***\nbody text\nEnd of the Project Gutenberg EBook of X\nlicence\n";
+        assert_eq!(strip_gutenberg(old).trim(), "body text");
+        assert_eq!(strip_gutenberg("no markers here"), "no markers here");
     }
 
     #[test]
