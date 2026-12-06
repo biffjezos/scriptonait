@@ -57,6 +57,54 @@ const EVENT_CHANNEL_CAPACITY: usize = 64;
 struct RunEvents {
     tx: broadcast::Sender<TrainEvent>,
     finished: Option<TrainEvent>,
+    /// What a page that connects mid-run needs to pick the run up: the
+    /// settings it is running under (as changed since it began) and how its
+    /// loss has gone, thinned so a long run stays small.
+    settings: TrainSettings,
+    history: Vec<ProgressPoint>,
+    latest: Option<TrainEvent>,
+}
+
+/// One point of a run's loss curve.
+#[derive(Clone, serde::Serialize)]
+pub struct ProgressPoint {
+    pub step: u64,
+    pub loss: f32,
+    pub lr: f32,
+}
+
+/// How many points of loss history a run keeps. At the cap every other point
+/// is dropped, so the curve keeps its whole length at half the resolution.
+const HISTORY_CAPACITY: usize = 2000;
+
+impl RunEvents {
+    fn record(&mut self, event: &TrainEvent) {
+        if let TrainEvent::Progress { step, loss, lr, .. } = event {
+            if self.history.len() >= HISTORY_CAPACITY {
+                let mut keep = false;
+                self.history.retain(|_| {
+                    keep = !keep;
+                    keep
+                });
+            }
+            self.history.push(ProgressPoint { step: *step, loss: *loss, lr: *lr });
+            self.latest = Some(event.clone());
+        }
+    }
+}
+
+/// A run, as `GET /sessions` reports it.
+#[derive(serde::Serialize)]
+pub struct RunSummary {
+    pub id: SessionId,
+    /// "training", "finished" (ended, weights still held) or "snapshot"
+    /// (stopped for silence; on the volume only).
+    pub state: &'static str,
+    pub step: Option<u64>,
+    pub reason: Option<String>,
+    pub settings: Option<TrainSettings>,
+    pub history: Vec<ProgressPoint>,
+    pub latest: Option<TrainEvent>,
 }
 
 type EventRegistry = Arc<Mutex<HashMap<SessionId, RunEvents>>>;
@@ -415,6 +463,18 @@ pub fn snapshot_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.ckpt"))
 }
 
+/// The ids of the snapshots on the volume.
+pub fn snapshot_ids(dir: &Path) -> Vec<SessionId> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            (path.extension().is_some_and(|e| e == "ckpt")).then(|| path.file_stem()?.to_str().map(str::to_string))?
+        })
+        .collect()
+}
+
 fn checkpoint_bytes(session: &Session) -> Vec<u8> {
     llm_core::checkpoint::write_checkpoint(
         &session.config,
@@ -638,6 +698,28 @@ impl GpuActorHandle {
     /// — including "hasn't started yet"; a caller connecting the events
     /// stream before calling train/start sees this and should retry
     /// once it has.
+    pub fn list_runs(&self) -> Vec<RunSummary> {
+        let events = self.events.lock().unwrap();
+        events
+            .iter()
+            .map(|(id, run)| {
+                let (state, step, reason) = match &run.finished {
+                    Some(TrainEvent::Stopped { step, reason }) => ("finished", Some(*step), Some(reason.clone())),
+                    _ => ("training", run.latest.as_ref().map(TrainEvent::step), None),
+                };
+                RunSummary {
+                    id: id.clone(),
+                    state,
+                    step,
+                    reason,
+                    settings: Some(run.settings.clone()),
+                    history: run.history.clone(),
+                    latest: run.latest.clone(),
+                }
+            })
+            .collect()
+    }
+
     pub fn subscribe_train_events(&self, session_id: &str) -> Option<TrainStream> {
         let events = self.events.lock().unwrap();
         let run = events.get(session_id)?;
@@ -951,7 +1033,16 @@ fn run_training(
 
     let event_tx = {
         let (tx, _rx) = broadcast::channel::<TrainEvent>(EVENT_CHANNEL_CAPACITY);
-        events.lock().unwrap().insert(session_id.clone(), RunEvents { tx: tx.clone(), finished: None });
+        events.lock().unwrap().insert(
+            session_id.clone(),
+            RunEvents {
+                tx: tx.clone(),
+                finished: None,
+                settings: settings.clone(),
+                history: Vec::new(),
+                latest: None,
+            },
+        );
         tx
     };
     if reply.send(Ok(())).is_err() {
@@ -999,6 +1090,11 @@ fn run_training(
                         }
                         settings.clone()
                     });
+                    if applied.is_ok() {
+                        if let Some(run) = events.lock().unwrap().get_mut(&session_id) {
+                            run.settings = settings.clone();
+                        }
+                    }
                     let _ = reply.send(applied);
                 }
                 Ok(Command::GetCheckpoint { session_id: id, reply }) if id == session_id => {
@@ -1067,7 +1163,7 @@ fn run_training(
         if last_emit.elapsed() >= progress_every {
             last_emit = Instant::now();
             let elapsed = started.elapsed().as_secs_f64();
-            let _ = event_tx.send(TrainEvent::Progress {
+            let event = TrainEvent::Progress {
                 step: session.step,
                 loss: report.loss,
                 grad_norm: report.grad_norm,
@@ -1075,7 +1171,11 @@ fn run_training(
                 tokens_per_second: if elapsed > 0.0 { tokens_total as f64 / elapsed } else { 0.0 },
                 elapsed_seconds: elapsed,
                 fraction_done: train.progress_at(session.step) as f64,
-            });
+            };
+            if let Some(run) = events.lock().unwrap().get_mut(&session_id) {
+                run.record(&event);
+            }
+            let _ = event_tx.send(event);
         }
     }
 

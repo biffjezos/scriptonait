@@ -1,0 +1,44 @@
+name: llm-server GPU image
+
+# Builds the GPU container (deploy/llm-server.Dockerfile, target gpu) and
+# publishes it to GitHub's container registry, where a rented machine
+# (vast.ai, RunPod) can pull it: ghcr.io/<owner>/<repo>-llm-server:gpu
+# The package is private until it is made public in the repository's package
+# settings.
+
+on:
+  push:
+    branches: [dev]
+    paths: ["crates/llm-server/**", "crates/llm-gpu/**", "crates/llm-core/**", "deploy/**", ".github/workflows/llm-server-image.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: llm-server-image
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image name
+        run: echo "IMAGE=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')-llm-server" >> "$GITHUB_ENV"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/llm-server.Dockerfile
+          target: gpu
+          push: true
+          tags: ${{ env.IMAGE }}:gpu
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

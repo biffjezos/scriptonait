@@ -24,8 +24,14 @@ RUN cargo build --release --manifest-path crates/llm-server/Cargo.toml
 
 FROM nvidia/cuda:12.4.1-base-ubuntu22.04 AS gpu
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      libvulkan1 ca-certificates \
+      libvulkan1 ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
+# An https page cannot call a plain-http server (the browser blocks it), and
+# vast.ai publishes plain-http ports. LLM_SERVER_TUNNEL=1 starts a Cloudflare
+# quick tunnel that gives the server an https address (see the start script).
+RUN curl -fsSL -o /usr/local/bin/cloudflared \
+      https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+    && chmod +x /usr/local/bin/cloudflared
 # The NVIDIA runtime mounts the driver's Vulkan library (libGLX_nvidia) only
 # when graphics is among the requested capabilities; the loader then needs an
 # ICD file that points at it.

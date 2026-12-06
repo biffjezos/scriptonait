@@ -82,6 +82,8 @@ export class RemoteBackend extends Backend {
         return this.health();
       case 'reattach':
         return this.reattach(payload.sessionId);
+      case 'recover':
+        return this.recover(payload);
       case 'update-training-settings':
         // The server's job is fixed once started. What lives on this side:
         // how often its weights are fetched, and how long it may go
@@ -207,6 +209,36 @@ export class RemoteBackend extends Backend {
     if (sessionId) this.startPing();
     else this.stopPing();
     this.emit('remote-session', { sessionId, url: this.baseUrl });
+  }
+
+  async listSessions() {
+    this.ensureConfigured();
+    let res;
+    try {
+      res = await fetch(`${this.baseUrl}/sessions`, { headers: this.authHeaders() });
+    } catch (error) {
+      throw new Error(`could not reach the remote server: ${(error && error.message) || error}`);
+    }
+    return this.readJsonResponse(res);
+  }
+
+  /// The one way back to a run: asks the server what it has and follows
+  /// what is there. A run still training is picked up with its settings and
+  /// loss curve; a run that finished while this page was away is pulled if it
+  /// is ahead of the local model (`localStep`); the session this project last
+  /// used (`knownSessionId`) is reattached even when only its snapshot is left.
+  async recover({ knownSessionId = null, localStep = 0 } = {}) {
+    const sessions = await this.listSessions();
+    const training = sessions.find((run) => run.state === 'training');
+    const known = knownSessionId && sessions.find((run) => run.id === knownSessionId);
+    const finished = sessions.find((run) => run.state === 'finished' && (run.step ?? 0) > localStep);
+    const pick = training || known || finished;
+    if (!pick) return { state: 'none' };
+    if (pick.history && pick.history.length) {
+      this.smoothedLoss = null;
+      this.emit('remote-recovered', { settings: pick.settings, history: pick.history, latest: pick.latest });
+    }
+    return this.reattach(pick.id);
   }
 
   /// A page that was closed during a run comes back here. The snapshot is

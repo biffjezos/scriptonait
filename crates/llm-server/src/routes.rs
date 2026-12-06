@@ -30,6 +30,7 @@ use crate::state::AppState;
 pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/session", post(create_session))
+        .route("/sessions", get(list_sessions))
         .route("/settings", post(update_settings))
         .route("/fetch", post(crate::library::fetch))
         .route("/library", get(crate::library::list))
@@ -97,6 +98,31 @@ async fn session_status(State(state): State<AppState>, Path(id): Path<String>) -
             }
         }
     }
+}
+
+/// Every run this server knows of, so a page that has just been given the
+/// server's address and token can find what is going on without having been
+/// told a session id: runs in memory first (with their settings and loss
+/// history), then stopped runs that only exist as a snapshot on the volume.
+async fn list_sessions(State(state): State<AppState>) -> Response {
+    let mut runs = state.gpu.list_runs();
+    if let Some(dir) = state.data_dir.as_ref() {
+        for id in gpu_actor::snapshot_ids(dir) {
+            if !runs.iter().any(|run| run.id == id) {
+                runs.push(gpu_actor::RunSummary {
+                    id,
+                    state: "snapshot",
+                    step: None,
+                    reason: None,
+                    settings: None,
+                    history: Vec::new(),
+                    latest: None,
+                });
+            }
+        }
+    }
+    runs.sort_by(|a, b| b.id.cmp(&a.id));
+    Json(runs).into_response()
 }
 
 async fn health(State(state): State<AppState>) -> Response {

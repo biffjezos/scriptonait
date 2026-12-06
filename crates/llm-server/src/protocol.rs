@@ -243,6 +243,14 @@ pub enum TrainEvent {
     Stopped { step: u64, reason: String },
 }
 
+impl TrainEvent {
+    pub fn step(&self) -> u64 {
+        match self {
+            TrainEvent::Progress { step, .. } | TrainEvent::Stopped { step, .. } => *step,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct HealthResponse {
     pub ok: bool,

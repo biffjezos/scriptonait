@@ -3183,7 +3183,10 @@ $('remote-server-url').addEventListener('change', async (event) => {
     }
     const { token } = await currentRemoteServerConfig();
     await db.putRemoteServerConfig({ url, token, sessionId: null, lastSessionId: null });
-    if (trainingBackendPref === 'remote') await applyTrainingBackendPref('remote');
+    if (trainingBackendPref === 'remote') {
+      await applyTrainingBackendPref('remote');
+      if (url) reattachRemoteRun().catch((error) => showError(error));
+    }
   });
 });
 
@@ -3212,7 +3215,10 @@ $('remote-server-token').addEventListener('change', async (event) => {
     }
     const { url } = await currentRemoteServerConfig();
     await db.putRemoteServerConfig({ url, token: event.target.value });
-    if (trainingBackendPref === 'remote') await applyTrainingBackendPref('remote');
+    if (trainingBackendPref === 'remote') {
+      await applyTrainingBackendPref('remote');
+      if (url) reattachRemoteRun().catch((error) => showError(error));
+    }
   });
 });
 
@@ -3246,10 +3252,12 @@ $('inference-device').addEventListener('change', async (event) => {
 /// server's last snapshot comes down first (so the local model is current
 /// before anything else), then, if the run is still going, the page
 /// follows it again as if it had just started it.
-async function reattachRemoteRun(sessionId) {
+async function reattachRemoteRun() {
   await trainCall('update-training-settings', readTrainingSettings());
-  $('train-stats').textContent = 'Reconnecting to the remote run…';
-  const result = await trainCall('reattach', { sessionId });
+  $('train-stats').textContent = 'Looking for a run on the remote server…';
+  const config = await db.getRemoteServerConfig();
+  const knownSessionId = config && config.sessionId && config.sessionUrl === config.url ? config.sessionId : null;
+  const result = await trainCall('recover', { knownSessionId, localStep: (model && model.step) || 0 });
   if (result.state === 'training') {
     training = true;
     $('live-controls').hidden = false;
@@ -3260,12 +3268,39 @@ async function reattachRemoteRun(sessionId) {
     $('train-status').hidden = false;
     $('loss-chart').hidden = false;
     $('train-stats').textContent = `Following the remote run from step ${Number(result.step).toLocaleString()}…`;
+  } else if (result.state === 'none') {
+    $('train-stats').textContent = '';
   } else if (result.state === 'gone') {
     $('train-stats').textContent = 'The remote run is gone from the server.';
   } else {
     $('train-stats').textContent = 'Restored the remote snapshot — press Train to continue.';
   }
 }
+
+/// What the server reports about a run this page is picking up: its loss
+/// curve goes back on the chart and its settings back in the fields, so the
+/// page shows the run as it is, not as this browser last had it.
+onStream('remote-recovered', ({ settings, history }) => {
+  let smoothed = null;
+  lossHistory.length = 0;
+  for (const point of history) {
+    smoothed = smoothed === null ? point.loss : smoothed * 0.9 + point.loss * 0.1;
+    lossHistory.push({ step: point.step, loss: smoothed });
+  }
+  if (settings) {
+    if (settings.batch_size > 0) $('train-batch').value = settings.batch_size;
+    if (settings.max_steps > 0) $('train-steps').value = settings.max_steps;
+    if ($('train-mode').value === 'manual') $('train-lr').value = settings.peak_learning_rate;
+    $('instruction-share-start').value = Math.round(settings.instruction_share_start * 100);
+    $('instruction-share-end').value = Math.round(settings.instruction_share_end * 100);
+    $('source-balance').value = settings.source_balance;
+    if (settings.boundary_sample_rate !== null && settings.boundary_sample_rate !== undefined) {
+      $('opening-rate').value = Math.round(settings.boundary_sample_rate * 100);
+    }
+  }
+  $('loss-chart').hidden = false;
+  drawLossChart();
+});
 
 $('train-btn').addEventListener('click', async () => {
   if (training) return;
@@ -4761,8 +4796,8 @@ async function applyLoadedSettings() {
     const pref = devicePref && devicePref.trainingDevice === 'remote' ? 'remote' : 'gpu';
     $('training-device').value = pref;
     await applyTrainingBackendPref(pref);
-    if (pref === 'remote' && remoteConfig && remoteConfig.sessionId && remoteConfig.sessionUrl === remoteConfig.url) {
-      reattachRemoteRun(remoteConfig.sessionId).catch((error) => showError(error));
+    if (pref === 'remote' && remoteConfig && remoteConfig.url) {
+      reattachRemoteRun().catch((error) => showError(error));
     }
   } catch (error) {
     console.warn('[scriptonait] could not read the remote training backend settings', error);
