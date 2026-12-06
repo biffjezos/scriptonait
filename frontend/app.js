@@ -2423,10 +2423,39 @@ onStream('remote-phase', ({ text }) => {
   $('train-stats').textContent = text;
 });
 
+/// A remote run has no sampling of its own, so the samples come from the
+/// checkpoint just downloaded: the local model generates from it with the
+/// Settings the training samples use, at the sample interval.
+let lastRemoteSampleStep = 0;
+async function remoteSample(step) {
+  const every = Number($('sample-every').value) || 0;
+  if (!$('sample-toggle').checked || !(step > 0) || every <= 0 || step - lastRemoteSampleStep < every) return;
+  lastRemoteSampleStep = step;
+  const s = readTrainingSettings();
+  const result = await call('generate', {
+    prompt: s.samplePrompt,
+    temperature: s.sampling.temperature,
+    topK: s.sampling.topK,
+    topP: s.sampling.topP,
+    minP: s.sampling.minP,
+    repetitionPenalty: s.sampling.repetitionPenalty,
+    seed: Math.floor(Math.random() * 1e9),
+    maxTokens: s.sampleMaxTokens,
+    coreLoops: s.sampling.coreLoops,
+  }, [], 5 * 60 * 1000);
+  if (!result || result.error || typeof result.text !== 'string') return;
+  const quality = await call('evaluate', { text: result.text, loss: -1 }).catch(() => null);
+  await storeTrainRecord({
+    kind: 'sample', at: Date.now(), step, text: result.text, prompt: s.samplePrompt,
+    ...(quality && quality.words > 0 ? { quality } : {}),
+  });
+}
+
 onStream('remote-checkpoint', async ({ step, bytes }) => {
   try {
     const info = await call('import-checkpoint', { bytes });
     if (info && !info.error) renderModel(info);
+    await remoteSample(step).catch((error) => console.warn('[scriptonait] remote sample failed', error));
     // The model just took the vocabulary the server learned, which is the
     // first this page's corpus can be tokenized with.
     if (step === 0 && sources.length) syncAllSources().catch(() => {});
@@ -2436,7 +2465,7 @@ onStream('remote-checkpoint', async ({ step, bytes }) => {
   autosave(step, { bytes });
 });
 
-onStream('train-record', async (record) => {
+async function storeTrainRecord(record) {
   // Seed the live control from what the run actually started with, so
   // pressing Apply without editing it is a no-op rather than a surprise.
   if (record.kind === 'run-started' && record.settings && record.settings.peakLr) {
@@ -2459,7 +2488,8 @@ onStream('train-record', async (record) => {
     console.warn('[scriptonait] could not store a history record', error);
     notice(`Could not save a history record: ${(error && error.message) || error}.`, 'error');
   }
-});
+}
+onStream('train-record', storeTrainRecord);
 
 /// Build the text, then hand it over. Wrapped because a throw inside
 /// the builder used to take the click with it and leave no trace: the
@@ -3070,6 +3100,7 @@ $('remote-idle-timeout').addEventListener('change', async () => {
 });
 
 onStream('remote-session', ({ sessionId, url, lastSessionId }) => {
+  if (sessionId) lastRemoteSampleStep = 0;
   const change = sessionId
     ? { sessionId, sessionUrl: url }
     : { sessionId: null, ...(lastSessionId ? { lastSessionId } : {}) };
