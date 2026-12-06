@@ -62,3 +62,38 @@ Fields in this order, separated by `; `. A field the request does not state is l
 | `not` | a form the request rules out |
 
 A request that states nothing (a greeting) has an empty `tags:` line.
+
+## Training
+
+Load `data/train.txt` as the single source (plain text, not HTML) in the
+Training tab. Settings that worked best in the native trainer
+(`crates/llm-core/examples/train_tagger.rs`):
+
+| Setting | Value |
+|---|---|
+| Layers | 4 |
+| Hidden size | 256 |
+| Heads / KV heads | 8 / 2 |
+| Context | 192 |
+| Vocabulary | 1024 |
+| Batch | 16 |
+| Peak learning rate | 1e-3 |
+| Parameters | about 3.1M |
+
+Measured on `data/gold.txt` (field F1, 400 held-out examples):
+
+| Steps | Field F1 |
+|---|---|
+| 1500 | 0.297 |
+| 3000 | 0.471 |
+| 4500 | 0.524 (best) |
+| 7500 | 0.509 |
+| 12000 | 0.478 |
+
+The model overfits the 12,000 training examples after roughly 4,500
+steps (about 6 passes). Stop near there, or regenerate with more data
+(`python3 generate.py --train 40000`) and train proportionally longer.
+Categorical fields (form, length, pages) are learned well; free-text
+spans (style, characters, places, topics) stay weak, so the page falls
+back to the keyword reader on any invalid answer. Native check:
+`eval_tagger <checkpoint>`. Put the result at `frontend/models/tagger.ckpt`.
