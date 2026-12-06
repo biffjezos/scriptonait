@@ -174,6 +174,7 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
 async fn delete_session(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     if let Some(dir) = state.data_dir.as_ref().filter(|_| valid_id(&id)) {
         let _ = std::fs::remove_file(gpu_actor::snapshot_path(dir, &id));
+        let _ = std::fs::remove_dir_all(gpu_actor::sources_path(dir, &id));
     }
     match state.gpu.delete_session(id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),

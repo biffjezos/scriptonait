@@ -59,6 +59,79 @@ struct Session {
     trainer: Option<GpuTrainer>,
     step: u64,
     tokens_seen: u64,
+    /// The corpus is text on the server's volume, brought into memory only
+    /// while something needs it. `corpus` holds just the tokenizer while
+    /// `loaded` is false. Without a data directory it always stays loaded.
+    loaded: bool,
+    source_ids: std::collections::HashSet<String>,
+    chunks: u32,
+    last_used: Instant,
+}
+
+/// How long a loaded corpus stays in memory after its last use, so the
+/// vocabulary, benchmark and training steps of one start do not each read
+/// and tokenize it again.
+const KEEP_LOADED_SECONDS: u64 = 60;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredSource {
+    id: String,
+    text: String,
+    is_html: bool,
+}
+
+pub fn sources_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.sources"))
+}
+
+fn store_sources(dir: &Path, id: &str, chunk: u32, sources: &[SourceSpec]) -> Result<(), String> {
+    let folder = sources_path(dir, id);
+    std::fs::create_dir_all(&folder).map_err(|e| format!("could not create {}: {e}", folder.display()))?;
+    let stored: Vec<StoredSource> = sources
+        .iter()
+        .map(|s| StoredSource { id: s.id.clone(), text: s.text.clone(), is_html: s.is_html })
+        .collect();
+    let json = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
+    let path = folder.join(format!("{chunk:06}.json"));
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json).map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("could not move {}: {e}", path.display()))
+}
+
+/// Read the stored text back into the session's corpus, if it is not there.
+fn ensure_loaded(session: &mut Session, id: &str, persist: &Persist) -> Result<(), String> {
+    session.last_used = Instant::now();
+    if session.loaded {
+        return Ok(());
+    }
+    let Some(dir) = &persist.data_dir else { return Ok(()) };
+    let folder = sources_path(dir, id);
+    let mut files: Vec<PathBuf> = match std::fs::read_dir(&folder) {
+        Ok(entries) => entries.filter_map(|e| e.ok().map(|e| e.path())).collect(),
+        Err(_) => Vec::new(),
+    };
+    files.retain(|p| p.extension().map(|e| e == "json").unwrap_or(false));
+    files.sort();
+    for file in files {
+        let bytes = std::fs::read(&file).map_err(|e| format!("could not read {}: {e}", file.display()))?;
+        let stored: Vec<StoredSource> =
+            serde_json::from_slice(&bytes).map_err(|e| format!("could not parse {}: {e}", file.display()))?;
+        for source in stored {
+            session.corpus.upsert(&source.id, &source.text, source.is_html);
+        }
+    }
+    session.loaded = true;
+    Ok(())
+}
+
+/// Drop the corpus from memory; the text stays on the volume.
+fn unload_corpus(session: &mut Session, persist: &Persist) {
+    if persist.data_dir.is_none() || !session.loaded {
+        return;
+    }
+    let tokenizer = session.corpus.tokenizer().clone();
+    session.corpus = Corpus::with_tokenizer(tokenizer);
+    session.loaded = false;
 }
 
 pub struct TrainSettings {
@@ -394,6 +467,11 @@ fn run(ctx: GpuContext, rx: std_mpsc::Receiver<Command>, events: EventRegistry, 
 /// The page has been silent past its timeout and nothing is training: put
 /// every session on the volume and free its memory.
 fn evict_idle(sessions: &mut HashMap<SessionId, Session>, events: &EventRegistry, persist: &Persist) {
+    for session in sessions.values_mut() {
+        if session.loaded && session.last_used.elapsed().as_secs() >= KEEP_LOADED_SECONDS {
+            unload_corpus(session, persist);
+        }
+    }
     if sessions.is_empty() || !persist.activity.idle_exceeded() {
         return;
     }
@@ -435,13 +513,6 @@ fn handle(
         }
 
         Command::CreateSession { spec, reply } => {
-            let built = match build_session(spec) {
-                Ok(built) => built,
-                Err(err) => {
-                    let _ = reply.send(Err(err));
-                    return;
-                }
-            };
             // The time makes ids unique across restarts, so a snapshot on the
             // volume is never overwritten by a later process's session.
             let started = std::time::SystemTime::now()
@@ -450,6 +521,22 @@ fn handle(
                 .unwrap_or(0);
             let id = format!("{started:x}-{}", *next_id);
             *next_id += 1;
+            let mut chunks = 0;
+            let source_ids: std::collections::HashSet<String> = spec.sources.iter().map(|s| s.id.clone()).collect();
+            if let (Some(dir), false) = (&persist.data_dir, spec.sources.is_empty()) {
+                if let Err(err) = store_sources(dir, &id, 0, &spec.sources) {
+                    let _ = reply.send(Err(err));
+                    return;
+                }
+                chunks = 1;
+            }
+            let built = match build_session(spec) {
+                Ok(built) => built,
+                Err(err) => {
+                    let _ = reply.send(Err(err));
+                    return;
+                }
+            };
             let vocab_size = built.config.vocab_size as u32;
             let params = built.config.param_count() as f64;
             let rng = Rng::seed_from_u64(1);
@@ -463,6 +550,10 @@ fn handle(
                     trainer: None,
                     step: built.step,
                     tokens_seen: built.tokens_seen,
+                    loaded: true,
+                    source_ids,
+                    chunks,
+                    last_used: Instant::now(),
                 },
             );
             let _ = reply.send(Ok(SessionCreated { session_id: id, vocab_size, params }));
@@ -473,10 +564,25 @@ fn handle(
                 let _ = reply.send(Err(format!("no session {session_id}")));
                 return;
             };
-            for source in &sources {
-                session.corpus.upsert(&source.id, &source.text, source.is_html);
+            // With a volume the text goes straight to disk and the corpus is
+            // not built until something needs it.
+            if let Some(dir) = &persist.data_dir {
+                if let Err(err) = store_sources(dir, &session_id, session.chunks, &sources) {
+                    let _ = reply.send(Err(err));
+                    return;
+                }
+                session.chunks += 1;
+                for source in &sources {
+                    session.source_ids.insert(source.id.clone());
+                }
             }
-            let _ = reply.send(Ok(session.corpus.num_sources()));
+            if session.loaded {
+                for source in &sources {
+                    session.corpus.upsert(&source.id, &source.text, source.is_html);
+                }
+            }
+            let count = if persist.data_dir.is_some() { session.source_ids.len() } else { session.corpus.num_sources() };
+            let _ = reply.send(Ok(count));
         }
 
         Command::LearnVocabulary { session_id, vocab_size, reply } => {
@@ -484,6 +590,10 @@ fn handle(
                 let _ = reply.send(Err(format!("no session {session_id}")));
                 return;
             };
+            if let Err(err) = ensure_loaded(session, &session_id, persist) {
+                let _ = reply.send(Err(err));
+                return;
+            }
             // A trained model's weights are indexed by the vocabulary that
             // trained them.
             if session.step > 0 {
@@ -515,6 +625,10 @@ fn handle(
                 let _ = reply.send(Err(format!("no session {session_id}")));
                 return;
             };
+            if let Err(err) = ensure_loaded(session, &session_id, persist) {
+                let _ = reply.send(Err(err));
+                return;
+            }
             let result = benchmark_session(ctx, session, ceiling_ms);
             // The timed steps changed the trainer's own copy of the
             // weights and its Adam state. Dropping it means the real run
@@ -570,6 +684,10 @@ fn run_training(
         return;
     };
 
+    if let Err(err) = ensure_loaded(session, &session_id, persist) {
+        let _ = reply.send(Err(err));
+        return;
+    }
     let t_len = session.config.context_len;
     if session.trainer.is_none() {
         match GpuTrainer::new(ctx, &session.config, &session.weights, t_len) {
@@ -703,6 +821,7 @@ fn run_training(
     // a checkpoint download or a later resumed run needs them here, not
     // still sitting on the device.
     pull_weights(ctx, session);
+    unload_corpus(session, persist);
 
     // A run stopped for silence is saved to the volume and dropped from
     // memory; the page fetches the snapshot when it comes back.

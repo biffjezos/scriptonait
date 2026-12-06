@@ -131,6 +131,10 @@ See [architecture.md](architecture.md).
   opened again it downloads the last snapshot first, then follows the run
   if it is still going. The snapshot is removed when the page releases
   the session.
+- With a data directory the server keeps the uploaded corpus as text on
+  its volume and builds it in memory only for the vocabulary, the
+  benchmark and training. It is released when a run ends, and a minute
+  after its last use.
 
 ## Console
 
