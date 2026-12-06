@@ -174,10 +174,32 @@ _TOPIC_OF = ["a {adj} {noun}", "the {adj} {noun}", "a {noun} that goes {adv}", "
 _ADV = ["wrong", "missing", "unnoticed", "quiet", "too far", "too late", "astray"]
 
 
+_SIMPLE_ONSET = ["b", "d", "f", "g", "h", "j", "k", "l", "m", "n", "p", "r", "s", "t", "v", "z", "br", "tr", "st", "kl", "ch", "sh"]
+_SIMPLE_VOWEL = ["a", "e", "i", "o", "u", "a", "e", "o", "ai", "ia", "ou"]
+_SIMPLE_CODA = ["", "", "", "n", "r", "l", "s", "m", "k", "d", "x"]
+_SUFFIX = ["a", "o", "ia", "an", "el", "ik", "ina", "us", "ette", "ov", "en", "ra", "is", "ar", "ito"]
+
+
+def _mutate(name, rng):
+    """A real name, changed a little: a name nobody has but that looks like one."""
+    name = name.lower()
+    roll = rng.random()
+    if roll < 0.35 and len(name) > 3:
+        i = rng.randrange(1, len(name))
+        pool = "aeiou" if name[i] in "aeiou" else "bdfgklmnprstvz"
+        name = name[:i] + rng.choice(pool) + name[i + 1:]
+    elif roll < 0.70:
+        name = name.rstrip("aeiouy") + rng.choice(_SUFFIX)
+    else:
+        name = name[: rng.randint(2, max(2, len(name) - 1))] + rng.choice(_SIMPLE_ONSET) + rng.choice(_SIMPLE_VOWEL) + rng.choice(_SIMPLE_CODA)
+    return name.capitalize()
+
+
 def make_name(rng):
-    syllables = rng.choice([1, 2, 2, 2, 3])
-    word = "".join(rng.choice(_ONSET) + rng.choice(_VOWEL) + rng.choice(_CODA) for _ in range(syllables))
-    word += rng.choice(_END_F if rng.random() < 0.5 else _END_M) if rng.random() < 0.6 else ""
+    if rng.random() < 0.55:
+        return _mutate(rng.choice(NAMES), rng)
+    syllables = rng.choice([2, 2, 3])
+    word = "".join(rng.choice(_SIMPLE_ONSET) + rng.choice(_SIMPLE_VOWEL) + rng.choice(_SIMPLE_CODA) for _ in range(syllables))
     return word.capitalize()
 
 
@@ -190,7 +212,9 @@ def make_place(rng):
     if roll < 0.75:
         return make_name(rng)
     if roll < 0.90:
-        return f"a {rng.choice(_PLACE_ADJ)} {rng.choice(_PLACE_GENERIC)[2:]}"
+        adj = rng.choice(_PLACE_ADJ)
+        noun = rng.choice(_PLACE_GENERIC).split(" ", 1)[1]
+        return f"{'an' if adj[0] in 'aeiou' else 'a'} {adj} {noun}"
     return rng.choice(_PLACE_GENERIC)
 
 
