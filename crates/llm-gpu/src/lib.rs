@@ -30,7 +30,5 @@ mod model;
 mod trainer;
 
 pub use context::GpuContext;
-pub(crate) use context::{Kernel, ParamsPool};
 pub use model::{supports, GpuModel};
-pub(crate) use model::MAX_HEAD_DIM;
 pub use trainer::{supports_training, GpuStepReport, GpuTrainer};

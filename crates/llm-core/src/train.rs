@@ -178,8 +178,7 @@ impl TrainConfig {
         match self.schedule {
             ScheduleKind::Cosine => {
                 let decay_steps = self.total_steps.saturating_sub(self.warmup_steps).max(1);
-                let progress =
-                    ((into_run - self.warmup_steps) as f32 / decay_steps as f32).clamp(0.0, 1.0);
+                let progress = ((into_run - self.warmup_steps) as f32 / decay_steps as f32).clamp(0.0, 1.0);
                 self.lr * self.decayed_ratio(progress) * self.plateau_scale
             }
             ScheduleKind::Wsd => {
@@ -217,8 +216,7 @@ impl TrainConfig {
     /// detector can tell how much room is left before the fixed point
     /// arrives on its own.
     pub fn wsd_decay_start(&self) -> u64 {
-        let fixed_point = ((self.total_steps as f32 * (1.0 - WSD_DECAY_FRACTION)) as u64)
-            .max(self.warmup_steps);
+        let fixed_point = ((self.total_steps as f32 * (1.0 - WSD_DECAY_FRACTION)) as u64).max(self.warmup_steps);
         self.decay_start_override.unwrap_or(fixed_point).max(self.warmup_steps)
     }
 
@@ -236,7 +234,11 @@ impl TrainConfig {
     /// the run is over and the rate is parked on its floor.
     pub fn progress_at(&self, step: u64) -> f32 {
         let into_run = step.saturating_sub(self.start_step) as f32;
-        if self.total_steps == 0 { 0.0 } else { into_run / self.total_steps as f32 }
+        if self.total_steps == 0 {
+            0.0
+        } else {
+            into_run / self.total_steps as f32
+        }
     }
 }
 
@@ -336,12 +338,7 @@ impl Trainer {
                 teacher.config.context_len, self.config.context_len
             ));
         }
-        if !(0.0..=1.0).contains(&teacher.alpha) {
-            return Err(format!("teacher weight {} is outside 0 to 1", teacher.alpha));
-        }
-        if !(teacher.temperature > 0.0) {
-            return Err(format!("temperature {} must be above 0", teacher.temperature));
-        }
+        crate::config::validate_distillation(teacher.alpha, teacher.temperature)?;
         self.teacher = Some(teacher);
         Ok(())
     }
@@ -375,7 +372,7 @@ impl Trainer {
     }
 
     /// Cap how many threads a step may use. Values below 1 are treated as
-    /// 1. The native trainer exposes this so a run can be told to leave
+    /// one. The native trainer exposes this so a run can be told to leave
     /// cores for the rest of the machine.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_threads(&mut self, threads: usize) {
@@ -519,8 +516,7 @@ impl Trainer {
             Some(t) => {
                 // The teacher runs at its own full depth; nothing flows
                 // back into it, so its activations are dropped at once.
-                let (teacher_logits, _) =
-                    model::forward(&t.weights, &t.config, input, &t.config.layer_layout(None));
+                let (teacher_logits, _) = model::forward(&t.weights, &t.config, input, &t.config.layer_layout(None));
                 ops::distill_loss(
                     &logits,
                     &teacher_logits,
@@ -543,7 +539,15 @@ mod tests {
 
     #[cfg(feature = "native-trainer")]
     fn tiny_config() -> ModelConfig {
-        ModelConfig { num_layers: 2, hidden_dim: 8, num_heads: 2, num_kv_heads: 1, context_len: 8, local_window: 8, ..Default::default() }
+        ModelConfig {
+            num_layers: 2,
+            hidden_dim: 8,
+            num_heads: 2,
+            num_kv_heads: 1,
+            context_len: 8,
+            local_window: 8,
+            ..Default::default()
+        }
     }
 
     #[cfg(feature = "native-trainer")]
@@ -587,12 +591,7 @@ mod tests {
 
         let mut student = Trainer::new(config, 99);
         student
-            .set_teacher(DistillTeacher {
-                weights: teacher.weights.clone(),
-                config,
-                alpha: 1.0,
-                temperature: 2.0,
-            })
+            .set_teacher(DistillTeacher { weights: teacher.weights.clone(), config, alpha: 1.0, temperature: 2.0 })
             .unwrap();
         let first = student.train_step(&mut corpus, 2, 0.02).unwrap();
         let mut last = first;
@@ -608,12 +607,8 @@ mod tests {
         let config = tiny_config();
         let mut student = Trainer::new(config, 1);
         let other = ModelConfig { vocab_size: config.vocab_size + 1, ..config };
-        let teacher = DistillTeacher {
-            weights: ModelWeights::init(&other, 2),
-            config: other,
-            alpha: 0.5,
-            temperature: 1.0,
-        };
+        let teacher =
+            DistillTeacher { weights: ModelWeights::init(&other, 2), config: other, alpha: 0.5, temperature: 1.0 };
         assert!(student.set_teacher(teacher).is_err());
     }
 
@@ -649,9 +644,8 @@ mod tests {
             assert!((a - b).abs() < 1e-4, "loss diverged: {a} vs {b}");
         }
         assert_eq!(single_weights.len(), multi_weights.len());
-        let as_floats = |b: &[u8]| -> Vec<f32> {
-            b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect()
-        };
+        let as_floats =
+            |b: &[u8]| -> Vec<f32> { b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect() };
         let (a, b) = (as_floats(&single_weights), as_floats(&multi_weights));
         let worst = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
         assert!(worst < 1e-5, "threaded step moved the weights somewhere else: worst diff {worst}");
@@ -659,7 +653,8 @@ mod tests {
 
     #[test]
     fn a_new_stage_warms_up_again_from_the_current_step() {
-        let mut cfg = TrainConfig { lr: 1.0, warmup_steps: 10, total_steps: 1000, min_lr_ratio: 0.1, ..TrainConfig::default() };
+        let mut cfg =
+            TrainConfig { lr: 1.0, warmup_steps: 10, total_steps: 1000, min_lr_ratio: 0.1, ..TrainConfig::default() };
         // Long after the first run's plan: parked at the floor.
         assert!((cfg.lr_at(5000) - 0.1).abs() < 1e-6);
         cfg.plateau_scale = 0.5;
@@ -713,10 +708,7 @@ mod tests {
         // hasn't thrown its momentum away.
         assert_eq!(train.lr_at(second.step), train.lr_at(straight.step));
         let restored = Trainer::resume(config, first.weights.clone(), first.step, 21);
-        assert!(
-            restored.config == config,
-            "a resumed trainer must keep the checkpoint's shape"
-        );
+        assert!(restored.config == config, "a resumed trainer must keep the checkpoint's shape");
     }
 
     #[cfg(feature = "native-trainer")]
@@ -786,11 +778,7 @@ mod tests {
         let cut = TrainConfig { plateau_scale: 0.5, ..schedule() };
         for step in [100, 300, 700, 999, 5000] {
             let expected = plain.lr_at(step) * 0.5;
-            assert!(
-                (cut.lr_at(step) - expected).abs() < 1e-9,
-                "step {step}: {} vs {expected}",
-                cut.lr_at(step)
-            );
+            assert!((cut.lr_at(step) - expected).abs() < 1e-9, "step {step}: {} vs {expected}", cut.lr_at(step));
         }
     }
 
@@ -919,11 +907,7 @@ mod tests {
         // Once past warmup, the cut scales whatever the shape says.
         for step in [100, 500, 900, 1000] {
             let expected = plain.lr_at(step) * 0.5;
-            assert!(
-                (cut.lr_at(step) - expected).abs() < 1e-9,
-                "step {step}: {} vs {expected}",
-                cut.lr_at(step)
-            );
+            assert!((cut.lr_at(step) - expected).abs() < 1e-9, "step {step}: {} vs {expected}", cut.lr_at(step));
         }
     }
 
@@ -968,10 +952,7 @@ mod tests {
         assert!(grown.lr_at(500) < grown.lr, "still decaying, not reset to the stable phase");
         // The floor is reached later now — more steps of decay, not the
         // same decay compressed or a jump back to peak.
-        assert!(
-            grown.lr_at(500) > pinned.lr_at(500),
-            "the same step should be earlier in a now-longer decay tail"
-        );
+        assert!(grown.lr_at(500) > pinned.lr_at(500), "the same step should be earlier in a now-longer decay tail");
     }
 
     #[test]

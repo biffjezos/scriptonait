@@ -26,12 +26,7 @@ impl WasmLLM {
     /// step starts, and needs no GPU guard: it only records the request.
     pub fn set_teacher(&self, checkpoint: &[u8], alpha: f32, temperature: f32) -> Result<f64, JsValue> {
         let teacher = llm_core::checkpoint::Checkpoint::from_bytes(checkpoint).map_err(js_err)?;
-        if !(0.0..=1.0).contains(&alpha) {
-            return Err(js_err(format!("teacher weight {alpha} is outside 0 to 1")));
-        }
-        if !(temperature > 0.0) {
-            return Err(js_err(format!("temperature {temperature} must be above 0")));
-        }
+        llm_core::config::validate_distillation(alpha, temperature).map_err(js_err)?;
         let inner = &mut *self.0.borrow_mut();
         if teacher.tokenizer.to_bytes() != inner.corpus.tokenizer().to_bytes() {
             return Err(js_err(
@@ -52,12 +47,8 @@ impl WasmLLM {
             .as_mut()
             .ok_or_else(|| js_err("distillation needs WebGPU, and this browser did not give us a device"))?;
         let params = teacher.weights.param_count() as f64;
-        gpu.teacher_update = Some(Some(TeacherSpec {
-            config: teacher.config,
-            weights: teacher.weights,
-            alpha,
-            temperature,
-        }));
+        gpu.teacher_update =
+            Some(Some(TeacherSpec { config: teacher.config, weights: teacher.weights, alpha, temperature }));
         Ok(params)
     }
 
@@ -78,11 +69,7 @@ impl WasmLLM {
     }
 
     /// One step, timed per phase; see `profile_step_inner`.
-    pub async fn profile_step(
-        &self,
-        batch_size: u32,
-        dispatches_per_submit: u32,
-    ) -> Result<String, JsValue> {
+    pub async fn profile_step(&self, batch_size: u32, dispatches_per_submit: u32) -> Result<String, JsValue> {
         self.acquire()?;
         let result = self.profile_step_inner(batch_size, dispatches_per_submit).await;
         self.release();
@@ -92,11 +79,7 @@ impl WasmLLM {
     /// Time one step at a given batch size and command-buffer size,
     /// changing nothing: no weight update, no step counter. This is the
     /// measurement the machine profile is built from.
-    pub async fn bench_step(
-        &self,
-        batch_size: u32,
-        dispatches_per_submit: u32,
-    ) -> Result<f64, JsValue> {
+    pub async fn bench_step(&self, batch_size: u32, dispatches_per_submit: u32) -> Result<f64, JsValue> {
         self.acquire()?;
         let result = self.bench_step_inner(batch_size, dispatches_per_submit).await;
         self.release();
@@ -320,8 +303,7 @@ impl WasmLLM {
     /// string) selects the classic cosine shape. See
     /// `llm_core::train::ScheduleKind` for what each one means.
     pub fn set_schedule_kind(&self, kind: &str) {
-        self.0.borrow_mut().train.schedule =
-            if kind == "wsd" { ScheduleKind::Wsd } else { ScheduleKind::Cosine };
+        self.0.borrow_mut().train.schedule = if kind == "wsd" { ScheduleKind::Wsd } else { ScheduleKind::Cosine };
     }
 
     pub fn step(&self) -> f64 {
@@ -345,14 +327,10 @@ impl WasmLLM {
         let (config, train, step, batch, sources_json, core_loops) = {
             let inner = &mut *self.0.borrow_mut();
             if inner.gpu.is_none() {
-                return Err(js_err(
-                    "training needs WebGPU, and this browser did not give us a device",
-                ));
+                return Err(js_err("training needs WebGPU, and this browser did not give us a device"));
             }
             let context_len = inner.config.context_len;
-            let Some(batch) =
-                inner.corpus.sample_batch(batch_size as usize, context_len, &mut inner.rng)
-            else {
+            let Some(batch) = inner.corpus.sample_batch(batch_size as usize, context_len, &mut inner.rng) else {
                 return Ok(None);
             };
             let sources_json = json_batch_draws(inner.corpus.last_batch_draws());
@@ -393,9 +371,7 @@ impl WasmLLM {
                 trainer.clear_teacher();
                 Ok(())
             }
-            Some(Some(spec)) => {
-                trainer.set_teacher(&ctx, &spec.config, &spec.weights, spec.alpha, spec.temperature)
-            }
+            Some(Some(spec)) => trainer.set_teacher(&ctx, &spec.config, &spec.weights, spec.alpha, spec.temperature),
         };
         if let Err(err) = applied {
             if let Some(gpu) = self.0.borrow_mut().gpu.as_mut() {
@@ -405,15 +381,7 @@ impl WasmLLM {
         }
         trainer.set_dispatches_per_submit(self.0.borrow().dispatches_per_submit);
         let result = trainer
-            .train_step(
-                &ctx,
-                &batch.inputs,
-                &batch.targets,
-                lr,
-                train.weight_decay,
-                train.grad_clip,
-                core_loops,
-            )
+            .train_step(&ctx, &batch.inputs, &batch.targets, lr, train.weight_decay, train.grad_clip, core_loops)
             .await;
         self.put_trainer(trainer);
         let report = result.map_err(js_err)?;
@@ -449,9 +417,7 @@ impl WasmLLM {
                 return Err(js_err("profiling needs a GPU device"));
             }
             let context_len = inner.config.context_len;
-            let Some(batch) =
-                inner.corpus.sample_batch(batch_size as usize, context_len, &mut inner.rng)
-            else {
+            let Some(batch) = inner.corpus.sample_batch(batch_size as usize, context_len, &mut inner.rng) else {
                 return Err(js_err("not enough text to sample a batch"));
             };
             (inner.train, inner.step, batch)
@@ -461,16 +427,8 @@ impl WasmLLM {
         let (ctx, mut trainer) = self.take_or_build_trainer("no GPU device", batch.context_len)?;
         let previous = dispatches_per_submit.max(1);
         trainer.set_dispatches_per_submit(previous);
-        let result = trainer
-            .profile_step(
-                &ctx,
-                &batch.inputs,
-                &batch.targets,
-                lr,
-                train.weight_decay,
-                train.grad_clip,
-            )
-            .await;
+        let result =
+            trainer.profile_step(&ctx, &batch.inputs, &batch.targets, lr, train.weight_decay, train.grad_clip).await;
         {
             let inner = &mut *self.0.borrow_mut();
             inner.step += 1;
@@ -502,20 +460,14 @@ impl WasmLLM {
     /// One timed step that leaves no trace: `GpuTrainer::bench_step`
     /// runs at learning rate zero and restores the step counter, so a
     /// benchmark sweep costs time and nothing else.
-    async fn bench_step_inner(
-        &self,
-        batch_size: u32,
-        dispatches_per_submit: u32,
-    ) -> Result<f64, JsValue> {
+    async fn bench_step_inner(&self, batch_size: u32, dispatches_per_submit: u32) -> Result<f64, JsValue> {
         let batch = {
             let inner = &mut *self.0.borrow_mut();
             if inner.gpu.is_none() {
                 return Err(js_err("benchmarking needs a GPU device"));
             }
             let context_len = inner.config.context_len;
-            let Some(batch) =
-                inner.corpus.sample_batch(batch_size as usize, context_len, &mut inner.rng)
-            else {
+            let Some(batch) = inner.corpus.sample_batch(batch_size as usize, context_len, &mut inner.rng) else {
                 return Err(js_err("not enough text to sample a batch"));
             };
             batch
@@ -606,11 +558,11 @@ impl WasmLLM {
         let state = AdamState::from_bytes(bytes, &config).map_err(js_err)?;
         // The trainer is built lazily by the first step; build it now so
         // the restored moments have somewhere to live.
-        let (ctx, mut trainer) = self.take_or_build_trainer("no GPU device to restore optimizer state onto", config.context_len)?;
+        let (ctx, mut trainer) =
+            self.take_or_build_trainer("no GPU device to restore optimizer state onto", config.context_len)?;
         let (m, v, step) = state.parts();
         let result = trainer.upload_optimizer(&ctx, m, v, step);
         self.put_trainer(trainer);
         result.map_err(js_err)
     }
 }
-

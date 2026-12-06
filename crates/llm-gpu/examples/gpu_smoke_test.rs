@@ -86,7 +86,7 @@ async fn run() -> Result<(), String> {
         }
         let started = web_time::Instant::now();
         let report = gpu_trainer
-            .train_step(&ctx, &inputs, &targets, 1e-4, 0.0, 1.0)
+            .train_step(&ctx, &inputs, &targets, 1e-4, 0.0, 1.0, None)
             .await
             .map_err(|e| format!("step {step} failed: {e}"))?;
         let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -98,10 +98,7 @@ async fn run() -> Result<(), String> {
         if !report.loss.is_finite() {
             return Err(format!("step {step} produced a non-finite loss ({}) — a kernel is wrong", report.loss));
         }
-        println!(
-            "  step {step:>2}: loss {:.4}  grad_norm {:.3}  {elapsed_ms:.1} ms",
-            report.loss, report.grad_norm
-        );
+        println!("  step {step:>2}: loss {:.4}  grad_norm {:.3}  {elapsed_ms:.1} ms", report.loss, report.grad_norm);
     }
 
     println!("\nDone. {STEPS} steps, {:.1} ms/step average.", total_ms / STEPS as f64);

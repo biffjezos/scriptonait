@@ -53,17 +53,11 @@ impl Corpus {
     /// has always refused to do that; the held-out sampler did it
     /// freely, which put a floor under held-out loss that had nothing to
     /// do with the model.
-    fn fixed_windows(
-        cache: &[u32],
-        spans: &[(usize, usize)],
-        count: usize,
-        context_len: usize,
-    ) -> Option<Batch> {
+    fn fixed_windows(cache: &[u32], spans: &[(usize, usize)], count: usize, context_len: usize) -> Option<Batch> {
         if count == 0 {
             return None;
         }
-        let usable: Vec<(usize, usize)> =
-            spans.iter().copied().filter(|&(_, len)| len > context_len + 1).collect();
+        let usable: Vec<(usize, usize)> = spans.iter().copied().filter(|&(_, len)| len > context_len + 1).collect();
         if usable.is_empty() {
             return None;
         }
@@ -132,12 +126,7 @@ impl Corpus {
         Self::fixed_windows(&self.flat_cache, &self.spans, count, context_len)
     }
 
-    pub fn sample_validation_batch(
-        &mut self,
-        batch_size: usize,
-        context_len: usize,
-        rng: &mut Rng,
-    ) -> Option<Batch> {
+    pub fn sample_validation_batch(&mut self, batch_size: usize, context_len: usize, rng: &mut Rng) -> Option<Batch> {
         self.rebuild_flat_if_needed();
         if self.val_cache.len() <= context_len + 1 {
             return None;
@@ -169,12 +158,7 @@ impl Corpus {
     /// its rotation's next one, so the model regularly sees openings —
     /// see `set_boundary_sample_rate` for turning it down on a corpus
     /// with a lot of front matter.
-    pub fn sample_batch(
-        &mut self,
-        batch_size: usize,
-        context_len: usize,
-        rng: &mut Rng,
-    ) -> Option<Batch> {
+    pub fn sample_batch(&mut self, batch_size: usize, context_len: usize, rng: &mut Rng) -> Option<Batch> {
         self.rebuild_flat_if_needed();
         if context_len == 0 || self.flat_cache.len() <= context_len {
             return None;
@@ -218,11 +202,7 @@ impl Corpus {
             let slot = if boundary {
                 0
             } else {
-                self.window_cursors
-                    .entry(id.clone())
-                    .or_insert_with(|| WindowCursor::new(&id))
-                    .next(slots)
-                    .unwrap_or(0)
+                self.window_cursors.entry(id.clone()).or_insert_with(|| WindowCursor::new(&id)).next(slots).unwrap_or(0)
             };
             let start = base + slot as usize * context_len;
             if start + context_len + 1 > self.flat_cache.len() {
@@ -649,10 +629,7 @@ mod tests {
         // the first four in a row they would share most of their tokens.
         let windows: Vec<&[u32]> = batch.inputs.chunks(32).collect();
         assert_eq!(windows.len(), 4);
-        assert!(
-            windows[0] != windows[3],
-            "windows from opposite ends of the stream should differ"
-        );
+        assert!(windows[0] != windows[3], "windows from opposite ends of the stream should differ");
     }
 
     #[test]
@@ -675,17 +652,11 @@ mod tests {
             // Each source is one letter and a space, so a window inside
             // one has at most three distinct ids counting the boundary
             // tokens. One that crossed a seam would carry two letters.
-            let mut letters: Vec<u32> = window
-                .iter()
-                .copied()
-                .filter(|&id| (b'a' as u32..=b'f' as u32).contains(&id))
-                .collect();
+            let mut letters: Vec<u32> =
+                window.iter().copied().filter(|&id| (b'a' as u32..=b'f' as u32).contains(&id)).collect();
             letters.sort_unstable();
             letters.dedup();
-            assert!(
-                letters.len() <= 1,
-                "a held-out window crossed a source seam: {letters:?}"
-            );
+            assert!(letters.len() <= 1, "a held-out window crossed a source seam: {letters:?}");
         }
     }
 

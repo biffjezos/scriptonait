@@ -58,7 +58,11 @@ pub enum SourceBalance {
 
 impl SourceBalance {
     pub fn from_name(name: &str) -> SourceBalance {
-        if name == "size" { SourceBalance::Size } else { SourceBalance::Even }
+        if name == "size" {
+            SourceBalance::Size
+        } else {
+            SourceBalance::Even
+        }
     }
 }
 
@@ -248,7 +252,8 @@ impl Corpus {
     /// Returns the resulting vocabulary size, or `None` when there is no
     /// text to learn from.
     pub fn learn_vocabulary(&mut self, max_vocab_size: usize) -> Option<usize> {
-        let texts: Vec<&str> = self.order.iter().filter_map(|id| self.cleaned_text.get(id).map(|s| s.as_str())).collect();
+        let texts: Vec<&str> =
+            self.order.iter().filter_map(|id| self.cleaned_text.get(id).map(|s| s.as_str())).collect();
         if texts.is_empty() {
             return None;
         }
@@ -268,7 +273,8 @@ impl Corpus {
     /// Learn a vocabulary of exactly `target` tokens (or fewer, if the
     /// text runs out of merges worth learning).
     pub fn learn_vocabulary_exact(&mut self, target: usize) -> Option<usize> {
-        let texts: Vec<&str> = self.order.iter().filter_map(|id| self.cleaned_text.get(id).map(|s| s.as_str())).collect();
+        let texts: Vec<&str> =
+            self.order.iter().filter_map(|id| self.cleaned_text.get(id).map(|s| s.as_str())).collect();
         if texts.is_empty() {
             return None;
         }

@@ -36,18 +36,6 @@ pub fn storage_f32(device: &wgpu::Device, label: &str, len: usize, readable: boo
     })
 }
 
-pub fn uniform<T: bytemuck::Pod>(device: &wgpu::Device, label: &str, value: T) -> wgpu::Buffer {
-    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some(label),
-        contents: bytemuck::bytes_of(&value),
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-    })
-}
-
-pub fn write_uniform<T: bytemuck::Pod>(queue: &wgpu::Queue, buffer: &wgpu::Buffer, value: T) {
-    queue.write_buffer(buffer, 0, bytemuck::bytes_of(&value));
-}
-
 pub fn write_u32(queue: &wgpu::Queue, buffer: &wgpu::Buffer, data: &[u32]) {
     queue.write_buffer(buffer, 0, bytemuck::cast_slice(data));
 }
@@ -63,10 +51,7 @@ pub fn write_u32(queue: &wgpu::Queue, buffer: &wgpu::Buffer, data: &[u32]) {
 /// which left every later call — including the training loop's own next
 /// step — hanging until an unrelated 120s timeout fired, reporting a
 /// timeout for what was really a lost device.
-async fn await_mapped(
-    device: &wgpu::Device,
-    slice: wgpu::BufferSlice<'_>,
-) -> Result<(), String> {
+async fn await_mapped(device: &wgpu::Device, slice: wgpu::BufferSlice<'_>) -> Result<(), String> {
     let (tx, rx) = futures_channel::oneshot::channel();
     slice.map_async(wgpu::MapMode::Read, move |result| {
         let _ = tx.send(result);
@@ -147,9 +132,8 @@ pub async fn read_f32_concat(
     let slice = staging.slice(..);
     await_mapped(device, slice).await?;
 
-    let data = slice
-        .get_mapped_range()
-        .map_err(|err| format!("GPU buffer reported mapped but could not be read: {err:?}"))?;
+    let data =
+        slice.get_mapped_range().map_err(|err| format!("GPU buffer reported mapped but could not be read: {err:?}"))?;
     let result: Vec<f32> = bytemuck::cast_slice(&data).to_vec();
     drop(data);
     staging.unmap();

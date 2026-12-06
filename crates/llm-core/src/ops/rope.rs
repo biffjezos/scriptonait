@@ -33,8 +33,7 @@ pub fn rope_apply_at(
     // reused across heads, instead of once per (t, h, k). Every layer runs
     // this four times per training step (q and k, forward and backward),
     // so the transcendentals dominated an otherwise trivial op.
-    let inv_freq: Vec<f32> =
-        (0..half).map(|k| 1.0f32 / theta.powf(2.0 * k as f32 / head_dim as f32)).collect();
+    let inv_freq: Vec<f32> = (0..half).map(|k| 1.0f32 / theta.powf(2.0 * k as f32 / head_dim as f32)).collect();
     for t in 0..rows {
         let pos = (pos0 + t) as f32;
         for k in 0..half {
@@ -52,14 +51,7 @@ pub fn rope_apply_at(
 }
 
 /// `rope_apply_at` starting from position 0 — the whole-sequence case.
-pub fn rope_apply(
-    x: &mut [f32],
-    rows: usize,
-    heads: usize,
-    head_dim: usize,
-    theta: f32,
-    inverse: bool,
-) {
+pub fn rope_apply(x: &mut [f32], rows: usize, heads: usize, head_dim: usize, theta: f32, inverse: bool) {
     rope_apply_at(x, rows, heads, head_dim, theta, 0, inverse);
 }
 

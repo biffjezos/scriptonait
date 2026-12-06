@@ -45,7 +45,10 @@ impl WasmLLM {
             .map(|s| {
                 format!(
                     "{{\"id\":{},\"trainTokens\":{},\"heldOutTokens\":{},\"sampled\":{}}}",
-                    json_string(&s.id), s.train_tokens, s.held_out_tokens, s.sampled,
+                    json_string(&s.id),
+                    s.train_tokens,
+                    s.held_out_tokens,
+                    s.sampled,
                 )
             })
             .collect::<Vec<_>>()
@@ -201,8 +204,7 @@ impl WasmLLM {
             return current;
         }
         let target = if vocab_size > 0 {
-            (vocab_size as usize)
-                .clamp(llm_core::config::MIN_VOCAB_SIZE, llm_core::config::MAX_VOCAB_SIZE)
+            (vocab_size as usize).clamp(llm_core::config::MIN_VOCAB_SIZE, llm_core::config::MAX_VOCAB_SIZE)
         } else {
             inner.config.auto_vocab_size(inner.corpus.cleaned_chars())
         };

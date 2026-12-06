@@ -261,9 +261,7 @@ impl Checkpoint {
         }
         let version = r.u32()?;
         if !(MIN_READABLE_VERSION..=VERSION).contains(&version) {
-            return Err(format!(
-                "checkpoint format version {version}, expected {MIN_READABLE_VERSION} to {VERSION}"
-            ));
+            return Err(format!("checkpoint format version {version}, expected {MIN_READABLE_VERSION} to {VERSION}"));
         }
         let num_layers = r.u32()? as usize;
         let hidden_dim = r.u32()? as usize;
@@ -310,8 +308,7 @@ impl Checkpoint {
         // Absent before version 4. 0 planned_steps and a 1.0 plateau_scale
         // are both "not set" — the schedule falls back to whatever the
         // caller's own default is, same as if nothing had ever set them.
-        let (planned_steps, plateau_scale) =
-            if version >= 4 { (r.u32()?, r.f32()?) } else { (0, 1.0) };
+        let (planned_steps, plateau_scale) = if version >= 4 { (r.u32()?, r.f32()?) } else { (0, 1.0) };
         let dtype = WeightDtype::from_tag(r.u32()?)?;
 
         let tokenizer_len = r.u32()? as usize;
@@ -337,9 +334,7 @@ impl Checkpoint {
                 }
                 let widened: Vec<u8> = stored
                     .chunks_exact(2)
-                    .flat_map(|c| {
-                        from_bf16(u16::from_le_bytes(c.try_into().unwrap())).to_le_bytes()
-                    })
+                    .flat_map(|c| from_bf16(u16::from_le_bytes(c.try_into().unwrap())).to_le_bytes())
                     .collect();
                 ModelWeights::from_bytes(&widened, &config)?
             }
@@ -362,11 +357,7 @@ impl<'a> Reader<'a> {
         // the slice below instead of returning this Err.
         let end = self.at.checked_add(n).filter(|&end| end <= self.bytes.len());
         let end = end.ok_or_else(|| {
-            format!(
-                "checkpoint truncated: wanted {n} bytes at offset {}, file is {} bytes",
-                self.at,
-                self.bytes.len()
-            )
+            format!("checkpoint truncated: wanted {n} bytes at offset {}, file is {} bytes", self.at, self.bytes.len())
         })?;
         let slice = &self.bytes[self.at..end];
         self.at = end;
@@ -509,10 +500,7 @@ mod tests {
         let layer_sharing_at = 8 + 7 * 4 + 4 + 4;
         bytes.drain(layer_sharing_at..layer_sharing_at + 4);
         let restored = Checkpoint::from_bytes(&bytes).expect("version 5 should still load");
-        assert_eq!(
-            restored.config.layer_sharing,
-            LayerSharing::UniformGroups { unique_layers: 1 }
-        );
+        assert_eq!(restored.config.layer_sharing, LayerSharing::UniformGroups { unique_layers: 1 });
         assert_eq!(restored.weights.layers.len(), 1);
     }
 
@@ -542,12 +530,8 @@ mod tests {
     fn checkpoint_round_trips_with_recurrent_core() {
         let mut original = sample();
         original.config.num_layers = 5; // 1 prelude + 3 max loops + 1 coda
-        original.config.layer_sharing = LayerSharing::RecurrentCore {
-            prelude_layers: 1,
-            coda_layers: 1,
-            core_loop_min: 1,
-            core_loop_max: 3,
-        };
+        original.config.layer_sharing =
+            LayerSharing::RecurrentCore { prelude_layers: 1, coda_layers: 1, core_loop_min: 1, core_loop_max: 3 };
         original.weights = ModelWeights::init(&original.config, 5);
         let restored = Checkpoint::from_bytes(&original.to_bytes()).unwrap();
         assert_eq!(restored.config, original.config);
@@ -577,10 +561,7 @@ mod tests {
             .chunks_exact(4)
             .zip(original.weights.to_bytes().chunks_exact(4))
             .map(|(a, b)| {
-                let (a, b) = (
-                    f32::from_le_bytes(a.try_into().unwrap()),
-                    f32::from_le_bytes(b.try_into().unwrap()),
-                );
+                let (a, b) = (f32::from_le_bytes(a.try_into().unwrap()), f32::from_le_bytes(b.try_into().unwrap()));
                 (a - b).abs()
             })
             .fold(0.0f32, f32::max);

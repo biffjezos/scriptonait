@@ -94,18 +94,15 @@ fn detect_form_from_text(text: &str) -> Form {
 /// learnable at all.
 fn subject_from_text(text: &str) -> String {
     const STOPWORDS: [&str; 60] = [
-        "the", "and", "for", "that", "with", "this", "from", "they", "have", "been", "were",
-        "what", "when", "will", "would", "there", "their", "which", "about", "into", "than",
-        "then", "them", "these", "those", "your", "you", "her", "his", "she", "him", "had",
-        "has", "was", "are", "not", "but", "all", "one", "out", "who", "get", "got", "can",
-        "could", "its", "our", "himself", "herself", "just", "like", "only", "over", "some",
-        "such", "very", "well", "back", "down", "here",
+        "the", "and", "for", "that", "with", "this", "from", "they", "have", "been", "were", "what", "when", "will",
+        "would", "there", "their", "which", "about", "into", "than", "then", "them", "these", "those", "your", "you",
+        "her", "his", "she", "him", "had", "has", "was", "are", "not", "but", "all", "one", "out", "who", "get", "got",
+        "can", "could", "its", "our", "himself", "herself", "just", "like", "only", "over", "some", "such", "very",
+        "well", "back", "down", "here",
     ];
     let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for word in text.split_whitespace() {
-        let clean: String = word
-            .trim_matches(|c: char| !c.is_alphanumeric())
-            .to_lowercase();
+        let clean: String = word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
         if clean.len() < 4 || STOPWORDS.contains(&clean.as_str()) {
             continue;
         }
@@ -124,8 +121,7 @@ mod tests {
 
     #[test]
     fn synthesis_labels_a_screenplay_chunk_as_a_screenplay() {
-        let script = "INT. CAVE - DAY\n\nFirelight on the wall.\n\nSOCRATES\nWhat do you see?\n\n"
-            .repeat(6);
+        let script = "INT. CAVE - DAY\n\nFirelight on the wall.\n\nSOCRATES\nWhat do you see?\n\n".repeat(6);
         let examples = synthesize_examples(&script, 60);
         assert!(!examples.is_empty());
         assert!(
@@ -163,8 +159,7 @@ mod tests {
         let text = (1..=20).map(|i| format!("paragraph {i} with several words in it")).collect::<Vec<_>>().join("\n\n");
         let chunks = chunk_by_paragraph(&text, 30);
         assert!(chunks.len() > 1, "should have split");
-        let recombined: String =
-            chunks.iter().flat_map(|c| c.split_whitespace()).collect::<Vec<_>>().join(" ");
+        let recombined: String = chunks.iter().flat_map(|c| c.split_whitespace()).collect::<Vec<_>>().join(" ");
         let original: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert_eq!(recombined, original, "chunking dropped or reordered text");
     }

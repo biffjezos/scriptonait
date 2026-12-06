@@ -20,9 +20,9 @@ pub use optimizer::{clip_global_norm, AdamState, ADAM_BETA1, ADAM_BETA2, ADAM_EP
 
 use layer::LayerCache;
 
-use crate::config::{LayerLayout, ModelConfig};
 #[cfg(test)]
 use crate::config::LayerSharing;
+use crate::config::{LayerLayout, ModelConfig};
 use crate::ops;
 use crate::rng::Rng;
 
@@ -62,9 +62,7 @@ impl ModelWeights {
         let depth = config.num_layers;
         Self {
             embed: (0..v * h).map(|_| rng.next_gaussian() * 0.02).collect(),
-            layers: (0..config.unique_layer_count())
-                .map(|_| LayerWeights::init(config, depth, &mut rng))
-                .collect(),
+            layers: (0..config.unique_layer_count()).map(|_| LayerWeights::init(config, depth, &mut rng)).collect(),
             final_norm_gain: vec![1.0; h],
         }
     }
@@ -245,8 +243,7 @@ pub fn forward(
     }
 
     let h_final = hidden.clone();
-    let (final_normed, final_inv_rms) =
-        ops::rmsnorm_fwd(&hidden, &weights.final_norm_gain, t_len, h, RMS_EPS);
+    let (final_normed, final_inv_rms) = ops::rmsnorm_fwd(&hidden, &weights.final_norm_gain, t_len, h, RMS_EPS);
     // Weight-tied output head: logits = final_normed @ embed^T.
     let logits = ops::linear_fwd(&final_normed, &weights.embed, t_len, h, vocab);
 
@@ -378,12 +375,7 @@ pub fn prefill(
 /// This is the whole decode step: one row through every layer, attending
 /// against the cached keys and values. No activation cache is built —
 /// nothing backpropagates through generation.
-pub fn decode_step(
-    weights: &ModelWeights,
-    config: &ModelConfig,
-    cache: &mut GenCache,
-    token: u32,
-) -> Vec<f32> {
+pub fn decode_step(weights: &ModelWeights, config: &ModelConfig, cache: &mut GenCache, token: u32) -> Vec<f32> {
     let h = config.hidden_dim;
     let kv_dim = config.kv_dim();
     let heads = config.num_heads;
@@ -429,8 +421,7 @@ pub fn decode_step(
             lk.v.drain(..drop * kv_dim);
             cached_len = window;
         }
-        let concat =
-            ops::attention_step(&q, &lk.k, &lk.v, cached_len, heads, kv_heads, head_dim);
+        let concat = ops::attention_step(&q, &lk.k, &lk.v, cached_len, heads, kv_heads, head_dim);
         let attn_out = ops::linear_fwd(&concat, &layer.wo, 1, h, h);
         for i in 0..h {
             hidden[i] += attn_out[i];
@@ -487,20 +478,14 @@ pub fn backward_into(
     // Output head (tied with embed): logits = final_normed @ embed^T.
     let (d_final_normed, d_embed_from_head) =
         ops::linear_bwd(d_logits, &cache.final_normed, &weights.embed, t_len, h, vocab);
-    for i in 0..grads.embed.len() {
-        grads.embed[i] += d_embed_from_head[i];
+    for (grad, from_head) in grads.embed.iter_mut().zip(&d_embed_from_head) {
+        *grad += from_head;
     }
 
-    let (mut d_hidden, d_final_gain) = ops::rmsnorm_bwd(
-        &d_final_normed,
-        &cache.h_final,
-        &weights.final_norm_gain,
-        &cache.final_inv_rms,
-        t_len,
-        h,
-    );
-    for i in 0..h {
-        grads.final_norm_gain[i] += d_final_gain[i];
+    let (mut d_hidden, d_final_gain) =
+        ops::rmsnorm_bwd(&d_final_normed, &cache.h_final, &weights.final_norm_gain, &cache.final_inv_rms, t_len, h);
+    for (grad, from_norm) in grads.final_norm_gain.iter_mut().zip(&d_final_gain) {
+        *grad += from_norm;
     }
 
     // Indexed by depth position (`cache.layers`, one entry per depth) and
@@ -631,9 +616,7 @@ mod tests {
                     (grads.layers[0].attn_norm_gain[idx], weights.layers[0].attn_norm_gain.len())
                 }
                 "layer1.w_down" => (grads.layers[1].w_down[idx], weights.layers[1].w_down.len()),
-                "layer1.mlp_norm_gain" => {
-                    (grads.layers[1].mlp_norm_gain[idx], weights.layers[1].mlp_norm_gain.len())
-                }
+                "layer1.mlp_norm_gain" => (grads.layers[1].mlp_norm_gain[idx], weights.layers[1].mlp_norm_gain.len()),
                 "final_norm_gain" => (grads.final_norm_gain[idx], weights.final_norm_gain.len()),
                 _ => unreachable!(),
             };
@@ -658,10 +641,7 @@ mod tests {
 
             let diff = (analytic - numeric_grad).abs();
             let scale = analytic.abs().max(numeric_grad.abs()).max(1.0);
-            assert!(
-                diff / scale < 5e-2,
-                "{name}[{idx}]: analytic={analytic} numeric={numeric_grad}"
-            );
+            assert!(diff / scale < 5e-2, "{name}[{idx}]: analytic={analytic} numeric={numeric_grad}");
         }
     }
 
@@ -709,10 +689,7 @@ mod tests {
             let analytic = grads.layers[0].wq[idx];
             let diff = (analytic - numeric_grad).abs();
             let scale = analytic.abs().max(numeric_grad.abs()).max(1.0);
-            assert!(
-                diff / scale < 5e-2,
-                "shared wq[{idx}]: analytic={analytic} numeric={numeric_grad}"
-            );
+            assert!(diff / scale < 5e-2, "shared wq[{idx}]: analytic={analytic} numeric={numeric_grad}");
         }
     }
 
@@ -771,10 +748,7 @@ mod tests {
             let analytic = grads.layers[core_group].wq[idx];
             let diff = (analytic - numeric_grad).abs();
             let scale = analytic.abs().max(numeric_grad.abs()).max(1.0);
-            assert!(
-                diff / scale < 5e-2,
-                "core wq[{idx}]: analytic={analytic} numeric={numeric_grad}"
-            );
+            assert!(diff / scale < 5e-2, "core wq[{idx}]: analytic={analytic} numeric={numeric_grad}");
         }
     }
 

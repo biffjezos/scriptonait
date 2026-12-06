@@ -106,11 +106,7 @@ pub fn pretokenize(text: &str) -> Vec<&str> {
             // count, and stepped by `len_utf8`, so a multi-byte
             // character is never cut in half.
             let mut chars = 0;
-            while i < bytes.len()
-                && chars < 8
-                && !bytes[i].is_ascii_alphanumeric()
-                && !bytes[i].is_ascii_whitespace()
-            {
+            while i < bytes.len() && chars < 8 && !bytes[i].is_ascii_alphanumeric() && !bytes[i].is_ascii_whitespace() {
                 i += text[i..].chars().next().map_or(1, char::len_utf8);
                 chars += 1;
             }
@@ -162,8 +158,7 @@ impl Tokenizer {
             pieces.push(piece);
         }
         self.pieces = pieces;
-        self.ranks =
-            self.merges.iter().enumerate().map(|(i, &pair)| (pair, i as u32)).collect();
+        self.ranks = self.merges.iter().enumerate().map(|(i, &pair)| (pair, i as u32)).collect();
     }
 
     /// Encode text to token ids.
@@ -297,8 +292,7 @@ impl Tokenizer {
             let new_id = FIRST_MERGE_ID + merges.len() as u32;
             merges.push(pair);
 
-            let affected: Vec<usize> =
-                containing.get(&pair).map(|s| s.iter().copied().collect()).unwrap_or_default();
+            let affected: Vec<usize> = containing.get(&pair).map(|s| s.iter().copied().collect()).unwrap_or_default();
             for w in affected {
                 let count = counts[w] as i64;
                 let old = &words[w];
@@ -426,7 +420,7 @@ mod tests {
     #[test]
     fn special_tokens_outside_byte_range() {
         for special in [PAD, BOS, EOS, TASK, STORY] {
-            assert!(special >= 256 && special < FIRST_MERGE_ID);
+            assert!((256..FIRST_MERGE_ID).contains(&special));
         }
         assert_eq!(Tokenizer::byte_level().vocab_size(), BASE_VOCAB_SIZE);
     }

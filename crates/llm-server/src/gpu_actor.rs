@@ -15,8 +15,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::sync::mpsc as std_mpsc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
@@ -32,7 +32,7 @@ use llm_core::train::TrainConfig;
 use llm_gpu::{GpuContext, GpuTrainer};
 
 use crate::activity::Activity;
-use crate::protocol::TrainEvent;
+use crate::protocol::{SourceHave, TrainEvent};
 
 pub type SessionId = String;
 
@@ -137,9 +137,9 @@ fn chunk_files(folder: &Path) -> Vec<PathBuf> {
 /// later chunk wins over an earlier one for the same id, as when loading.
 /// Returns what is now stored (id, length in UTF-16 units) and how many
 /// chunks were written.
-fn reuse_sources(dir: &Path, from: &str, to: &str, keep: &[String]) -> Result<(Vec<(String, usize, String, f32)>, u32), String> {
+fn reuse_sources(dir: &Path, from: &str, to: &str, keep: &[String]) -> Result<(Vec<SourceHave>, u32), String> {
     let keep: std::collections::HashSet<&str> = keep.iter().map(String::as_str).collect();
-    let mut have: HashMap<String, (usize, String, f32)> = HashMap::new();
+    let mut have: HashMap<String, SourceHave> = HashMap::new();
     let mut written = 0;
     for file in chunk_files(&sources_path(dir, from)) {
         let bytes = std::fs::read(&file).map_err(|e| format!("could not read {}: {e}", file.display()))?;
@@ -147,14 +147,22 @@ fn reuse_sources(dir: &Path, from: &str, to: &str, keep: &[String]) -> Result<(V
             serde_json::from_slice(&bytes).map_err(|e| format!("could not parse {}: {e}", file.display()))?;
         let kept: Vec<StoredSource> = stored.into_iter().filter(|s| keep.contains(s.id.as_str())).collect();
         for source in &kept {
-            have.insert(source.id.clone(), (source.text.encode_utf16().count(), source.subject.clone(), source.weight));
+            have.insert(
+                source.id.clone(),
+                SourceHave {
+                    id: source.id.clone(),
+                    chars: source.text.encode_utf16().count(),
+                    subject: source.subject.clone(),
+                    weight: source.weight,
+                },
+            );
         }
         if !kept.is_empty() {
             write_stored(dir, to, written, &kept)?;
             written += 1;
         }
     }
-    Ok((have.into_iter().map(|(id, (chars, subject, weight))| (id, chars, subject, weight)).collect(), written))
+    Ok((have.into_values().collect(), written))
 }
 
 /// Keep the newest session left on the volume that is not in memory and
@@ -175,7 +183,7 @@ fn prune_old(dir: &Path, sessions: &HashMap<SessionId, Session>, current: &str) 
         }
     }
     let mut ids: Vec<(String, std::time::SystemTime)> = newest.into_iter().collect();
-    ids.sort_by(|a, b| b.1.cmp(&a.1));
+    ids.sort_by_key(|id| std::cmp::Reverse(id.1));
     for (id, _) in ids.into_iter().skip(1) {
         let _ = std::fs::remove_file(snapshot_path(dir, &id));
         let _ = std::fs::remove_dir_all(sources_path(dir, &id));
@@ -362,7 +370,7 @@ pub struct SessionCreated {
     pub session_id: SessionId,
     pub vocab_size: u32,
     pub params: f64,
-    pub have: Vec<(String, usize, String, f32)>,
+    pub have: Vec<SourceHave>,
 }
 
 enum Command {
@@ -471,9 +479,7 @@ pub struct GpuActorHandle {
 impl GpuActorHandle {
     async fn call<T>(&self, build: impl FnOnce(oneshot::Sender<T>) -> Command) -> Result<T, String> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(build(reply_tx))
-            .map_err(|_| "the GPU thread has stopped running".to_string())?;
+        self.tx.send(build(reply_tx)).map_err(|_| "the GPU thread has stopped running".to_string())?;
         reply_rx.await.map_err(|_| "the GPU thread dropped the request".to_string())
     }
 
@@ -618,19 +624,17 @@ fn handle(
         Command::CreateSession { spec, reply } => {
             // The time makes ids unique across restarts, so a snapshot on the
             // volume is never overwritten by a later process's session.
-            let started = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
+            let started =
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             let id = format!("{started:x}-{}", *next_id);
             *next_id += 1;
             let mut chunks = 0;
             let mut source_ids: std::collections::HashSet<String> = spec.sources.iter().map(|s| s.id.clone()).collect();
-            let mut have: Vec<(String, usize, String, f32)> = Vec::new();
+            let mut have: Vec<SourceHave> = Vec::new();
             if let (Some(dir), Some((from, keep))) = (&persist.data_dir, &spec.reuse) {
                 match reuse_sources(dir, from, &id, keep) {
                     Ok((found, written)) => {
-                        source_ids.extend(found.iter().map(|(id, ..)| id.clone()));
+                        source_ids.extend(found.iter().map(|source| source.id.clone()));
                         have = found;
                         chunks = written;
                     }
@@ -698,10 +702,18 @@ fn handle(
             }
             if session.loaded {
                 for source in &sources {
-                    upsert(&mut session.corpus, &source.id, &source.text, source.is_html, &source.subject, source.weight);
+                    upsert(
+                        &mut session.corpus,
+                        &source.id,
+                        &source.text,
+                        source.is_html,
+                        &source.subject,
+                        source.weight,
+                    );
                 }
             }
-            let count = if persist.data_dir.is_some() { session.source_ids.len() } else { session.corpus.num_sources() };
+            let count =
+                if persist.data_dir.is_some() { session.source_ids.len() } else { session.corpus.num_sources() };
             let _ = reply.send(Ok(count));
         }
 
@@ -890,12 +902,16 @@ fn run_training(
             break;
         }
 
-        let progress = if settings.max_steps > 0 { (session.step.saturating_sub(settings.start_step) as f32 / settings.max_steps as f32).min(1.0) } else { 0.0 };
+        let progress = if settings.max_steps > 0 {
+            (session.step.saturating_sub(settings.start_step) as f32 / settings.max_steps as f32).min(1.0)
+        } else {
+            0.0
+        };
         session.corpus.set_instruction_share(
-            settings.instruction_share_start + (settings.instruction_share_end - settings.instruction_share_start) * progress,
+            settings.instruction_share_start
+                + (settings.instruction_share_end - settings.instruction_share_start) * progress,
         );
-        let Some(batch) = session.corpus.sample_batch(settings.batch_size as usize, t_len, &mut session.rng)
-        else {
+        let Some(batch) = session.corpus.sample_batch(settings.batch_size as usize, t_len, &mut session.rng) else {
             stop_reason = Some("not enough text to sample a batch".to_string());
             break;
         };
@@ -996,7 +1012,7 @@ fn benchmark_session(ctx: &GpuContext, session: &mut Session, ceiling_ms: f64) -
         }
         let Some(batch) = session.corpus.sample_batch(candidate, t_len, &mut rng) else { break };
         // lr 0: the numbers matter, not what the step learns.
-        let mut step = |trainer: &mut GpuTrainer| {
+        let step = |trainer: &mut GpuTrainer| {
             pollster::block_on(trainer.train_step(ctx, &batch.inputs, &batch.targets, 0.0, 0.0, 1.0, None))
         };
         // The first step compiles pipelines and allocates; it is not timed.
@@ -1008,7 +1024,7 @@ fn benchmark_session(ctx: &GpuContext, session: &mut Session, ceiling_ms: f64) -
         let mut tokens = 0usize;
         for _ in 0..REPEATS {
             let report = step(&mut trainer).map_err(|err| format!("benchmark step failed: {err}"))?;
-            tokens += report.tokens as usize;
+            tokens += report.tokens;
         }
         let seconds = timer.elapsed().as_secs_f64();
         let ms = seconds * 1000.0 / REPEATS as f64;

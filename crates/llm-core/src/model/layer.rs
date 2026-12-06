@@ -150,13 +150,7 @@ impl LayerWeights {
     /// Runs this layer's forward pass: PLE add, attention block, MLP
     /// block, each added into `hidden` (the residual stream) in place.
     /// Returns the activation cache `backward` needs to retrace it.
-    pub(super) fn forward(
-        &self,
-        hidden: &mut [f32],
-        tokens: &[u32],
-        config: &ModelConfig,
-        t_len: usize,
-    ) -> LayerCache {
+    pub(super) fn forward(&self, hidden: &mut [f32], tokens: &[u32], config: &ModelConfig, t_len: usize) -> LayerCache {
         let h = config.hidden_dim;
         let heads = config.num_heads;
         let kv_heads = config.num_kv_heads;
@@ -178,8 +172,7 @@ impl LayerWeights {
         let v = ops::linear_fwd(&normed1, &self.wv, t_len, h, kv);
         ops::rope_apply(&mut q, t_len, heads, head_dim, config.rope_theta, false);
         ops::rope_apply(&mut k, t_len, kv_heads, head_dim, config.rope_theta, false);
-        let (concat, probs) =
-            ops::attention_fwd(&q, &k, &v, t_len, heads, kv_heads, head_dim, window);
+        let (concat, probs) = ops::attention_fwd(&q, &k, &v, t_len, heads, kv_heads, head_dim, window);
         let attn_out = ops::linear_fwd(&concat, &self.wo, t_len, h, h);
 
         for i in 0..hidden.len() {
@@ -245,8 +238,7 @@ impl LayerWeights {
         let (d_gate, d_up) = ops::swiglu_bwd(&d_act, &ffn.gate, &ffn.up);
         let (d_normed2_from_gate, d_w_gate) =
             ops::linear_bwd(&d_gate, &ffn.normed2, &self.w_gate, t_len, h, config.ffn_dim());
-        let (d_normed2_from_up, d_w_up) =
-            ops::linear_bwd(&d_up, &ffn.normed2, &self.w_up, t_len, h, config.ffn_dim());
+        let (d_normed2_from_up, d_w_up) = ops::linear_bwd(&d_up, &ffn.normed2, &self.w_up, t_len, h, config.ffn_dim());
         lg.w_gate.iter_mut().zip(&d_w_gate).for_each(|(g, d)| *g += d);
         lg.w_up.iter_mut().zip(&d_w_up).for_each(|(g, d)| *g += d);
         let mut d_normed2 = vec![0.0f32; t_len * h];
@@ -296,9 +288,8 @@ impl LayerWeights {
         let (d_concat, d_wo) = ops::linear_bwd(&d_attn_out, &lc.concat, &self.wo, t_len, h, h);
         lg.wo.iter_mut().zip(&d_wo).for_each(|(g, d)| *g += d);
 
-        let (mut d_q, mut d_k, d_v) = ops::attention_bwd(
-            &d_concat, &lc.q, &lc.k, &lc.v, &lc.probs, t_len, heads, kv_heads, head_dim, window,
-        );
+        let (mut d_q, mut d_k, d_v) =
+            ops::attention_bwd(&d_concat, &lc.q, &lc.k, &lc.v, &lc.probs, t_len, heads, kv_heads, head_dim, window);
         ops::rope_apply(&mut d_q, t_len, heads, head_dim, config.rope_theta, true);
         ops::rope_apply(&mut d_k, t_len, kv_heads, head_dim, config.rope_theta, true);
 

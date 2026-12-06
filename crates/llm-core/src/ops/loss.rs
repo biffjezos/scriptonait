@@ -81,8 +81,8 @@ pub fn distill_loss(
                 soft_loss += p_teacher[i] * (p_teacher[i].ln() - p_student[i].max(f32::MIN_POSITIVE).ln());
             }
             // d/d(student logit) of temp^2 * KL = temp * (p_student - p_teacher).
-            d_logits[t * vocab + i] = alpha * temp * (p_student[i] - p_teacher[i]) / t_len as f32
-                + (1.0 - alpha) * hard_grad[t * vocab + i];
+            d_logits[t * vocab + i] =
+                alpha * temp * (p_student[i] - p_teacher[i]) / t_len as f32 + (1.0 - alpha) * hard_grad[t * vocab + i];
         }
     }
     let loss = (1.0 - alpha) * hard_loss + alpha * temp * temp * soft_loss / t_len as f32;
@@ -140,11 +140,8 @@ mod tests {
         let targets = vec![2u32, 0, 5];
         for &(alpha, temp) in &[(0.5f32, 2.0f32), (1.0, 1.0), (0.3, 3.0)] {
             let (_, grad) = distill_loss(&student, &teacher, &targets, t_len, vocab, alpha, temp);
-            let num = numerical_grad(
-                &student,
-                |s| distill_loss(s, &teacher, &targets, t_len, vocab, alpha, temp).0,
-                1e-3,
-            );
+            let num =
+                numerical_grad(&student, |s| distill_loss(s, &teacher, &targets, t_len, vocab, alpha, temp).0, 1e-3);
             assert_close(&grad, &num, 2e-3, "distill d_logits");
         }
     }

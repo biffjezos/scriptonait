@@ -21,7 +21,9 @@ use llm_core::tokenizer::Tokenizer;
 use crate::auth;
 use crate::gpu_actor::{self, TrainSettings};
 use crate::protocol::{
-    AddSourcesRequest, AddSourcesResponse, LearnVocabularyRequest, LearnVocabularyResponse, BenchmarkResponse, BenchmarkRowOut, SettingsRequest, SourceHave, StatusResponse, CreateSessionRequest, CreateSessionResponse, ErrorResponse, HealthResponse, TrainStartRequest,
+    AddSourcesRequest, AddSourcesResponse, BenchmarkResponse, BenchmarkRowOut, CreateSessionRequest,
+    CreateSessionResponse, ErrorResponse, HealthResponse, LearnVocabularyRequest, LearnVocabularyResponse,
+    SettingsRequest, StatusResponse, TrainStartRequest,
 };
 use crate::state::AppState;
 
@@ -76,11 +78,10 @@ async fn update_settings(State(state): State<AppState>, Json(req): Json<Settings
 
 async fn session_status(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match state.gpu.status(id.clone()).await {
-        Ok(status) => Json(StatusResponse {
-            state: if status.training { "training" } else { "ready" },
-            step: Some(status.step),
-        })
-        .into_response(),
+        Ok(status) => {
+            Json(StatusResponse { state: if status.training { "training" } else { "ready" }, step: Some(status.step) })
+                .into_response()
+        }
         Err(err) => {
             let on_disk = state
                 .data_dir
@@ -138,9 +139,7 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
             // `ModelConfigUpload::unique_layers`) — a remote client can
             // only ask for `Off` or `UniformGroups`.
             layer_sharing: match cfg.unique_layers {
-                Some(unique_layers) if unique_layers != cfg.num_layers => {
-                    LayerSharing::UniformGroups { unique_layers }
-                }
+                Some(unique_layers) if unique_layers != cfg.num_layers => LayerSharing::UniformGroups { unique_layers },
                 _ => LayerSharing::Off,
             },
             ..Default::default()
@@ -150,20 +149,14 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
         }
         gpu_actor::SessionOrigin::Fresh { config, seed: cfg.seed }
     } else {
-        return error_response(
-            StatusCode::BAD_REQUEST,
-            "either config or checkpoint_base64 must be set".to_string(),
-        );
+        return error_response(StatusCode::BAD_REQUEST, "either config or checkpoint_base64 must be set".to_string());
     };
 
     let (sources, _) = match resolve_sources(&state, req.sources) {
         Ok(resolved) => resolved,
         Err(err) => return error_response(StatusCode::BAD_REQUEST, err),
     };
-    let reuse = req
-        .reuse_from
-        .filter(|from| valid_id(from))
-        .map(|from| (from, req.keep_ids));
+    let reuse = req.reuse_from.filter(|from| valid_id(from)).map(|from| (from, req.keep_ids));
     let spec = gpu_actor::SessionSpec { origin, sources, reuse };
 
     match state.gpu.create_session(spec).await {
@@ -171,7 +164,7 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
             session_id: created.session_id,
             vocab_size: created.vocab_size,
             params: created.params,
-            have: created.have.into_iter().map(|(id, chars, subject, weight)| SourceHave { id, chars, subject, weight }).collect(),
+            have: created.have,
         })
         .into_response(),
         Err(err) => error_response(StatusCode::SERVICE_UNAVAILABLE, err),
@@ -215,7 +208,13 @@ fn resolve_sources(
             }
             _ => s.text,
         };
-        sources.push(gpu_actor::SourceSpec { id: s.id, text, is_html: s.is_html, subject: s.subject, weight: s.weight });
+        sources.push(gpu_actor::SourceSpec {
+            id: s.id,
+            text,
+            is_html: s.is_html,
+            subject: s.subject,
+            weight: s.weight,
+        });
     }
     Ok((sources, built))
 }
@@ -311,10 +310,7 @@ async fn stop_training(State(state): State<AppState>, Path(id): Path<String>) ->
 /// `app.js`'s existing `onStream` handlers.
 async fn train_events(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     let Some(receiver) = state.gpu.subscribe_train_events(&id) else {
-        return error_response(
-            StatusCode::NOT_FOUND,
-            "no training run has started for this session yet".to_string(),
-        );
+        return error_response(StatusCode::NOT_FOUND, "no training run has started for this session yet".to_string());
     };
     let stream = BroadcastStream::new(receiver).map(|item| {
         let event = match item {
@@ -340,12 +336,9 @@ async fn get_checkpoint(State(state): State<AppState>, Path(id): Path<String>) -
         Err(err) => read_snapshot(&state, &id).ok_or(err),
     };
     match result {
-        Ok(bytes) => (
-            StatusCode::OK,
-            [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
-            bytes,
-        )
-            .into_response(),
+        Ok(bytes) => {
+            (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
+        }
         Err(err) => error_response(StatusCode::NOT_FOUND, err),
     }
 }

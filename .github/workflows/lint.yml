@@ -1,0 +1,43 @@
+name: Format and lint
+
+# rustfmt (settings in the root rustfmt.toml) and clippy, warnings denied,
+# on every Rust crate. Each crate is its own Cargo workspace, so each runs
+# from its own directory.
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - crate: llm-core
+            features: --features native-trainer
+          - crate: llm-gpu
+          - crate: llm-server
+          - crate: wasm-app
+          - crate: doc-extract
+          - crate: shader-check
+    defaults:
+      run:
+        working-directory: crates/${{ matrix.crate }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/${{ matrix.crate }}
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets ${{ matrix.features }} -- -D warnings

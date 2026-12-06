@@ -32,7 +32,7 @@ impl GpuTrainer {
     pub async fn profile_kernels(&mut self, ctx: &GpuContext, reps: u32) -> Result<String, String> {
         let c = self.config;
         let t = self.t_len;
-        let (h, kv, ffn, vocab) = (c.hidden_dim, c.kv_dim(), c.ffn_dim(), c.vocab_size());
+        let (_h, kv, _ffn, vocab) = (c.hidden_dim, c.kv_dim(), c.ffn_dim(), c.vocab_size());
         let band = ops::band_width(t, c.effective_window());
         let layers = c.num_layers;
         let reps = reps.max(1);
@@ -98,17 +98,62 @@ impl GpuTrainer {
         match case {
             0 => dispatch_linear(chunks.enc(), ctx, &acts.normed1, self.weights.layer(0, T_WQ), &acts.q, t, h, h),
             1 => dispatch_linear(chunks.enc(), ctx, &acts.normed1, self.weights.layer(0, T_WK), &acts.k, t, h, kv),
-            2 => dispatch_linear(chunks.enc(), ctx, &acts.normed2, self.weights.layer(0, T_W_GATE), &acts.gate, t, h, ffn),
+            2 => dispatch_linear(
+                chunks.enc(),
+                ctx,
+                &acts.normed2,
+                self.weights.layer(0, T_W_GATE),
+                &acts.gate,
+                t,
+                h,
+                ffn,
+            ),
             3 => dispatch_linear(chunks.enc(), ctx, &s.act, self.weights.layer(0, T_W_DOWN), &s.tmp_h, t, ffn, h),
             4 => dispatch_linear(chunks.enc(), ctx, &s.final_normed, self.weights.embed(), &s.logits, t, h, vocab),
-            5 => self.dispatch_linear_bwd_dw(chunks, ctx, &s.d_gate, &acts.normed2, self.grads.layer(0, T_W_GATE), t, h, ffn),
-            6 => self.dispatch_linear_bwd_dx(chunks, ctx, &s.d_gate, self.weights.layer(0, T_W_GATE), &s.d_a, t, h, ffn),
+            5 => self.dispatch_linear_bwd_dw(
+                chunks,
+                ctx,
+                &s.d_gate,
+                &acts.normed2,
+                self.grads.layer(0, T_W_GATE),
+                t,
+                h,
+                ffn,
+            ),
+            6 => {
+                self.dispatch_linear_bwd_dx(chunks, ctx, &s.d_gate, self.weights.layer(0, T_W_GATE), &s.d_a, t, h, ffn)
+            }
             7 => self.dispatch_attention_fwd(chunks, ctx, acts, band),
             8 => self.dispatch_attention_bwd(chunks, ctx, acts, band),
-            9 => self.dispatch_rmsnorm(chunks, ctx, &s.hidden, self.weights.layer(0, T_ATTN_GAIN), &acts.normed1, &acts.inv_rms1, h),
+            9 => self.dispatch_rmsnorm(
+                chunks,
+                ctx,
+                &s.hidden,
+                self.weights.layer(0, T_ATTN_GAIN),
+                &acts.normed1,
+                &acts.inv_rms1,
+                h,
+            ),
             10 => {
-                self.dispatch_rmsnorm_bwd_dx(chunks, ctx, &s.d_a, &acts.h_in, self.weights.layer(0, T_ATTN_GAIN), &acts.inv_rms1, &s.d_c, h);
-                self.dispatch_rmsnorm_bwd_dgain(chunks, ctx, &s.d_a, &acts.h_in, &acts.inv_rms1, self.grads.layer(0, T_ATTN_GAIN), h);
+                self.dispatch_rmsnorm_bwd_dx(
+                    chunks,
+                    ctx,
+                    &s.d_a,
+                    &acts.h_in,
+                    self.weights.layer(0, T_ATTN_GAIN),
+                    &acts.inv_rms1,
+                    &s.d_c,
+                    h,
+                );
+                self.dispatch_rmsnorm_bwd_dgain(
+                    chunks,
+                    ctx,
+                    &s.d_a,
+                    &acts.h_in,
+                    &acts.inv_rms1,
+                    self.grads.layer(0, T_ATTN_GAIN),
+                    h,
+                );
             }
             11 => self.dispatch_rope(chunks, ctx, &acts.q, c.num_heads, false),
             12 => dispatch_swiglu(chunks.enc(), ctx, &acts.gate, &acts.up, &s.act, t * ffn),
@@ -136,7 +181,7 @@ impl GpuTrainer {
         grad_clip: f32,
     ) -> Result<GpuStepReport, String> {
         let t = self.t_len;
-        if inputs.len() != targets.len() || inputs.is_empty() || inputs.len() % t != 0 {
+        if inputs.len() != targets.len() || inputs.is_empty() || !inputs.len().is_multiple_of(t) {
             return Err("batch shape does not match this trainer".to_string());
         }
         let batch_size = inputs.len() / t;
@@ -196,11 +241,8 @@ impl GpuTrainer {
         let loss = stats[0] / (batch_size * t) as f32;
         let sum_sq: f64 = stats[1..].iter().map(|&x| x as f64).sum();
         let grad_norm = (sum_sq.sqrt() as f32) * inv_batch;
-        let clip = if grad_norm > grad_clip && grad_norm.is_finite() && grad_norm > 0.0 {
-            grad_clip / grad_norm
-        } else {
-            1.0
-        };
+        let clip =
+            if grad_norm > grad_clip && grad_norm.is_finite() && grad_norm > 0.0 { grad_clip / grad_norm } else { 1.0 };
         self.step += 1;
         self.encode_adam(&mut chunks, ctx, lr, weight_decay, inv_batch * clip);
         chunks.flush();

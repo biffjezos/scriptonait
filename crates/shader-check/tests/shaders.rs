@@ -76,10 +76,8 @@ fn every_shader_referenced_by_the_backend_exists() {
     // Guards against a shader being renamed on disk but not in
     // context.rs's include_str! calls (which would fail the llm-gpu build,
     // but with a message about a missing file rather than a missing kernel).
-    let context_rs = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../llm-gpu/src/context.rs"),
-    )
-    .expect("llm-gpu/src/context.rs is readable");
+    let context_rs = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../llm-gpu/src/context.rs"))
+        .expect("llm-gpu/src/context.rs is readable");
 
     for path in shader_paths() {
         let name = path.file_name().unwrap().to_string_lossy().to_string();

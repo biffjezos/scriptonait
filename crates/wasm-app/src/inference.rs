@@ -11,7 +11,7 @@ use llm_core::generate::{SamplingConfig, StopReason};
 use llm_core::instruct;
 
 use crate::dto::{stop_reason_label, GenerationResult};
-use crate::{js_err, WasmLLM};
+use crate::WasmLLM;
 
 /// Give the host's event loop one turn before continuing.
 ///
@@ -130,11 +130,8 @@ impl WasmLLM {
         let core_loops = (core_loops > 0).then_some(core_loops as usize);
         if !prefer_gpu {
             let request = self.build_request(&prompt, &extra_context);
-            let sampling =
-                self.sampling_config(temperature, top_k, top_p, min_p, repetition_penalty, seed);
-            return self
-                .generate_on_cpu(&request, &sampling, max_tokens_override, core_loops, on_token)
-                .await;
+            let sampling = self.sampling_config(temperature, top_k, top_p, min_p, repetition_penalty, seed);
+            return self.generate_on_cpu(&request, &sampling, max_tokens_override, core_loops, on_token).await;
         }
 
         // Generation owns the GPU for as long as it runs, and it pulls
@@ -155,8 +152,21 @@ impl WasmLLM {
                 stop_reason: "busy".to_string(),
             };
         }
-        let result = self.generate_inner(prompt, extra_context, temperature, top_k, top_p, min_p,
-            repetition_penalty, seed, max_tokens_override, core_loops, on_token).await;
+        let result = self
+            .generate_inner(
+                prompt,
+                extra_context,
+                temperature,
+                top_k,
+                top_p,
+                min_p,
+                repetition_penalty,
+                seed,
+                max_tokens_override,
+                core_loops,
+                on_token,
+            )
+            .await;
         self.release();
         result
     }

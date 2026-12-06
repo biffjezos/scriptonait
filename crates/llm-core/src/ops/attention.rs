@@ -210,11 +210,7 @@ pub fn attention_bwd(
                 d_probs_row[j] = dot(d_out_t, v_s);
                 let p = probs_row[j];
                 if p != 0.0 {
-                    axpy(
-                        &mut dv[s * kvd + kvh * head_dim..s * kvd + kvh * head_dim + head_dim],
-                        d_out_t,
-                        p,
-                    );
+                    axpy(&mut dv[s * kvd + kvh * head_dim..s * kvd + kvh * head_dim + head_dim], d_out_t, p);
                 }
             }
 
@@ -229,11 +225,7 @@ pub fn attention_bwd(
                 let s = lo + j;
                 let k_s = &k[s * kvd + kvh * head_dim..s * kvd + kvh * head_dim + head_dim];
                 axpy(&mut dq[t * hd + h * head_dim..t * hd + h * head_dim + head_dim], k_s, d_score);
-                axpy(
-                    &mut dk[s * kvd + kvh * head_dim..s * kvd + kvh * head_dim + head_dim],
-                    q_t,
-                    d_score,
-                );
+                axpy(&mut dk[s * kvd + kvh * head_dim..s * kvd + kvh * head_dim + head_dim], q_t, d_score);
             }
         }
     }

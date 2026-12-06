@@ -55,10 +55,7 @@ impl GpuTrainer {
     /// the loss visibly jumps at every restart - which, now that the page
     /// saves and restores a model on its own, would happen on every
     /// visit.
-    pub async fn download_optimizer(
-        &self,
-        ctx: &GpuContext,
-    ) -> Result<(ModelWeights, ModelWeights, i32), String> {
+    pub async fn download_optimizer(&self, ctx: &GpuContext) -> Result<(ModelWeights, ModelWeights, i32), String> {
         let m = self.download_set(ctx, &self.m).await?;
         let v = self.download_set(ctx, &self.v).await?;
         Ok((m, v, self.step))
@@ -81,8 +78,7 @@ impl GpuTrainer {
 
     /// One `ParamSet` read back into a CPU-side `ModelWeights`.
     async fn download_set(&self, ctx: &GpuContext, set: &ParamSet) -> Result<ModelWeights, String> {
-        let requests: Vec<(&wgpu::Buffer, usize)> =
-            set.slots.iter().map(|slot| (&slot.buffer, slot.len)).collect();
+        let requests: Vec<(&wgpu::Buffer, usize)> = set.slots.iter().map(|slot| (&slot.buffer, slot.len)).collect();
         let flat = crate::buffers::read_f32_concat(&ctx.device, &ctx.queue, &requests).await?;
         let mut out = ModelWeights::zeros(&self.config);
         let mut at = 0usize;
@@ -144,11 +140,7 @@ impl GpuTrainer {
     ///
     /// Float rounding over this many accumulations lands around `1e-3`.
     /// Anything much larger means a kernel is wrong.
-    pub async fn debug_compare_forward(
-        &mut self,
-        ctx: &GpuContext,
-        tokens: &[u32],
-    ) -> Result<f32, String> {
+    pub async fn debug_compare_forward(&mut self, ctx: &GpuContext, tokens: &[u32]) -> Result<f32, String> {
         if tokens.len() != self.t_len {
             return Err(format!("compare needs exactly {} tokens", self.t_len));
         }
@@ -167,11 +159,7 @@ impl GpuTrainer {
 
         let weights = self.download_weights(ctx).await?;
         let (cpu_logits, _) = llm_core::model::forward(&weights, &self.config, tokens, &layout);
-        Ok(cpu_logits
-            .iter()
-            .zip(&gpu_logits)
-            .map(|(a, b)| (a - b).abs())
-            .fold(0.0f32, f32::max))
+        Ok(cpu_logits.iter().zip(&gpu_logits).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max))
     }
 
     /// The distillation kernel against the CPU: both models' logits for
@@ -208,31 +196,16 @@ impl GpuTrainer {
         chunks.flush();
 
         let vocab = self.config.vocab_size();
-        let student_logits =
-            crate::buffers::read_f32(&ctx.device, &ctx.queue, &self.scratch.logits, t * vocab).await?;
+        let student_logits = crate::buffers::read_f32(&ctx.device, &ctx.queue, &self.scratch.logits, t * vocab).await?;
         let teacher_logits =
-            crate::buffers::read_f32(&ctx.device, &ctx.queue, &teacher.model.scratch.logits, t * vocab)
-                .await?;
-        let gpu_grad =
-            crate::buffers::read_f32(&ctx.device, &ctx.queue, &self.scratch.d_logits, t * vocab).await?;
-        let gpu_rows =
-            crate::buffers::read_f32(&ctx.device, &ctx.queue, &self.scratch.loss_rows, t).await?;
+            crate::buffers::read_f32(&ctx.device, &ctx.queue, &teacher.model.scratch.logits, t * vocab).await?;
+        let gpu_grad = crate::buffers::read_f32(&ctx.device, &ctx.queue, &self.scratch.d_logits, t * vocab).await?;
+        let gpu_rows = crate::buffers::read_f32(&ctx.device, &ctx.queue, &self.scratch.loss_rows, t).await?;
 
-        let (cpu_loss, cpu_grad) = llm_core::ops::distill_loss(
-            &student_logits,
-            &teacher_logits,
-            targets,
-            t,
-            vocab,
-            alpha,
-            temperature,
-        );
+        let (cpu_loss, cpu_grad) =
+            llm_core::ops::distill_loss(&student_logits, &teacher_logits, targets, t, vocab, alpha, temperature);
         let gpu_loss = gpu_rows.iter().sum::<f32>() / t as f32;
-        let grad_diff = cpu_grad
-            .iter()
-            .zip(&gpu_grad)
-            .map(|(a, b)| (a - b).abs())
-            .fold(0.0f32, f32::max);
+        let grad_diff = cpu_grad.iter().zip(&gpu_grad).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
         Ok((grad_diff, (cpu_loss - gpu_loss).abs()))
     }
 
@@ -244,14 +217,9 @@ impl GpuTrainer {
     /// Training loss falls either way; if this one stops falling while
     /// training loss keeps going, the model has started learning the
     /// sample rather than the language.
-    pub async fn eval_loss(
-        &mut self,
-        ctx: &GpuContext,
-        inputs: &[u32],
-        targets: &[u32],
-    ) -> Result<f32, String> {
+    pub async fn eval_loss(&mut self, ctx: &GpuContext, inputs: &[u32], targets: &[u32]) -> Result<f32, String> {
         let t = self.t_len;
-        if inputs.len() != targets.len() || inputs.is_empty() || inputs.len() % t != 0 {
+        if inputs.len() != targets.len() || inputs.is_empty() || !inputs.len().is_multiple_of(t) {
             return Err("evaluation batch does not match this trainer's sequence length".to_string());
         }
         let batch_size = inputs.len() / t;

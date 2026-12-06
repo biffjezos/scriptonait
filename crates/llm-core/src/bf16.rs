@@ -33,10 +33,7 @@ mod tests {
         for value in [0.0f32, 1.0, -1.0, 0.5, -0.017, 3.4e30, -2.1e-30, f32::MIN_POSITIVE] {
             let back = from_bf16(to_bf16(value));
             let tolerance = value.abs() * 0.01 + 1e-38;
-            assert!(
-                (back - value).abs() <= tolerance,
-                "bf16 round trip of {value} gave {back}"
-            );
+            assert!((back - value).abs() <= tolerance, "bf16 round trip of {value} gave {back}");
         }
         assert!(from_bf16(to_bf16(f32::NAN)).is_nan());
         assert_eq!(from_bf16(to_bf16(f32::INFINITY)), f32::INFINITY);

@@ -48,7 +48,11 @@ impl Corpus {
     pub fn bytes_per_token(&self) -> f32 {
         let bytes: usize = self.cleaned_text.values().map(|t| t.len()).sum();
         let tokens = self.total_tokens();
-        if tokens == 0 { 0.0 } else { bytes as f32 / tokens as f32 }
+        if tokens == 0 {
+            0.0
+        } else {
+            bytes as f32 / tokens as f32
+        }
     }
 
     /// How many tokens of each kind of writing the corpus holds.
@@ -59,8 +63,7 @@ impl Corpus {
     pub fn mix(&self) -> Vec<(crate::mix::SourceKind, usize)> {
         let mut totals: Vec<(crate::mix::SourceKind, usize)> = Vec::new();
         for id in &self.order {
-            let (Some(text), Some(tokens)) = (self.cleaned_text.get(id), self.sources.get(id))
-            else {
+            let (Some(text), Some(tokens)) = (self.cleaned_text.get(id), self.sources.get(id)) else {
                 continue;
             };
             let kind = crate::mix::classify(text);
@@ -69,7 +72,7 @@ impl Corpus {
                 None => totals.push((kind, tokens.len())),
             }
         }
-        totals.sort_by(|a, b| b.1.cmp(&a.1));
+        totals.sort_by_key(|total| std::cmp::Reverse(total.1));
         totals
     }
 

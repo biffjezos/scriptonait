@@ -33,7 +33,7 @@ mod io;
 mod layout;
 mod profile;
 
-use llm_core::config::{LayerLayout, ModelConfig};
+use llm_core::config::ModelConfig;
 use llm_core::model::ModelWeights;
 use llm_core::ops;
 
@@ -130,12 +130,7 @@ impl GpuTrainer {
     /// Upload the weights and allocate every training buffer. `t_len` is
     /// the sequence length every step will use; the activation cache is
     /// sized for it once here rather than per step.
-    pub fn new(
-        ctx: &GpuContext,
-        config: &ModelConfig,
-        weights: &ModelWeights,
-        t_len: usize,
-    ) -> Result<Self, String> {
+    pub fn new(ctx: &GpuContext, config: &ModelConfig, weights: &ModelWeights, t_len: usize) -> Result<Self, String> {
         Self::build(ctx, config, weights, t_len, false)
     }
 
@@ -221,25 +216,13 @@ impl GpuTrainer {
         Ok(Self {
             config: *config,
             weights: ParamSet::from_weights(ctx, weights),
-            grads: if forward_only {
-                ParamSet::placeholder(ctx, config)
-            } else {
-                ParamSet::zeros(ctx, config, false)
-            },
+            grads: if forward_only { ParamSet::placeholder(ctx, config) } else { ParamSet::zeros(ctx, config, false) },
             // `download_optimizer` reads these back (for the checkpoint's
             // saved momentum) via `read_f32_concat`, which needs COPY_SRC
             // on every buffer it copies from — `grads` above is never
             // downloaded, so it stays write-only.
-            m: if forward_only {
-                ParamSet::placeholder(ctx, config)
-            } else {
-                ParamSet::zeros(ctx, config, true)
-            },
-            v: if forward_only {
-                ParamSet::placeholder(ctx, config)
-            } else {
-                ParamSet::zeros(ctx, config, true)
-            },
+            m: if forward_only { ParamSet::placeholder(ctx, config) } else { ParamSet::zeros(ctx, config, true) },
+            v: if forward_only { ParamSet::placeholder(ctx, config) } else { ParamSet::zeros(ctx, config, true) },
             acts,
             scratch,
             t_len,
@@ -277,12 +260,7 @@ impl GpuTrainer {
                 config.context_len, self.t_len
             ));
         }
-        if !(0.0..=1.0).contains(&alpha) {
-            return Err(format!("teacher weight {alpha} is outside 0 to 1"));
-        }
-        if !(temperature > 0.0) {
-            return Err(format!("temperature {temperature} must be above 0"));
-        }
+        llm_core::config::validate_distillation(alpha, temperature)?;
         let mut model = Self::build(ctx, config, weights, self.t_len, true)?;
         model.dispatches_per_submit = self.dispatches_per_submit;
         self.teacher = Some(Box::new(Teacher { model, alpha, temperature }));
@@ -319,11 +297,8 @@ impl GpuTrainer {
         let c = &self.config;
         let t = self.t_len;
         let band = ops::band_width(t, c.effective_window());
-        let per_layer = 6 * t * c.hidden_dim
-            + 2 * t
-            + 2 * t * c.kv_dim()
-            + c.num_heads * t * band
-            + 2 * t * c.ffn_dim();
+        let per_layer =
+            6 * t * c.hidden_dim + 2 * t + 2 * t * c.kv_dim() + c.num_heads * t * band + 2 * t * c.ffn_dim();
         let scratch = 8 * t * c.hidden_dim
             + 2 * t * c.vocab_size()
             + 2 * t * c.kv_dim()
@@ -359,7 +334,7 @@ impl GpuTrainer {
         core_loops: Option<usize>,
     ) -> Result<GpuStepReport, String> {
         let t = self.t_len;
-        if inputs.len() != targets.len() || inputs.is_empty() || inputs.len() % t != 0 {
+        if inputs.len() != targets.len() || inputs.is_empty() || !inputs.len().is_multiple_of(t) {
             return Err(format!(
                 "batch must be a whole number of {t}-token sequences, got {} inputs and {} targets",
                 inputs.len(),
@@ -435,11 +410,8 @@ impl GpuTrainer {
         // gradient, and both the averaging and the clip factor ride into
         // the Adam kernel as one multiplier.
         let grad_norm = norm_unscaled * inv_batch;
-        let clip = if grad_norm > grad_clip && grad_norm.is_finite() && grad_norm > 0.0 {
-            grad_clip / grad_norm
-        } else {
-            1.0
-        };
+        let clip =
+            if grad_norm > grad_clip && grad_norm.is_finite() && grad_norm > 0.0 { grad_clip / grad_norm } else { 1.0 };
 
         self.step += 1;
         self.encode_adam(&mut chunks, ctx, lr, weight_decay, inv_batch * clip);
@@ -467,12 +439,7 @@ impl GpuTrainer {
     /// This exists so the page can measure this machine — how much work
     /// per command buffer, how many sequences per batch it wants —
     /// instead of a constant chosen on somebody else's GPU.
-    pub async fn bench_step(
-        &mut self,
-        ctx: &GpuContext,
-        inputs: &[u32],
-        targets: &[u32],
-    ) -> Result<f64, String> {
+    pub async fn bench_step(&mut self, ctx: &GpuContext, inputs: &[u32], targets: &[u32]) -> Result<f64, String> {
         let before = self.step;
         let start = web_time::Instant::now();
         // grad_clip infinite: the clip factor stays 1.0, so the bench

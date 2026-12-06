@@ -91,12 +91,14 @@ pub fn plain_text(bytes: &[u8], content_type: &str, width: usize) -> Option<Stri
         return None;
     }
     let text = std::str::from_utf8(bytes).ok()?.replace("\r\n", "\n").replace('\r', "\n");
-    let lines: Vec<String> = text
-        .split('\n')
-        .flat_map(|line| wrap_line(line.trim_end_matches([' ', '\t']), width))
-        .collect();
+    let lines: Vec<String> =
+        text.split('\n').flat_map(|line| wrap_line(line.trim_end_matches([' ', '\t']), width)).collect();
     let out = lines.join("\n");
-    if out.trim().is_empty() { None } else { Some(out) }
+    if out.trim().is_empty() {
+        None
+    } else {
+        Some(out)
+    }
 }
 
 /// A kept document, prepared as plain text for `width`.
@@ -109,7 +111,8 @@ pub fn load_plain(dir: &Path, id: &str, width: usize) -> Result<String, String> 
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .ok_or_else(|| format!("document {id} is not on the server"))?;
-    let bytes = std::fs::read(library.join(format!("{id}.bin"))).map_err(|_| format!("document {id} is not on the server"))?;
+    let bytes =
+        std::fs::read(library.join(format!("{id}.bin"))).map_err(|_| format!("document {id} is not on the server"))?;
     plain_text(&bytes, &stored.content_type, width).ok_or_else(|| format!("document {id} is not plain text"))
 }
 
@@ -139,11 +142,17 @@ fn valid_id(id: &str) -> bool {
 fn is_private(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast()
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
                 || v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64
         }
         IpAddr::V6(v6) => {
-            v6.is_loopback() || v6.is_unspecified() || (v6.segments()[0] & 0xfe00) == 0xfc00
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
                 || (v6.segments()[0] & 0xffc0) == 0xfe80
                 || v6.to_ipv4_mapped().map(|v4| is_private(IpAddr::V4(v4))).unwrap_or(false)
         }
@@ -157,7 +166,8 @@ async fn check_target(url: &reqwest::Url) -> Result<(), String> {
     }
     let host = url.host_str().ok_or("the address has no host")?;
     let port = url.port_or_known_default().unwrap_or(443);
-    let addresses = tokio::net::lookup_host((host, port)).await.map_err(|e| format!("could not resolve {host}: {e}"))?;
+    let addresses =
+        tokio::net::lookup_host((host, port)).await.map_err(|e| format!("could not resolve {host}: {e}"))?;
     let mut any = false;
     for address in addresses {
         any = true;
@@ -165,7 +175,11 @@ async fn check_target(url: &reqwest::Url) -> Result<(), String> {
             return Err("that address is on a private network".to_string());
         }
     }
-    if any { Ok(()) } else { Err(format!("could not resolve {host}")) }
+    if any {
+        Ok(())
+    } else {
+        Err(format!("could not resolve {host}"))
+    }
 }
 
 pub async fn fetch(State(state): State<AppState>, Json(request): Json<FetchRequest>) -> Response {
@@ -238,7 +252,13 @@ pub async fn fetch(State(state): State<AppState>, Json(request): Json<FetchReque
     }
     if request.keep {
         if let Some(dir) = &dir {
-            let stored = Stored { id: id_for(&request.url), url: request.url.clone(), bytes: bytes.len(), content_type: content_type.clone(), plain: plain_text(&bytes, &content_type, 0).is_some() };
+            let stored = Stored {
+                id: id_for(&request.url),
+                url: request.url.clone(),
+                bytes: bytes.len(),
+                content_type: content_type.clone(),
+                plain: plain_text(&bytes, &content_type, 0).is_some(),
+            };
             if let Err(e) = write_document(dir, &stored, &bytes) {
                 return fail(StatusCode::INTERNAL_SERVER_ERROR, e);
             }
@@ -271,7 +291,8 @@ pub async fn list(State(state): State<AppState>) -> Response {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().map(|e| e == "json").unwrap_or(false) {
-                if let Some(stored) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Stored>(&b).ok()) {
+                if let Some(stored) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Stored>(&b).ok())
+                {
                     documents.push(stored);
                 }
             }
@@ -313,7 +334,18 @@ mod tests {
 
     #[test]
     fn private_addresses_are_refused() {
-        for ip in ["127.0.0.1", "10.1.2.3", "192.168.0.5", "172.16.9.9", "169.254.1.1", "100.64.0.1", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1"] {
+        for ip in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "192.168.0.5",
+            "172.16.9.9",
+            "169.254.1.1",
+            "100.64.0.1",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:10.0.0.1",
+        ] {
             assert!(is_private(ip.parse().unwrap()), "{ip}");
         }
         for ip in ["8.8.8.8", "151.101.1.1", "2606:4700::1111"] {

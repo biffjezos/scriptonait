@@ -42,8 +42,8 @@ pub const MAX_HEAD_DIM: usize = 256;
 /// `attention_decode.wgsl` needs no such array.
 pub fn supports(config: &ModelConfig) -> bool {
     config.head_dim() <= MAX_HEAD_DIM
-        && config.head_dim() % 2 == 0
-        && config.num_heads % config.num_kv_heads == 0
+        && config.head_dim().is_multiple_of(2)
+        && config.num_heads.is_multiple_of(config.num_kv_heads)
 }
 
 #[repr(C)]
@@ -73,7 +73,7 @@ pub(crate) struct P8 {
 }
 
 pub(crate) fn ceil_div(a: usize, b: usize) -> u32 {
-    ((a + b - 1) / b) as u32
+    a.div_ceil(b) as u32
 }
 
 pub(crate) fn dispatch(
@@ -84,15 +84,9 @@ pub(crate) fn dispatch(
     workgroups: (u32, u32, u32),
 ) {
     ctx.dispatch_count.set(ctx.dispatch_count.get() + 1);
-    let bind_group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: None,
-        layout: &kernel.layout,
-        entries,
-    });
-    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-        label: None,
-        timestamp_writes: None,
-    });
+    let bind_group =
+        ctx.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &kernel.layout, entries });
+    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: None, timestamp_writes: None });
     pass.set_pipeline(&kernel.pipeline);
     pass.set_bind_group(0, &bind_group, &[]);
     pass.dispatch_workgroups(workgroups.0.max(1), workgroups.1.max(1), workgroups.2.max(1));
@@ -109,11 +103,8 @@ pub(crate) fn dispatch_linear(
     in_dim: usize,
     out_dim: usize,
 ) {
-    let params = ctx.params.alloc(
-        &ctx.device,
-        &ctx.queue,
-        P4 { a: rows as u32, b: in_dim as u32, c: out_dim as u32, d: 0 },
-    );
+    let params =
+        ctx.params.alloc(&ctx.device, &ctx.queue, P4 { a: rows as u32, b: in_dim as u32, c: out_dim as u32, d: 0 });
     let entries = [
         wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
         wgpu::BindGroupEntry { binding: 1, resource: x.as_entire_binding() },
@@ -122,13 +113,7 @@ pub(crate) fn dispatch_linear(
     ];
     // One workgroup per 64x64 output tile: gid.x covers out_dim, gid.y
     // covers rows, matching shaders/linear.wgsl.
-    dispatch(
-        encoder,
-        ctx,
-        &ctx.pipelines.linear,
-        &entries,
-        (ceil_div(out_dim, 64), ceil_div(rows, 64), 1),
-    );
+    dispatch(encoder, ctx, &ctx.pipelines.linear, &entries, (ceil_div(out_dim, 64), ceil_div(rows, 64), 1));
 }
 
 pub(crate) fn dispatch_add_inplace(
@@ -266,12 +251,7 @@ fn dispatch_attention_decode(
     let params = ctx.params.alloc(
         &ctx.device,
         &ctx.queue,
-        P4 {
-            a: cached_len as u32,
-            b: heads as u32,
-            c: kv_heads as u32,
-            d: head_dim as u32,
-        },
+        P4 { a: cached_len as u32, b: heads as u32, c: kv_heads as u32, d: head_dim as u32 },
     );
     let entries = [
         wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
@@ -280,13 +260,7 @@ fn dispatch_attention_decode(
         wgpu::BindGroupEntry { binding: 3, resource: v_cache.as_entire_binding() },
         wgpu::BindGroupEntry { binding: 4, resource: out.as_entire_binding() },
     ];
-    dispatch(
-        encoder,
-        ctx,
-        &ctx.pipelines.attention_decode,
-        &entries,
-        (ceil_div(heads, 32), 1, 1),
-    );
+    dispatch(encoder, ctx, &ctx.pipelines.attention_decode, &entries, (ceil_div(heads, 32), 1, 1));
 }
 
 /// One *unique* weight set — `unique_layer_count()` of these exist, not
@@ -360,11 +334,7 @@ pub struct GpuModel {
 
 impl GpuModel {
     /// Upload the weights. Done once per model, not per generation.
-    pub fn upload(
-        ctx: &GpuContext,
-        weights: &ModelWeights,
-        config: &ModelConfig,
-    ) -> Result<Self, String> {
+    pub fn upload(ctx: &GpuContext, weights: &ModelWeights, config: &ModelConfig) -> Result<Self, String> {
         if !supports(config) {
             return Err(format!(
                 "this model's head dimension ({}) is past what the GPU decode kernel handles",
@@ -377,9 +347,8 @@ impl GpuModel {
         let kv_dim = config.kv_dim();
         let capacity = config.effective_window();
 
-        let store = |label: &str, data: &[f32]| {
-            buffers::upload_f32(&ctx.device, label, data, wgpu::BufferUsages::empty())
-        };
+        let store =
+            |label: &str, data: &[f32]| buffers::upload_f32(&ctx.device, label, data, wgpu::BufferUsages::empty());
 
         let layer_weights = weights
             .layers
@@ -506,8 +475,7 @@ impl GpuModel {
         ctx.params.reset();
         ctx.queue.write_buffer(&self.scratch.token, 0, bytemuck::cast_slice(&[token]));
 
-        let mut encoder =
-            ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let mut encoder = ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
 
         dispatch_gather(&mut encoder, ctx, &self.embed, &self.scratch.token, &self.scratch.hidden, hidden);
 
@@ -520,7 +488,15 @@ impl GpuModel {
             }
 
             // --- attention ---
-            dispatch_rmsnorm(&mut encoder, ctx, &self.scratch.hidden, &layer.attn_norm_gain, &self.scratch.normed, &self.scratch.inv_rms, hidden);
+            dispatch_rmsnorm(
+                &mut encoder,
+                ctx,
+                &self.scratch.hidden,
+                &layer.attn_norm_gain,
+                &self.scratch.normed,
+                &self.scratch.inv_rms,
+                hidden,
+            );
             dispatch_linear(&mut encoder, ctx, &self.scratch.normed, &layer.wq, &self.scratch.q, 1, hidden, hidden);
             dispatch_linear(&mut encoder, ctx, &self.scratch.normed, &layer.wk, &self.scratch.k, 1, hidden, kv_dim);
             dispatch_linear(&mut encoder, ctx, &self.scratch.normed, &layer.wv, &self.scratch.v, 1, hidden, kv_dim);
@@ -534,12 +510,31 @@ impl GpuModel {
             encoder.copy_buffer_to_buffer(&self.scratch.k, 0, &kv_cache.k_cache, offset, bytes);
             encoder.copy_buffer_to_buffer(&self.scratch.v, 0, &kv_cache.v_cache, offset, bytes);
 
-            dispatch_attention_decode(&mut encoder, ctx, &self.scratch.q, &kv_cache.k_cache, &kv_cache.v_cache, &self.scratch.attn, cached_len, heads, kv_heads, head_dim);
+            dispatch_attention_decode(
+                &mut encoder,
+                ctx,
+                &self.scratch.q,
+                &kv_cache.k_cache,
+                &kv_cache.v_cache,
+                &self.scratch.attn,
+                cached_len,
+                heads,
+                kv_heads,
+                head_dim,
+            );
             dispatch_linear(&mut encoder, ctx, &self.scratch.attn, &layer.wo, &self.scratch.proj, 1, hidden, hidden);
             dispatch_add_inplace(&mut encoder, ctx, &self.scratch.hidden, &self.scratch.proj, hidden);
 
             // --- MLP ---
-            dispatch_rmsnorm(&mut encoder, ctx, &self.scratch.hidden, &layer.mlp_norm_gain, &self.scratch.normed, &self.scratch.inv_rms, hidden);
+            dispatch_rmsnorm(
+                &mut encoder,
+                ctx,
+                &self.scratch.hidden,
+                &layer.mlp_norm_gain,
+                &self.scratch.normed,
+                &self.scratch.inv_rms,
+                hidden,
+            );
             dispatch_linear(&mut encoder, ctx, &self.scratch.normed, &layer.w_gate, &self.scratch.gate, 1, hidden, ffn);
             dispatch_linear(&mut encoder, ctx, &self.scratch.normed, &layer.w_up, &self.scratch.up, 1, hidden, ffn);
             dispatch_swiglu(&mut encoder, ctx, &self.scratch.gate, &self.scratch.up, &self.scratch.act, ffn);
@@ -547,7 +542,15 @@ impl GpuModel {
             dispatch_add_inplace(&mut encoder, ctx, &self.scratch.hidden, &self.scratch.proj, hidden);
         }
 
-        dispatch_rmsnorm(&mut encoder, ctx, &self.scratch.hidden, &self.final_norm_gain, &self.scratch.normed, &self.scratch.inv_rms, hidden);
+        dispatch_rmsnorm(
+            &mut encoder,
+            ctx,
+            &self.scratch.hidden,
+            &self.final_norm_gain,
+            &self.scratch.normed,
+            &self.scratch.inv_rms,
+            hidden,
+        );
         // Weight-tied output head.
         dispatch_linear(&mut encoder, ctx, &self.scratch.normed, &self.embed, &self.scratch.logits, 1, hidden, vocab);
         encoder.copy_buffer_to_buffer(&self.scratch.logits, 0, &self.scratch.logits_read, 0, (vocab * 4) as u64);
@@ -577,13 +580,8 @@ impl GpuModel {
         let (_, mut cpu_cache) = llm_core::model::prefill(weights, &self.config, prompt_tokens, &layout);
         self.seed_from_cpu_cache(ctx, &cpu_cache);
         let gpu_logits = self.decode_step(ctx, next_token).await?;
-        let cpu_logits =
-            llm_core::model::decode_step(weights, &self.config, &mut cpu_cache, next_token);
-        Ok(gpu_logits
-            .iter()
-            .zip(&cpu_logits)
-            .map(|(a, b)| (a - b).abs())
-            .fold(0.0f32, f32::max) as f64)
+        let cpu_logits = llm_core::model::decode_step(weights, &self.config, &mut cpu_cache, next_token);
+        Ok(gpu_logits.iter().zip(&cpu_logits).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max) as f64)
     }
 }
 
@@ -610,9 +608,7 @@ async fn read_back(ctx: &GpuContext, buffer: &wgpu::Buffer, len: usize) -> Resul
         .map_err(|_| "the readback was dropped before it completed".to_string())?
         .map_err(|e| format!("readback failed: {e}"))?;
 
-    let data = slice
-        .get_mapped_range()
-        .map_err(|e| format!("mapping the readback buffer failed: {e}"))?;
+    let data = slice.get_mapped_range().map_err(|e| format!("mapping the readback buffer failed: {e}"))?;
     let out: Vec<f32> = bytemuck::cast_slice(&data)[..len].to_vec();
     drop(data);
     buffer.unmap();

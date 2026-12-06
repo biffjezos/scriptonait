@@ -5,7 +5,7 @@
 use crate::context::GpuContext;
 use crate::model::{ceil_div, dispatch, RopeParams, P4, P8};
 
-use super::layout::{LayerActs, Scratch};
+use super::layout::LayerActs;
 use super::GpuTrainer;
 
 /// Must match `llm_core::model`'s RMS_EPS, which is private there.
@@ -103,24 +103,14 @@ impl GpuTrainer {
     /// adapters) — which fails validation rather than merely running slow.
     pub(super) fn stride_dispatch(&self, ctx: &GpuContext, len: usize) -> (u32, u32) {
         let wanted = ceil_div(len, 64);
-        let cap = ctx.max_workgroups_per_dimension.max(1).min(4096);
+        let cap = ctx.max_workgroups_per_dimension.clamp(1, 4096);
         let groups = wanted.min(cap).max(1);
         (groups, groups * 64)
     }
 
-    pub(super) fn dispatch_zero(
-        &self,
-        chunks: &mut Chunks,
-        ctx: &GpuContext,
-        buffer: &wgpu::Buffer,
-        len: usize,
-    ) {
+    pub(super) fn dispatch_zero(&self, chunks: &mut Chunks, ctx: &GpuContext, buffer: &wgpu::Buffer, len: usize) {
         let (groups, stride) = self.stride_dispatch(ctx, len);
-        let params = ctx.params.alloc(
-            &ctx.device,
-            &ctx.queue,
-            P4 { a: len as u32, b: stride, c: 0, d: 0 },
-        );
+        let params = ctx.params.alloc(&ctx.device, &ctx.queue, P4 { a: len as u32, b: stride, c: 0, d: 0 });
         let entries = [
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: buffer.as_entire_binding() },
@@ -143,11 +133,7 @@ impl GpuTrainer {
         square: bool,
     ) {
         let groups = REDUCE_GROUPS.min(len.div_ceil(256)).max(1) as u32;
-        let params = ctx.params.alloc(
-            &ctx.device,
-            &ctx.queue,
-            P4 { a: len as u32, b: 0, c: u32::from(square), d: 0 },
-        );
+        let params = ctx.params.alloc(&ctx.device, &ctx.queue, P4 { a: len as u32, b: 0, c: u32::from(square), d: 0 });
         let entries = [
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: src.as_entire_binding() },
@@ -155,11 +141,7 @@ impl GpuTrainer {
         ];
         dispatch(chunks.enc(), ctx, &ctx.pipelines.reduce, &entries, (groups, 1, 1));
 
-        let params = ctx.params.alloc(
-            &ctx.device,
-            &ctx.queue,
-            P4 { a: 0, b: groups, c: slot as u32, d: 0 },
-        );
+        let params = ctx.params.alloc(&ctx.device, &ctx.queue, P4 { a: 0, b: groups, c: slot as u32, d: 0 });
         let entries = [
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: self.scratch.partials.as_entire_binding() },
@@ -177,11 +159,7 @@ impl GpuTrainer {
         out: &wgpu::Buffer,
     ) {
         let h = self.config.hidden_dim;
-        let params = ctx.params.alloc(
-            &ctx.device,
-            &ctx.queue,
-            P4 { a: self.t_len as u32, b: h as u32, c: 0, d: 0 },
-        );
+        let params = ctx.params.alloc(&ctx.device, &ctx.queue, P4 { a: self.t_len as u32, b: h as u32, c: 0, d: 0 });
         let entries = [
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: table.as_entire_binding() },
@@ -207,11 +185,7 @@ impl GpuTrainer {
         groups: usize,
         hidden: usize,
     ) {
-        let params = ctx.params.alloc(
-            &ctx.device,
-            &ctx.queue,
-            P4 { a: groups as u32, b: hidden as u32, c: 0, d: 0 },
-        );
+        let params = ctx.params.alloc(&ctx.device, &ctx.queue, P4 { a: groups as u32, b: hidden as u32, c: 0, d: 0 });
         let entries = [
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: d_rows.as_entire_binding() },
@@ -283,13 +257,7 @@ impl GpuTrainer {
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: x.as_entire_binding() },
         ];
-        dispatch(
-            chunks.enc(),
-            ctx,
-            &ctx.pipelines.rope,
-            &entries,
-            (ceil_div(self.t_len, 8), ceil_div(heads, 8), 1),
-        );
+        dispatch(chunks.enc(), ctx, &ctx.pipelines.rope, &entries, (ceil_div(self.t_len, 8), ceil_div(heads, 8), 1));
     }
 
     pub(super) fn attention_params(&self, band: usize) -> P8 {
@@ -305,13 +273,7 @@ impl GpuTrainer {
         }
     }
 
-    pub(super) fn dispatch_attention_fwd(
-        &self,
-        chunks: &mut Chunks,
-        ctx: &GpuContext,
-        acts: &LayerActs,
-        band: usize,
-    ) {
+    pub(super) fn dispatch_attention_fwd(&self, chunks: &mut Chunks, ctx: &GpuContext, acts: &LayerActs, band: usize) {
         let params = ctx.params.alloc(&ctx.device, &ctx.queue, self.attention_params(band));
         let entries = [
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
@@ -334,13 +296,7 @@ impl GpuTrainer {
 
     /// The three attention-backward kernels, in the order they depend on
     /// each other: softmax backward first, then dQ and dK/dV from it.
-    pub(super) fn dispatch_attention_bwd(
-        &self,
-        chunks: &mut Chunks,
-        ctx: &GpuContext,
-        acts: &LayerActs,
-        band: usize,
-    ) {
+    pub(super) fn dispatch_attention_bwd(&self, chunks: &mut Chunks, ctx: &GpuContext, acts: &LayerActs, band: usize) {
         let s = &self.scratch;
         let heads = self.config.num_heads;
         let kv_heads = self.config.num_kv_heads;
@@ -368,13 +324,7 @@ impl GpuTrainer {
             wgpu::BindGroupEntry { binding: 2, resource: acts.k.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 3, resource: s.d_q.as_entire_binding() },
         ];
-        dispatch(
-            chunks.enc(),
-            ctx,
-            &ctx.pipelines.attention_bwd_dq,
-            &entries,
-            (self.t_len as u32, heads as u32, 1),
-        );
+        dispatch(chunks.enc(), ctx, &ctx.pipelines.attention_bwd_dq, &entries, (self.t_len as u32, heads as u32, 1));
 
         let params = ctx.params.alloc(&ctx.device, &ctx.queue, self.attention_params(band));
         let entries = [
@@ -407,11 +357,8 @@ impl GpuTrainer {
         in_dim: usize,
         out_dim: usize,
     ) {
-        let params = ctx.params.alloc(
-            &ctx.device,
-            &ctx.queue,
-            P4 { a: rows as u32, b: in_dim as u32, c: out_dim as u32, d: 0 },
-        );
+        let params =
+            ctx.params.alloc(&ctx.device, &ctx.queue, P4 { a: rows as u32, b: in_dim as u32, c: out_dim as u32, d: 0 });
         let entries = [
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: dy.as_entire_binding() },
@@ -441,11 +388,8 @@ impl GpuTrainer {
         in_dim: usize,
         out_dim: usize,
     ) {
-        let params = ctx.params.alloc(
-            &ctx.device,
-            &ctx.queue,
-            P4 { a: rows as u32, b: in_dim as u32, c: out_dim as u32, d: 0 },
-        );
+        let params =
+            ctx.params.alloc(&ctx.device, &ctx.queue, P4 { a: rows as u32, b: in_dim as u32, c: out_dim as u32, d: 0 });
         let entries = [
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: dy.as_entire_binding() },
@@ -495,11 +439,7 @@ impl GpuTrainer {
         dx: &wgpu::Buffer,
         dim: usize,
     ) {
-        let params = ctx.params.alloc(
-            &ctx.device,
-            &ctx.queue,
-            P4 { a: self.t_len as u32, b: dim as u32, c: 0, d: 0 },
-        );
+        let params = ctx.params.alloc(&ctx.device, &ctx.queue, P4 { a: self.t_len as u32, b: dim as u32, c: 0, d: 0 });
         let entries = [
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: dy.as_entire_binding() },
@@ -508,15 +448,10 @@ impl GpuTrainer {
             wgpu::BindGroupEntry { binding: 4, resource: inv_rms.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 5, resource: dx.as_entire_binding() },
         ];
-        dispatch(
-            chunks.enc(),
-            ctx,
-            &ctx.pipelines.rmsnorm_bwd_dx,
-            &entries,
-            (ceil_div(self.t_len, 64), 1, 1),
-        );
+        dispatch(chunks.enc(), ctx, &ctx.pipelines.rmsnorm_bwd_dx, &entries, (ceil_div(self.t_len, 64), 1, 1));
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn dispatch_rmsnorm_bwd_dgain(
         &self,
         chunks: &mut Chunks,
@@ -527,11 +462,7 @@ impl GpuTrainer {
         dgain: &wgpu::Buffer,
         dim: usize,
     ) {
-        let params = ctx.params.alloc(
-            &ctx.device,
-            &ctx.queue,
-            P4 { a: self.t_len as u32, b: dim as u32, c: 0, d: 0 },
-        );
+        let params = ctx.params.alloc(&ctx.device, &ctx.queue, P4 { a: self.t_len as u32, b: dim as u32, c: 0, d: 0 });
         let entries = [
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: dy.as_entire_binding() },
@@ -561,16 +492,7 @@ impl GpuTrainer {
             let params = ctx.params.alloc(
                 &ctx.device,
                 &ctx.queue,
-                AdamParams {
-                    len: slot.len as u32,
-                    lr,
-                    bias1,
-                    bias2,
-                    weight_decay: wd,
-                    grad_scale,
-                    stride,
-                    _p0: 0,
-                },
+                AdamParams { len: slot.len as u32, lr, bias1, bias2, weight_decay: wd, grad_scale, stride, _p0: 0 },
             );
             let entries = [
                 wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },

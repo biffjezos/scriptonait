@@ -212,39 +212,15 @@ impl GpuContext {
         let pipelines = Pipelines {
             linear: make_pipeline(&device, "linear", include_str!("shaders/linear.wgsl")),
             add_inplace: make_pipeline(&device, "add_inplace", include_str!("shaders/add_inplace.wgsl")),
-            embedding_gather: make_pipeline(
-                &device,
-                "embedding_gather",
-                include_str!("shaders/embedding_gather.wgsl"),
-            ),
+            embedding_gather: make_pipeline(&device, "embedding_gather", include_str!("shaders/embedding_gather.wgsl")),
             rmsnorm: make_pipeline(&device, "rmsnorm", include_str!("shaders/rmsnorm.wgsl")),
             rope: make_pipeline(&device, "rope", include_str!("shaders/rope.wgsl")),
-            attention_decode: make_pipeline(
-                &device,
-                "attention_decode",
-                include_str!("shaders/attention_decode.wgsl"),
-            ),
-            attention_fwd: make_pipeline(
-                &device,
-                "attention_fwd",
-                include_str!("shaders/attention_fwd.wgsl"),
-            ),
+            attention_decode: make_pipeline(&device, "attention_decode", include_str!("shaders/attention_decode.wgsl")),
+            attention_fwd: make_pipeline(&device, "attention_fwd", include_str!("shaders/attention_fwd.wgsl")),
             swiglu: make_pipeline(&device, "swiglu", include_str!("shaders/swiglu.wgsl")),
-            linear_bwd_dw: make_pipeline(
-                &device,
-                "linear_bwd_dw",
-                include_str!("shaders/linear_bwd_dw.wgsl"),
-            ),
-            linear_bwd_dx: make_pipeline(
-                &device,
-                "linear_bwd_dx",
-                include_str!("shaders/linear_bwd_dx.wgsl"),
-            ),
-            rmsnorm_bwd_dx: make_pipeline(
-                &device,
-                "rmsnorm_bwd_dx",
-                include_str!("shaders/rmsnorm_bwd_dx.wgsl"),
-            ),
+            linear_bwd_dw: make_pipeline(&device, "linear_bwd_dw", include_str!("shaders/linear_bwd_dw.wgsl")),
+            linear_bwd_dx: make_pipeline(&device, "linear_bwd_dx", include_str!("shaders/linear_bwd_dx.wgsl")),
+            rmsnorm_bwd_dx: make_pipeline(&device, "rmsnorm_bwd_dx", include_str!("shaders/rmsnorm_bwd_dx.wgsl")),
             rmsnorm_bwd_dgain: make_pipeline(
                 &device,
                 "rmsnorm_bwd_dgain",
@@ -256,11 +232,7 @@ impl GpuContext {
                 "attention_bwd_dscore",
                 include_str!("shaders/attention_bwd_dscore.wgsl"),
             ),
-            attention_bwd_dq: make_pipeline(
-                &device,
-                "attention_bwd_dq",
-                include_str!("shaders/attention_bwd_dq.wgsl"),
-            ),
+            attention_bwd_dq: make_pipeline(&device, "attention_bwd_dq", include_str!("shaders/attention_bwd_dq.wgsl")),
             attention_bwd_dkdv: make_pipeline(
                 &device,
                 "attention_bwd_dkdv",
@@ -271,24 +243,12 @@ impl GpuContext {
                 "embedding_scatter_add",
                 include_str!("shaders/embedding_scatter_add.wgsl"),
             ),
-            cross_entropy: make_pipeline(
-                &device,
-                "cross_entropy",
-                include_str!("shaders/cross_entropy.wgsl"),
-            ),
-            distill_loss: make_pipeline(
-                &device,
-                "distill_loss",
-                include_str!("shaders/distill_loss.wgsl"),
-            ),
+            cross_entropy: make_pipeline(&device, "cross_entropy", include_str!("shaders/cross_entropy.wgsl")),
+            distill_loss: make_pipeline(&device, "distill_loss", include_str!("shaders/distill_loss.wgsl")),
             adam_update: make_pipeline(&device, "adam_update", include_str!("shaders/adam_update.wgsl")),
             zero: make_pipeline(&device, "zero", include_str!("shaders/zero.wgsl")),
             reduce: make_pipeline(&device, "reduce", include_str!("shaders/reduce.wgsl")),
-            reduce_finish: make_pipeline(
-                &device,
-                "reduce_finish",
-                include_str!("shaders/reduce_finish.wgsl"),
-            ),
+            reduce_finish: make_pipeline(&device, "reduce_finish", include_str!("shaders/reduce_finish.wgsl")),
         };
 
         let info = adapter.get_info();
@@ -307,7 +267,7 @@ impl GpuContext {
             backend: format!("{:?}", info.backend),
             device_type: format!("{:?}", info.device_type),
             max_workgroups_per_dimension: limits.max_compute_workgroups_per_dimension,
-            max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size as u64,
+            max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size,
             max_buffer_size: limits.max_buffer_size,
             device,
             queue,

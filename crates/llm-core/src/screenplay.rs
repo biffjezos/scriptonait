@@ -123,7 +123,7 @@ fn strip_parenthetical(s: &str) -> &str {
 fn matches_slugline_prefix(upper: &str) -> Option<&'static str> {
     SLUGLINE_PREFIXES
         .iter()
-        .find(|p| upper.starts_with(**p) && upper[p.len()..].chars().next().map_or(true, |c| !c.is_ascii_alphanumeric()))
+        .find(|p| upper.starts_with(**p) && upper[p.len()..].chars().next().is_none_or(|c| !c.is_ascii_alphanumeric()))
         .copied()
 }
 
@@ -185,9 +185,8 @@ pub fn is_character_cue(line: &str) -> bool {
     if words.is_empty() || words.len() > 3 || words.iter().any(|w| looks_like_code_word(w)) {
         return false;
     }
-    let looks_like_shouting_caps = name_part
-        .chars()
-        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, ' ' | '.' | '\'' | '-'));
+    let looks_like_shouting_caps =
+        name_part.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, ' ' | '.' | '\'' | '-'));
     if !looks_like_shouting_caps || !name_part.chars().any(|c| c.is_ascii_alphabetic()) {
         return false;
     }

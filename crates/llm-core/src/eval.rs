@@ -35,10 +35,7 @@ use std::collections::HashSet;
 /// which is the only thing that makes the comparison mean anything.
 pub fn words(text: &str) -> Vec<String> {
     text.split_whitespace()
-        .map(|w| {
-            w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
-                .to_lowercase()
-        })
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase())
         .filter(|w| !w.is_empty())
         .collect()
 }
@@ -131,12 +128,7 @@ pub fn text_stats(text: &str, known: &HashSet<String>) -> TextStats {
     let mut repeats = 0usize;
     let mut grams = 0usize;
     for window in ws.windows(4) {
-        let gram = [
-            window[0].as_str(),
-            window[1].as_str(),
-            window[2].as_str(),
-            window[3].as_str(),
-        ];
+        let gram = [window[0].as_str(), window[1].as_str(), window[2].as_str(), window[3].as_str()];
         grams += 1;
         if !seen.insert(gram) {
             repeats += 1;

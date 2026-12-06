@@ -1,8 +1,8 @@
 //! Gradient clipping and the AdamW optimizer state.
 
-use crate::config::ModelConfig;
 #[cfg(test)]
 use crate::config::LayerSharing;
+use crate::config::ModelConfig;
 
 use super::{Gradients, ModelWeights};
 
@@ -79,9 +79,7 @@ impl AdamState {
         let m_tensors = self.m.tensors_mut().into_iter();
         let v_tensors = self.v.tensors_mut().into_iter();
 
-        for (idx, (((w, g), m), v)) in
-            w_tensors.zip(g_tensors).zip(m_tensors).zip(v_tensors).enumerate()
-        {
+        for (idx, (((w, g), m), v)) in w_tensors.zip(g_tensors).zip(m_tensors).zip(v_tensors).enumerate() {
             let wd = if self.decay.get(idx).copied().unwrap_or(true) { weight_decay } else { 0.0 };
             for i in 0..w.len() {
                 m[i] = beta1 * m[i] + (1.0 - beta1) * g[i];

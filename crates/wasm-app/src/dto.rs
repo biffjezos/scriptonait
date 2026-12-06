@@ -80,14 +80,9 @@ pub(crate) fn layer_sharing_to_raw(sharing: LayerSharing) -> (u32, u32, u32, u32
     match sharing {
         LayerSharing::Off => (0, 0, 0, 0, 0, 0),
         LayerSharing::UniformGroups { unique_layers } => (1, unique_layers as u32, 0, 0, 0, 0),
-        LayerSharing::RecurrentCore { prelude_layers, coda_layers, core_loop_min, core_loop_max } => (
-            2,
-            0,
-            prelude_layers as u32,
-            coda_layers as u32,
-            core_loop_min as u32,
-            core_loop_max as u32,
-        ),
+        LayerSharing::RecurrentCore { prelude_layers, coda_layers, core_loop_min, core_loop_max } => {
+            (2, 0, prelude_layers as u32, coda_layers as u32, core_loop_min as u32, core_loop_max as u32)
+        }
     }
 }
 

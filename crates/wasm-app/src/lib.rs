@@ -48,7 +48,6 @@ use wasm_bindgen::prelude::*;
 
 use llm_core::config::ModelConfig;
 use llm_core::corpus::Corpus;
-use llm_core::instruct;
 use llm_core::model::ModelWeights;
 use llm_core::rng::Rng;
 use llm_core::train::TrainConfig;
@@ -102,7 +101,6 @@ fn js_err(msg: impl std::fmt::Display) -> JsValue {
 /// benchmark replaces it with whatever this adapter is actually fastest
 /// at; it is a starting point, not a tuning.
 const DEFAULT_DISPATCHES_PER_SUBMIT: u32 = 32;
-
 
 struct Inner {
     /// True while an async GPU operation owns the training state.
@@ -246,9 +244,9 @@ pub fn describe_shape(
         (vocab_size as usize).clamp(llm_core::config::MIN_VOCAB_SIZE, llm_core::config::MAX_VOCAB_SIZE)
     } else if config.hidden_dim > 0
         && config.num_heads > 0
-        && config.hidden_dim % config.num_heads == 0
+        && config.hidden_dim.is_multiple_of(config.num_heads)
         && config.num_kv_heads > 0
-        && config.num_heads % config.num_kv_heads == 0
+        && config.num_heads.is_multiple_of(config.num_kv_heads)
     {
         config.auto_vocab_size(corpus_chars as usize)
     } else {
@@ -265,9 +263,9 @@ pub fn describe_shape(
         Err(err) => err.to_string(),
     };
     let divides = config.num_heads > 0
-        && config.hidden_dim % config.num_heads == 0
+        && config.hidden_dim.is_multiple_of(config.num_heads)
         && config.num_kv_heads > 0
-        && config.num_heads % config.num_kv_heads == 0;
+        && config.num_heads.is_multiple_of(config.num_kv_heads);
     let (params, training_bytes, inference_bytes, efficiency, head_dim, kv_dim, ffn_dim) =
         if divides && config.hidden_dim > 0 && config.context_len > 0 {
             (

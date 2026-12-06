@@ -58,8 +58,7 @@ impl SourceKind {
 /// narration. A page of philosophy is thick with them; a page of a novel
 /// is not. Crude, and deliberately so — the alternative is a word list
 /// the size of a dictionary.
-const ABSTRACT_SUFFIXES: &[&str] =
-    &["tion", "sion", "ment", "ness", "ity", "ism", "ence", "ance", "ophy", "ology"];
+const ABSTRACT_SUFFIXES: &[&str] = &["tion", "sion", "ment", "ness", "ity", "ism", "ence", "ance", "ophy", "ology"];
 
 /// Any of the quotation marks a book might use, straight or curly, plus
 /// the dash that opens dialogue in several European typographies.
@@ -146,10 +145,7 @@ mod tests {
 
     #[test]
     fn lyrics_are_recognized_by_short_lines() {
-        let text = repeat(
-            "I walked the road alone\nThe rain came down\nAnd I was gone\nBefore the morning\n\n",
-            8,
-        );
+        let text = repeat("I walked the road alone\nThe rain came down\nAnd I was gone\nBefore the morning\n\n", 8);
         assert_eq!(classify(&text), SourceKind::Verse);
     }
 

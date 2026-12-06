@@ -208,11 +208,7 @@ mod tests {
         let (dx, dw) = linear_bwd(dy, &x, &w, rows, in_dim, out_dim);
 
         let loss_of = |xx: &[f32], ww: &[f32]| {
-            linear_fwd(xx, ww, rows, in_dim, out_dim)
-                .iter()
-                .zip(&upstream)
-                .map(|(a, b)| a * b)
-                .sum::<f32>()
+            linear_fwd(xx, ww, rows, in_dim, out_dim).iter().zip(&upstream).map(|(a, b)| a * b).sum::<f32>()
         };
         let num_dx = numerical_grad(&x, |xx| loss_of(xx, &w), 1e-3);
         assert_close(&dx, &num_dx, 1e-3, "linear dx");

@@ -77,10 +77,8 @@ fn main() {
     };
     println!("GPU ready.");
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("failed to build the tokio runtime");
+    let runtime =
+        tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("failed to build the tokio runtime");
     runtime.block_on(serve(bind, port, token, gpu, data_dir, activity));
 }
 
@@ -93,9 +91,7 @@ async fn serve(
     activity: std::sync::Arc<activity::Activity>,
 ) {
     let state = AppState { gpu, token, data_dir, activity };
-    let app = routes::router(state)
-        .layer(CorsLayer::permissive())
-        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES));
+    let app = routes::router(state).layer(CorsLayer::permissive()).layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES));
     let addr = format!("{bind}:{port}");
     let listener = match tokio::net::TcpListener::bind(&addr).await {
         Ok(listener) => listener,

@@ -171,17 +171,8 @@ impl WasmLLM {
         let bytes_per_token = inner.corpus.bytes_per_token();
         let known = inner.corpus.word_vocabulary();
         let stats = llm_core::eval::text_stats(&text, &known);
-        let bits = if loss >= 0.0 {
-            llm_core::eval::bits_per_byte_from_ratio(loss, bytes_per_token)
-        } else {
-            0.0
-        };
-        let unknown = stats
-            .unknown_examples
-            .iter()
-            .map(|w| format!("{w:?}"))
-            .collect::<Vec<_>>()
-            .join(",");
+        let bits = if loss >= 0.0 { llm_core::eval::bits_per_byte_from_ratio(loss, bytes_per_token) } else { 0.0 };
+        let unknown = stats.unknown_examples.iter().map(|w| format!("{w:?}")).collect::<Vec<_>>().join(",");
         format!(
             "{{\"words\":{},\"knownWordRate\":{:.4},\"repeated4gramRate\":{:.4},\
              \"distinctWordRate\":{:.4},\"bitsPerByte\":{:.4},\"bytesPerToken\":{:.3},\

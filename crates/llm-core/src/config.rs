@@ -6,12 +6,12 @@
 //!   - byte-level tokenizer, vocab_size = 259 (256 bytes + PAD/BOS/EOS)
 //!   - one shared input embedding table, weight-tied with the output head
 //!   - per layer: RMSNorm -> RoPE causal (optionally sliding-window) self
-//!                attention -> residual
-//!                RMSNorm -> SwiGLU MLP -> residual
-//!                + a per-layer embedding (PLE) added into the residual
-//!                  stream, gathered by token id (Gemma-3n-style): a plain
-//!                  vector lookup with no matmul, so it costs no GPU
-//!                  compute time.
+//!     attention -> residual, then
+//!     RMSNorm -> SwiGLU MLP -> residual, plus
+//!     a per-layer embedding (PLE) added into the residual
+//!     stream, gathered by token id (Gemma-3n-style): a plain
+//!     vector lookup with no matmul, so it costs no GPU
+//!     compute time.
 //!   - final RMSNorm before the tied output projection
 //!
 //! The default vertical slice (byte-level tokens + sliding-window
@@ -120,12 +120,7 @@ pub enum LayerSharing {
     /// total depth, which is what every buffer in this app is sized to;
     /// a call that loops fewer than `core_loop_max` times just leaves the
     /// tail of that buffer unused.
-    RecurrentCore {
-        prelude_layers: usize,
-        coda_layers: usize,
-        core_loop_min: usize,
-        core_loop_max: usize,
-    },
+    RecurrentCore { prelude_layers: usize, coda_layers: usize, core_loop_min: usize, core_loop_max: usize },
 }
 
 impl Default for ModelConfig {
@@ -147,40 +142,60 @@ impl Default for ModelConfig {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConfigError {
-    HeadsMustDivideHidden { hidden_dim: usize, num_heads: usize },
-    KvHeadsMustDivideHeads { num_heads: usize, num_kv_heads: usize },
-    HeadDimMustBeEven { head_dim: usize },
-    TooSmall { field: &'static str, min: usize },
+    HeadsMustDivideHidden {
+        hidden_dim: usize,
+        num_heads: usize,
+    },
+    KvHeadsMustDivideHeads {
+        num_heads: usize,
+        num_kv_heads: usize,
+    },
+    HeadDimMustBeEven {
+        head_dim: usize,
+    },
+    TooSmall {
+        field: &'static str,
+        min: usize,
+    },
     /// The config's training memory can't fit in a 32-bit wasm heap. See
     /// `MAX_TRAINING_BYTES`.
-    TooLarge { training_bytes: usize, limit: usize },
+    TooLarge {
+        training_bytes: usize,
+        limit: usize,
+    },
     /// `unique_layers` doesn't evenly divide `num_layers` — some depth
     /// positions would have no well-defined group to share weights with.
-    UniqueLayersMustDivideNumLayers { num_layers: usize, unique_layers: usize },
+    UniqueLayersMustDivideNumLayers {
+        num_layers: usize,
+        unique_layers: usize,
+    },
     /// `RecurrentCore`'s `core_loop_min` is greater than its
     /// `core_loop_max` — an empty range with no valid loop count in it.
-    CoreLoopRangeInverted { core_loop_min: usize, core_loop_max: usize },
+    CoreLoopRangeInverted {
+        core_loop_min: usize,
+        core_loop_max: usize,
+    },
     /// `RecurrentCore`'s `prelude_layers + core_loop_max + coda_layers`
     /// doesn't equal `num_layers`, the maximum total depth every buffer
     /// in this app is sized to.
-    RecurrentCoreDepthMismatch { expected: usize, num_layers: usize },
+    RecurrentCoreDepthMismatch {
+        expected: usize,
+        num_layers: usize,
+    },
 }
 
 impl std::fmt::Display for ConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ConfigError::HeadsMustDivideHidden { hidden_dim, num_heads } => write!(
-                f,
-                "num_heads ({num_heads}) must evenly divide hidden_dim ({hidden_dim})"
-            ),
-            ConfigError::KvHeadsMustDivideHeads { num_heads, num_kv_heads } => write!(
-                f,
-                "num_kv_heads ({num_kv_heads}) must evenly divide num_heads ({num_heads})"
-            ),
-            ConfigError::HeadDimMustBeEven { head_dim } => write!(
-                f,
-                "hidden_dim / num_heads ({head_dim}) must be even (needed for RoPE pairing)"
-            ),
+            ConfigError::HeadsMustDivideHidden { hidden_dim, num_heads } => {
+                write!(f, "num_heads ({num_heads}) must evenly divide hidden_dim ({hidden_dim})")
+            }
+            ConfigError::KvHeadsMustDivideHeads { num_heads, num_kv_heads } => {
+                write!(f, "num_kv_heads ({num_kv_heads}) must evenly divide num_heads ({num_heads})")
+            }
+            ConfigError::HeadDimMustBeEven { head_dim } => {
+                write!(f, "hidden_dim / num_heads ({head_dim}) must be even (needed for RoPE pairing)")
+            }
             ConfigError::TooSmall { field, min } => {
                 write!(f, "{field} must be at least {min}")
             }
@@ -192,18 +207,15 @@ impl std::fmt::Display for ConfigError {
                 training_bytes / (1024 * 1024),
                 limit / (1024 * 1024),
             ),
-            ConfigError::UniqueLayersMustDivideNumLayers { num_layers, unique_layers } => write!(
-                f,
-                "unique_layers ({unique_layers}) must evenly divide num_layers ({num_layers})"
-            ),
-            ConfigError::CoreLoopRangeInverted { core_loop_min, core_loop_max } => write!(
-                f,
-                "core loop minimum ({core_loop_min}) must not exceed the maximum ({core_loop_max})"
-            ),
-            ConfigError::RecurrentCoreDepthMismatch { expected, num_layers } => write!(
-                f,
-                "layers ({num_layers}) must equal prelude + max core loops + coda ({expected})"
-            ),
+            ConfigError::UniqueLayersMustDivideNumLayers { num_layers, unique_layers } => {
+                write!(f, "unique_layers ({unique_layers}) must evenly divide num_layers ({num_layers})")
+            }
+            ConfigError::CoreLoopRangeInverted { core_loop_min, core_loop_max } => {
+                write!(f, "core loop minimum ({core_loop_min}) must not exceed the maximum ({core_loop_max})")
+            }
+            ConfigError::RecurrentCoreDepthMismatch { expected, num_layers } => {
+                write!(f, "layers ({num_layers}) must equal prelude + max core loops + coda ({expected})")
+            }
         }
     }
 }
@@ -270,6 +282,19 @@ impl LayerLayout {
     }
 }
 
+/// The distillation settings every trainer checks before accepting a
+/// teacher: the weight on the teacher is a share, and the softening
+/// temperature is positive (NaN fails both).
+pub fn validate_distillation(alpha: f32, temperature: f32) -> Result<(), String> {
+    if !(0.0..=1.0).contains(&alpha) {
+        return Err(format!("teacher weight {alpha} is outside 0 to 1"));
+    }
+    if temperature.is_nan() || temperature <= 0.0 {
+        return Err(format!("temperature {temperature} must be above 0"));
+    }
+    Ok(())
+}
+
 impl ModelConfig {
     /// This step's core loop count, sampled uniformly from
     /// `core_loop_min..=core_loop_max` — `None` (every depth position, as
@@ -305,20 +330,17 @@ impl ModelConfig {
             // so some byte would have no embedding row at all.
             return Err(ConfigError::TooSmall { field: "vocab_size", min: BASE_VOCAB_SIZE });
         }
-        if self.hidden_dim % self.num_heads != 0 {
-            return Err(ConfigError::HeadsMustDivideHidden {
-                hidden_dim: self.hidden_dim,
-                num_heads: self.num_heads,
-            });
+        if !self.hidden_dim.is_multiple_of(self.num_heads) {
+            return Err(ConfigError::HeadsMustDivideHidden { hidden_dim: self.hidden_dim, num_heads: self.num_heads });
         }
         let head_dim = self.hidden_dim / self.num_heads;
-        if head_dim % 2 != 0 {
+        if !head_dim.is_multiple_of(2) {
             return Err(ConfigError::HeadDimMustBeEven { head_dim });
         }
         if self.num_kv_heads == 0 {
             return Err(ConfigError::TooSmall { field: "num_kv_heads", min: 1 });
         }
-        if self.num_heads % self.num_kv_heads != 0 {
+        if !self.num_heads.is_multiple_of(self.num_kv_heads) {
             return Err(ConfigError::KvHeadsMustDivideHeads {
                 num_heads: self.num_heads,
                 num_kv_heads: self.num_kv_heads,
@@ -333,7 +355,7 @@ impl ModelConfig {
                 if unique_layers == 0 {
                     return Err(ConfigError::TooSmall { field: "unique_layers", min: 1 });
                 }
-                if self.num_layers % unique_layers != 0 {
+                if !self.num_layers.is_multiple_of(unique_layers) {
                     return Err(ConfigError::UniqueLayersMustDivideNumLayers {
                         num_layers: self.num_layers,
                         unique_layers,
@@ -349,10 +371,7 @@ impl ModelConfig {
                 }
                 let expected = prelude_layers + core_loop_max + coda_layers;
                 if expected != self.num_layers {
-                    return Err(ConfigError::RecurrentCoreDepthMismatch {
-                        expected,
-                        num_layers: self.num_layers,
-                    });
+                    return Err(ConfigError::RecurrentCoreDepthMismatch { expected, num_layers: self.num_layers });
                 }
             }
         }
@@ -391,9 +410,7 @@ impl ModelConfig {
         match self.layer_sharing {
             LayerSharing::Off => self.num_layers,
             LayerSharing::UniformGroups { unique_layers } => unique_layers,
-            LayerSharing::RecurrentCore { prelude_layers, coda_layers, .. } => {
-                prelude_layers + 1 + coda_layers
-            }
+            LayerSharing::RecurrentCore { prelude_layers, coda_layers, .. } => prelude_layers + 1 + coda_layers,
         }
     }
 
@@ -422,7 +439,7 @@ impl ModelConfig {
                 let loops = core_loops.unwrap_or(max).clamp(min, max);
                 let mut groups = Vec::with_capacity(prelude_layers + loops + coda_layers);
                 groups.extend(0..prelude_layers);
-                groups.extend(std::iter::repeat(prelude_layers).take(loops));
+                groups.extend(std::iter::repeat_n(prelude_layers, loops));
                 groups.extend((0..coda_layers).map(|i| prelude_layers + 1 + i));
                 groups
             }
@@ -476,8 +493,8 @@ impl ModelConfig {
         let kv = self.kv_dim();
 
         let embedding = v * h; // weight-tied with the output head, counted once
-        // One PLE table per layer, same shape as the input embedding -
-        // which is why it's off by default at a BPE-sized vocabulary.
+                               // One PLE table per layer, same shape as the input embedding -
+                               // which is why it's off by default at a BPE-sized vocabulary.
         let per_layer_ple = if self.use_ple { v * h } else { 0 };
         // Wq[h,h], Wo[h,h], and Wk/Wv[kv,h] - grouped-query attention
         // shrinks exactly those two.
@@ -515,8 +532,7 @@ impl ModelConfig {
         // gate and up (2 x [T,f]), the banded attention probabilities, and
         // the two per-row inv_rms vectors.
         let kv = self.kv_dim();
-        let per_layer =
-            6 * t * h + 2 * t * kv + 2 * t * f + self.num_heads * t * band + 2 * t;
+        let per_layer = 6 * t * h + 2 * t * kv + 2 * t * f + self.num_heads * t * band + 2 * t;
         // Plus the residual stream and final-norm cache, logits and
         // d_logits, and - generously - the handful of [T,h]/[T,f]
         // temporaries backward holds while walking one layer.
@@ -554,11 +570,11 @@ impl ModelConfig {
         // contraction dimension is walked in slabs and does not pay tile
         // padding, so only rows and columns count here.
         let shapes = [
-            (h, h, 2 * layers),     // Wq, Wo
-            (h, kv, 2 * layers),    // Wk, Wv
-            (h, ffn, 2 * layers),   // Wgate, Wup
-            (ffn, h, layers),       // Wdown
-            (h, v, 1),              // the tied output head
+            (h, h, 2 * layers),   // Wq, Wo
+            (h, kv, 2 * layers),  // Wk, Wv
+            (h, ffn, 2 * layers), // Wgate, Wup
+            (ffn, h, layers),     // Wdown
+            (h, v, 1),            // the tied output head
         ];
         let mut needed = 0.0f64;
         let mut dispatched = 0.0f64;
@@ -566,7 +582,11 @@ impl ModelConfig {
             needed += (t * k * n * times) as f64;
             dispatched += (tiles(t) * k * tiles(n) * times) as f64;
         }
-        if needed == 0.0 { 1.0 } else { dispatched / needed }
+        if needed == 0.0 {
+            1.0
+        } else {
+            dispatched / needed
+        }
     }
 
     pub fn memory_bytes(&self, training: bool) -> usize {
@@ -585,8 +605,10 @@ impl ModelConfig {
 mod tests {
     #[test]
     fn auto_vocab_follows_the_corpus_and_the_models_size() {
-        let small = ModelConfig { hidden_dim: 384, num_layers: 6, num_heads: 6, num_kv_heads: 2, ..ModelConfig::default() };
-        let large = ModelConfig { hidden_dim: 768, num_layers: 10, num_heads: 12, num_kv_heads: 4, ..ModelConfig::default() };
+        let small =
+            ModelConfig { hidden_dim: 384, num_layers: 6, num_heads: 6, num_kv_heads: 2, ..ModelConfig::default() };
+        let large =
+            ModelConfig { hidden_dim: 768, num_layers: 10, num_heads: 12, num_kv_heads: 4, ..ModelConfig::default() };
         let chars = 250_000_000;
         let (s, l) = (small.auto_vocab_size(chars), large.auto_vocab_size(chars));
         assert!(s < l, "a small model gets fewer rows: {s} vs {l}");
@@ -604,8 +626,13 @@ mod tests {
     #[test]
     fn a_shape_on_the_tile_grid_wastes_nothing_on_its_own_dimensions() {
         let c = ModelConfig {
-            num_layers: 8, hidden_dim: 384, num_heads: 6, num_kv_heads: 2,
-            context_len: 256, local_window: 256, vocab_size: 8192,
+            num_layers: 8,
+            hidden_dim: 384,
+            num_heads: 6,
+            num_kv_heads: 2,
+            context_len: 256,
+            local_window: 256,
+            vocab_size: 8192,
             ..Default::default()
         };
         // 384, 256, 128 and 8192 are all multiples of 64; only the ffn
@@ -616,14 +643,17 @@ mod tests {
     #[test]
     fn being_off_the_grid_on_both_dimensions_multiplies() {
         let both = ModelConfig {
-            num_layers: 12, hidden_dim: 516, num_heads: 6, num_kv_heads: 2,
-            context_len: 516, local_window: 256, vocab_size: 8192,
+            num_layers: 12,
+            hidden_dim: 516,
+            num_heads: 6,
+            num_kv_heads: 2,
+            context_len: 516,
+            local_window: 256,
+            vocab_size: 8192,
             ..Default::default()
         };
         let one = ModelConfig { context_len: 512, ..both };
-        let neither = ModelConfig {
-            hidden_dim: 512, num_heads: 8, context_len: 512, ..both
-        };
+        let neither = ModelConfig { hidden_dim: 512, num_heads: 8, context_len: 512, ..both };
         assert!(both.tile_efficiency() > 1.15, "{}", both.tile_efficiency());
         assert!(one.tile_efficiency() < both.tile_efficiency());
         assert!(neither.tile_efficiency() < 1.02, "{}", neither.tile_efficiency());
@@ -660,7 +690,8 @@ mod tests {
     fn per_layer_embeddings_dominate_at_a_bpe_vocabulary() {
         // The reason use_ple defaults to false now: one PLE table per
         // layer is the size of the whole input embedding.
-        let off = ModelConfig { hidden_dim: 256, num_heads: 8, num_kv_heads: 8, vocab_size: 8192, ..Default::default() };
+        let off =
+            ModelConfig { hidden_dim: 256, num_heads: 8, num_kv_heads: 8, vocab_size: 8192, ..Default::default() };
         let on = ModelConfig { use_ple: true, ..off };
         assert!(on.param_count() > 2 * off.param_count());
     }
@@ -688,10 +719,7 @@ mod tests {
     #[test]
     fn sharing_layers_shrinks_the_parameter_count_without_changing_depth() {
         let dense = ModelConfig { num_layers: 8, ..Default::default() };
-        let shared = ModelConfig {
-            layer_sharing: LayerSharing::UniformGroups { unique_layers: 2 },
-            ..dense
-        };
+        let shared = ModelConfig { layer_sharing: LayerSharing::UniformGroups { unique_layers: 2 }, ..dense };
         assert!(shared.param_count() < dense.param_count());
         // Sharing trades parameters for repetition, not depth: both still
         // run every one of the 8 depth positions' own activations.
@@ -796,7 +824,15 @@ mod tests {
         // 1024 nodes, 16 heads, full 4096-token attention. Its activation
         // cache alone is ~20 GB, which used to be reported to the user as
         // "3.1 GB while training" and then simply killed the tab.
-        let cfg = ModelConfig { num_layers: 16, hidden_dim: 1024, num_heads: 16, num_kv_heads: 16, context_len: 4096, local_window: 4096, ..Default::default() };
+        let cfg = ModelConfig {
+            num_layers: 16,
+            hidden_dim: 1024,
+            num_heads: 16,
+            num_kv_heads: 16,
+            context_len: 4096,
+            local_window: 4096,
+            ..Default::default()
+        };
         assert!(matches!(cfg.validate(), Err(ConfigError::TooLarge { .. })));
         assert!(ModelConfig::default().validate().is_ok());
     }
@@ -833,7 +869,15 @@ mod tests {
 
     #[test]
     fn small_config_stays_under_a_few_tens_of_mb() {
-        let cfg = ModelConfig { num_layers: 4, hidden_dim: 128, num_heads: 4, num_kv_heads: 4, context_len: 256, local_window: 256, ..Default::default() };
+        let cfg = ModelConfig {
+            num_layers: 4,
+            hidden_dim: 128,
+            num_heads: 4,
+            num_kv_heads: 4,
+            context_len: 256,
+            local_window: 256,
+            ..Default::default()
+        };
         // Byte-level vocab keeps embedding/PLE tables tiny (tens of KB
         // each); the attention/MLP matrices dominate the weights, and the
         // per-step activation cache is the same order again at this

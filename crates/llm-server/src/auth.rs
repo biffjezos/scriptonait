@@ -10,11 +10,7 @@ use axum::response::Response;
 
 use crate::state::AppState;
 
-pub async fn require_token(
-    State(state): State<AppState>,
-    req: Request,
-    next: Next,
-) -> Result<Response, StatusCode> {
+pub async fn require_token(State(state): State<AppState>, req: Request, next: Next) -> Result<Response, StatusCode> {
     let Some(expected) = &state.token else {
         return Ok(next.run(req).await);
     };

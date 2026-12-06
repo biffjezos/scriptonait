@@ -80,12 +80,7 @@ pub struct Request {
 impl Request {
     /// A prompt taken as written: it is the subject, nothing else is set.
     pub fn plain(subject: &str) -> Request {
-        Request {
-            form: Form::Unspecified,
-            target_words: None,
-            subject: subject.trim().to_string(),
-            reference: None,
-        }
+        Request { form: Form::Unspecified, target_words: None, subject: subject.trim().to_string(), reference: None }
     }
 
     /// The canonical instruction line — exactly what goes between the

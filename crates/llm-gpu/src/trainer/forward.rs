@@ -49,16 +49,7 @@ impl GpuTrainer {
             self.dispatch_rope(chunks, ctx, &acts.q, c.num_heads, false);
             self.dispatch_rope(chunks, ctx, &acts.k, c.num_kv_heads, false);
             self.dispatch_attention_fwd(chunks, ctx, acts, band);
-            dispatch_linear(
-                chunks.enc(),
-                ctx,
-                &acts.concat,
-                self.weights.layer(g, T_WO),
-                &self.scratch.tmp_h,
-                t,
-                h,
-                h,
-            );
+            dispatch_linear(chunks.enc(), ctx, &acts.concat, self.weights.layer(g, T_WO), &self.scratch.tmp_h, t, h, h);
             dispatch_add_inplace(chunks.enc(), ctx, &self.scratch.hidden, &self.scratch.tmp_h, t * h);
             chunks.copy(&self.scratch.hidden, &acts.h_after_attn, t * h);
 
@@ -156,12 +147,7 @@ impl GpuTrainer {
         let params = ctx.params.alloc(
             &ctx.device,
             &ctx.queue,
-            P4 {
-                a: t as u32,
-                b: self.config.vocab_size() as u32,
-                c: alpha.to_bits(),
-                d: temperature.to_bits(),
-            },
+            P4 { a: t as u32, b: self.config.vocab_size() as u32, c: alpha.to_bits(), d: temperature.to_bits() },
         );
         let entries = [
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },

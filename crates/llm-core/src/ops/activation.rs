@@ -113,9 +113,7 @@ mod tests {
         let upstream = seeded_vec(32, n);
 
         let (dgate, dup) = swiglu_bwd(&upstream, &gate, &up);
-        let loss_of = |g: &[f32], u: &[f32]| {
-            swiglu_fwd(g, u).iter().zip(&upstream).map(|(a, b)| a * b).sum::<f32>()
-        };
+        let loss_of = |g: &[f32], u: &[f32]| swiglu_fwd(g, u).iter().zip(&upstream).map(|(a, b)| a * b).sum::<f32>();
         let num_dgate = numerical_grad(&gate, |g| loss_of(g, &up), 1e-3);
         assert_close(&dgate, &num_dgate, 1e-3, "swiglu dgate");
         let num_dup = numerical_grad(&up, |u| loss_of(&gate, u), 1e-3);

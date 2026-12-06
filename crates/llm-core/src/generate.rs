@@ -324,28 +324,15 @@ pub fn generate(
         ..SamplingConfig::default()
     };
     let prompt_tokens = tokenizer.encode(prompt);
-    let (continuation, _) = generate_stream(
-        weights,
-        config,
-        tokenizer,
-        &prompt_tokens,
-        max_new_tokens,
-        &sampling,
-        None,
-        &mut |_, _| true,
-    );
+    let (continuation, _) =
+        generate_stream(weights, config, tokenizer, &prompt_tokens, max_new_tokens, &sampling, None, &mut |_, _| true);
     format!("{prompt}{continuation}")
 }
 
 /// Samples a token id from one row of logits under `sampling`.
 /// `recent` is the recent token history the repetition penalty applies
 /// to; pass an empty slice to skip it.
-pub fn sample_with(
-    logits: &[f32],
-    sampling: &SamplingConfig,
-    recent: &[u32],
-    rng: &mut Rng,
-) -> u32 {
+pub fn sample_with(logits: &[f32], sampling: &SamplingConfig, recent: &[u32], rng: &mut Rng) -> u32 {
     let mut work: Vec<f32> = logits.to_vec();
 
     if let Some(allowed) = sampling.allowed.as_deref() {
@@ -380,9 +367,7 @@ pub fn sample_with(
     // once top-k/top-p are applied, but the full sort keeps this simple
     // and it's a rounding error next to a forward pass.
     let mut order: Vec<usize> = (0..work.len()).collect();
-    order.sort_unstable_by(|&a, &b| {
-        work[b].partial_cmp(&work[a]).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b))
-    });
+    order.sort_unstable_by(|&a, &b| work[b].partial_cmp(&work[a]).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b)));
     if sampling.top_k > 0 {
         order.truncate(sampling.top_k);
     }
@@ -455,7 +440,15 @@ mod tests {
     use super::*;
 
     fn tiny_config() -> ModelConfig {
-        ModelConfig { num_layers: 1, hidden_dim: 8, num_heads: 2, num_kv_heads: 2, context_len: 16, local_window: 16, ..Default::default() }
+        ModelConfig {
+            num_layers: 1,
+            hidden_dim: 8,
+            num_heads: 2,
+            num_kv_heads: 2,
+            context_len: 16,
+            local_window: 16,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -537,8 +530,7 @@ mod tests {
             let cached = generator.next_logits().to_vec();
             let (full, _) = model::forward(&weights, &config, &all, &layout);
             let expected = &full[(all.len() - 1) * vocab..all.len() * vocab];
-            let worst =
-                cached.iter().zip(expected).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+            let worst = cached.iter().zip(expected).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
             assert!(worst < 2e-3, "cached logits drifted by {worst} at length {}", all.len());
             generator.advance(token);
             all.push(token);
@@ -571,7 +563,8 @@ mod tests {
         // Logit 3 is best, 1 second; with top_k = 2 nothing else can
         // ever be sampled, whatever the seed.
         let logits = vec![0.0, 5.0, 0.0, 9.0, 0.0];
-        let cfg = SamplingConfig { temperature: 5.0, top_k: 2, top_p: 1.0, repetition_penalty: 1.0, ..Default::default() };
+        let cfg =
+            SamplingConfig { temperature: 5.0, top_k: 2, top_p: 1.0, repetition_penalty: 1.0, ..Default::default() };
         for seed in 0..50 {
             let mut rng = Rng::seed_from_u64(seed);
             let picked = sample_with(&logits, &cfg, &[], &mut rng);
@@ -584,7 +577,8 @@ mod tests {
         // One token holds ~all the mass, so any top_p below that must
         // collapse to it.
         let logits = vec![20.0, 0.0, 0.0, 0.0];
-        let cfg = SamplingConfig { temperature: 1.0, top_k: 0, top_p: 0.9, repetition_penalty: 1.0, ..Default::default() };
+        let cfg =
+            SamplingConfig { temperature: 1.0, top_k: 0, top_p: 0.9, repetition_penalty: 1.0, ..Default::default() };
         for seed in 0..20 {
             let mut rng = Rng::seed_from_u64(seed);
             assert_eq!(sample_with(&logits, &cfg, &[], &mut rng), 0);

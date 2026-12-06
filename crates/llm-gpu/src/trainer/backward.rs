@@ -34,15 +34,7 @@ impl GpuTrainer {
         // both this contribution and the input-gather one at the end.
         self.dispatch_linear_bwd_dw(chunks, ctx, &s.d_logits, &s.final_normed, self.grads.embed(), t, h, vocab);
         self.dispatch_linear_bwd_dx(chunks, ctx, &s.d_logits, self.weights.embed(), &s.d_a, t, h, vocab);
-        self.dispatch_rmsnorm_bwd_dgain(
-            chunks,
-            ctx,
-            &s.d_a,
-            &s.h_final,
-            &s.final_inv_rms,
-            self.grads.final_gain(c),
-            h,
-        );
+        self.dispatch_rmsnorm_bwd_dgain(chunks, ctx, &s.d_a, &s.h_final, &s.final_inv_rms, self.grads.final_gain(c), h);
         self.dispatch_rmsnorm_bwd_dx(
             chunks,
             ctx,
@@ -75,26 +67,8 @@ impl GpuTrainer {
             // the Mixture-of-Experts seam, and `layout.rs`'s note on
             // `TENSORS_PER_LAYER`)
             dispatch_swiglu(chunks.enc(), ctx, &acts.gate, &acts.up, &s.act, t * ffn);
-            self.dispatch_linear_bwd_dw(
-                chunks,
-                ctx,
-                &s.d_hidden,
-                &s.act,
-                self.grads.layer(g, T_W_DOWN),
-                t,
-                ffn,
-                h,
-            );
-            self.dispatch_linear_bwd_dx(
-                chunks,
-                ctx,
-                &s.d_hidden,
-                self.weights.layer(g, T_W_DOWN),
-                &s.d_act,
-                t,
-                ffn,
-                h,
-            );
+            self.dispatch_linear_bwd_dw(chunks, ctx, &s.d_hidden, &s.act, self.grads.layer(g, T_W_DOWN), t, ffn, h);
+            self.dispatch_linear_bwd_dx(chunks, ctx, &s.d_hidden, self.weights.layer(g, T_W_DOWN), &s.d_act, t, ffn, h);
             self.dispatch_swiglu_bwd(chunks, ctx, &s.d_act, &acts.gate, &acts.up, t * ffn);
             self.dispatch_linear_bwd_dw(
                 chunks,
@@ -106,36 +80,9 @@ impl GpuTrainer {
                 h,
                 ffn,
             );
-            self.dispatch_linear_bwd_dw(
-                chunks,
-                ctx,
-                &s.d_up,
-                &acts.normed2,
-                self.grads.layer(g, T_W_UP),
-                t,
-                h,
-                ffn,
-            );
-            self.dispatch_linear_bwd_dx(
-                chunks,
-                ctx,
-                &s.d_gate,
-                self.weights.layer(g, T_W_GATE),
-                &s.d_a,
-                t,
-                h,
-                ffn,
-            );
-            self.dispatch_linear_bwd_dx(
-                chunks,
-                ctx,
-                &s.d_up,
-                self.weights.layer(g, T_W_UP),
-                &s.d_b,
-                t,
-                h,
-                ffn,
-            );
+            self.dispatch_linear_bwd_dw(chunks, ctx, &s.d_up, &acts.normed2, self.grads.layer(g, T_W_UP), t, h, ffn);
+            self.dispatch_linear_bwd_dx(chunks, ctx, &s.d_gate, self.weights.layer(g, T_W_GATE), &s.d_a, t, h, ffn);
+            self.dispatch_linear_bwd_dx(chunks, ctx, &s.d_up, self.weights.layer(g, T_W_UP), &s.d_b, t, h, ffn);
             dispatch_add_inplace(chunks.enc(), ctx, &s.d_a, &s.d_b, t * h);
 
             self.dispatch_rmsnorm_bwd_dgain(
@@ -162,26 +109,8 @@ impl GpuTrainer {
             dispatch_add_inplace(chunks.enc(), ctx, &s.d_hidden, &s.d_c, t * h);
 
             // --- Attention branch ---
-            self.dispatch_linear_bwd_dw(
-                chunks,
-                ctx,
-                &s.d_hidden,
-                &acts.concat,
-                self.grads.layer(g, T_WO),
-                t,
-                h,
-                h,
-            );
-            self.dispatch_linear_bwd_dx(
-                chunks,
-                ctx,
-                &s.d_hidden,
-                self.weights.layer(g, T_WO),
-                &s.d_a,
-                t,
-                h,
-                h,
-            );
+            self.dispatch_linear_bwd_dw(chunks, ctx, &s.d_hidden, &acts.concat, self.grads.layer(g, T_WO), t, h, h);
+            self.dispatch_linear_bwd_dx(chunks, ctx, &s.d_hidden, self.weights.layer(g, T_WO), &s.d_a, t, h, h);
             self.dispatch_attention_bwd(chunks, ctx, acts, band);
             self.dispatch_rope(chunks, ctx, &s.d_q, c.num_heads, true);
             self.dispatch_rope(chunks, ctx, &s.d_k, c.num_kv_heads, true);

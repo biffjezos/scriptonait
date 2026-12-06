@@ -340,12 +340,8 @@ mod tests {
         };
         let weights = ModelWeights::init(&config, 3);
         let t = Tokenizer::byte_level();
-        let request = Request {
-            form: Form::Novel,
-            target_words: Some(20),
-            subject: "space".to_string(),
-            reference: None,
-        };
+        let request =
+            Request { form: Form::Novel, target_words: Some(20), subject: "space".to_string(), reference: None };
         let response = generate_response(
             &weights,
             &config,
@@ -356,11 +352,7 @@ mod tests {
             None,
             &mut |_, _| true,
         );
-        assert!(
-            response.word_count <= 20 * 7 / 5 + 2,
-            "overshot the hard ceiling: {} words",
-            response.word_count
-        );
+        assert!(response.word_count <= 20 * 7 / 5 + 2, "overshot the hard ceiling: {} words", response.word_count);
     }
 
     #[test]
@@ -378,12 +370,8 @@ mod tests {
         let t = Tokenizer::byte_level();
         // A word target of 500 would normally budget hundreds of tokens;
         // the override must win regardless.
-        let request = Request {
-            form: Form::Novel,
-            target_words: Some(500),
-            subject: "space".to_string(),
-            reference: None,
-        };
+        let request =
+            Request { form: Form::Novel, target_words: Some(500), subject: "space".to_string(), reference: None };
         // Count callback invocations directly rather than trusting
         // `tokens_generated` (re-derived by re-encoding the decoded
         // text): an untrained, randomly-initialized model's raw byte
@@ -458,12 +446,8 @@ mod tests {
         };
         let weights = ModelWeights::init(&config, 3);
         let t = Tokenizer::byte_level();
-        let request = Request {
-            form: Form::Novel,
-            target_words: Some(20),
-            subject: "space".to_string(),
-            reference: None,
-        };
+        let request =
+            Request { form: Form::Novel, target_words: Some(20), subject: "space".to_string(), reference: None };
         let sampling = SamplingConfig { seed: 1, ..Default::default() };
 
         let mut expected_pieces = Vec::new();
@@ -509,8 +493,7 @@ mod tests {
         let weights = ModelWeights::init(&config, 2);
         let request = Request { form: Form::Novel, target_words: Some(500), subject: "rain".into(), reference: None };
         let t = Tokenizer::byte_level();
-        let mut session =
-            ResponseSession::new(&weights, &config, &t, &request, SamplingConfig::default(), None, None);
+        let mut session = ResponseSession::new(&weights, &config, &t, &request, SamplingConfig::default(), None, None);
         let mut pieces = 0;
         loop {
             let (_, reason) = session.step();

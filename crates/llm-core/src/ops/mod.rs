@@ -55,12 +55,7 @@ mod test_support {
         for i in 0..a.len() {
             let diff = (a[i] - b[i]).abs();
             let scale = a[i].abs().max(b[i].abs()).max(1.0);
-            assert!(
-                diff / scale < tol,
-                "{label}[{i}]: analytic={} numeric={} diff={diff}",
-                a[i],
-                b[i]
-            );
+            assert!(diff / scale < tol, "{label}[{i}]: analytic={} numeric={} diff={diff}", a[i], b[i]);
         }
     }
 

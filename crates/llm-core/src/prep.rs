@@ -17,8 +17,8 @@ pub fn strip_html(input: &str) -> String {
         if bytes[i] == b'<' {
             // Skip <script ...>...</script> and <style ...>...</style> bodies.
             let lower_tail = input[i..].to_ascii_lowercase();
-            if let Some(skip_to) = skip_raw_element(&lower_tail, "script")
-                .or_else(|| skip_raw_element(&lower_tail, "style"))
+            if let Some(skip_to) =
+                skip_raw_element(&lower_tail, "script").or_else(|| skip_raw_element(&lower_tail, "style"))
             {
                 i += skip_to;
                 continue;
@@ -48,9 +48,7 @@ fn skip_raw_element(lower_tail: &str, tag: &str) -> Option<usize> {
         return None;
     }
     let close_tag = format!("</{tag}>");
-    lower_tail
-        .find(&close_tag)
-        .map(|pos| pos + close_tag.len())
+    lower_tail.find(&close_tag).map(|pos| pos + close_tag.len())
 }
 
 fn decode_entities(input: &str) -> String {
@@ -80,7 +78,13 @@ pub fn strip_gutenberg(input: &str) -> String {
         let marked = line.contains("project gutenberg");
         if marked && line.contains("*** start of") && start == 0 {
             start = next;
-        } else if marked && start > 0 && end == input.len() && (line.contains("*** end of") || line.trim_start().starts_with("end of the project gutenberg") || line.trim_start().starts_with("end of project gutenberg")) {
+        } else if marked
+            && start > 0
+            && end == input.len()
+            && (line.contains("*** end of")
+                || line.trim_start().starts_with("end of the project gutenberg")
+                || line.trim_start().starts_with("end of project gutenberg"))
+        {
             end = offset;
         }
         offset = next;
@@ -123,16 +127,8 @@ pub fn normalize_whitespace(input: &str) -> String {
 /// internal whitespace in the line body to a single space, trim trailing
 /// whitespace. Returns an empty string for blank/whitespace-only lines.
 fn clean_line(line: &str) -> String {
-    let indent_end = line
-        .char_indices()
-        .find(|(_, c)| *c != ' ' && *c != '\t')
-        .map(|(i, _)| i)
-        .unwrap_or(line.len());
-    let indent_width: usize = line[..indent_end]
-        .chars()
-        .map(|c| if c == '\t' { 4 } else { 1 })
-        .sum::<usize>()
-        .min(40);
+    let indent_end = line.char_indices().find(|(_, c)| *c != ' ' && *c != '\t').map(|(i, _)| i).unwrap_or(line.len());
+    let indent_width: usize = line[..indent_end].chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>().min(40);
     let body = collapse_spaces(line[indent_end..].trim_end());
     if body.is_empty() {
         String::new()
@@ -168,22 +164,12 @@ pub struct PreparedStats {
 }
 
 /// Clean raw source text and tokenize it in one step.
-pub fn prepare(
-    tokenizer: &Tokenizer,
-    raw: &str,
-    is_html: bool,
-) -> (String, Vec<u32>, PreparedStats) {
-    let cleaned = if is_html {
-        normalize_whitespace(&strip_html(raw))
-    } else {
-        normalize_whitespace(&strip_gutenberg(raw))
-    };
+pub fn prepare(tokenizer: &Tokenizer, raw: &str, is_html: bool) -> (String, Vec<u32>, PreparedStats) {
+    let cleaned =
+        if is_html { normalize_whitespace(&strip_html(raw)) } else { normalize_whitespace(&strip_gutenberg(raw)) };
     let tokens = tokenizer.encode(&cleaned);
-    let stats = PreparedStats {
-        char_count: cleaned.chars().count(),
-        byte_count: cleaned.len(),
-        token_count: tokens.len(),
-    };
+    let stats =
+        PreparedStats { char_count: cleaned.chars().count(), byte_count: cleaned.len(), token_count: tokens.len() };
     (cleaned, tokens, stats)
 }
 
