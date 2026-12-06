@@ -1,0 +1,2257 @@
+---
+type: url-list
+# Scriptonait sources, file 2 of 2: 250 entries, ~25.0M tokens
+# Curated for stories, scripts and novels; psychological, unreliable-narrator and mind-bending work first.
+# `weight` multiplies how often a source is sampled during training; tags beyond the genre list are technique labels.
+sources:
+  - url: https://raw.githubusercontent.com/GITenberg/Genesis_18105/master/18105.txt
+    # ~12k tokens
+    title: "Genesis"
+    description: "short story by H. Beam Piper"
+    author: "H. Beam Piper"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [short-story, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Graveyard-of-Dreams_18109/master/18109.txt
+    # ~11k tokens
+    title: "Graveyard of Dreams"
+    description: "short story by H. Beam Piper"
+    author: "H. Beam Piper"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [short-story, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Happy-Ending_29206/master/29206.txt
+    # ~8k tokens
+    title: "Happy Ending"
+    description: "short story by Mack Reynolds"
+    author: "Mack Reynolds"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [short-story, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Revolution_23929/master/23929.txt
+    # ~18k tokens
+    title: "Revolution"
+    description: "short story by Mack Reynolds"
+    author: "Mack Reynolds"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [short-story, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Salvage-in-Space_29283/master/29283.txt
+    # ~13k tokens
+    title: "Salvage in Space"
+    description: "short story by Jack Williamson"
+    author: "Jack Williamson"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [short-story, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Dark-Door_22869/master/22869.txt
+    # ~12k tokens
+    title: "The Dark Door"
+    description: "short story by Nourse"
+    author: "Nourse"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [short-story, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Happy-Unfortunate_25035/master/25035.txt
+    # ~10k tokens
+    title: "The Happy Unfortunate"
+    description: "short story by Silverberg"
+    author: "Silverberg"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [short-story, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Judas-Valley_25713/master/25713.txt
+    # ~18k tokens
+    title: "The Judas Valley"
+    description: "short story by Silverberg"
+    author: "Silverberg"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [short-story, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Link_22876/master/22876.txt
+    # ~8k tokens
+    title: "The Link"
+    description: "short story by Nourse"
+    author: "Nourse"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [short-story, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Pygmy-Planet_29177/master/29177.txt
+    # ~14k tokens
+    title: "The Pygmy Planet"
+    description: "short story by Jack Williamson"
+    author: "Jack Williamson"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [short-story, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Runaway-Skyscraper_17355/master/17355.txt
+    # ~23k tokens
+    title: "The Runaway Skyscraper"
+    description: "short story by Leinster"
+    author: "Leinster"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [short-story, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Amphitryon_2536/master/2536.txt
+    # ~21k tokens
+    title: "Amphitryon"
+    description: "play by Waller, A. R. (Alfred Rayney) Molière"
+    author: "Waller, A. R. (Alfred Rayney) Molière"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/As-You-Like-It_1121/master/1121.txt
+    # ~35k tokens
+    title: "As You Like It"
+    description: "play by Shakespeare, William,"
+    author: "Shakespeare, William,"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Cynthia-s-Revels--Or-The-Fountain-of-Self-Love_3771/master/3771.txt
+    # ~88k tokens
+    title: "Cynthia's Revels"
+    description: "play by Jonson, Ben"
+    author: "Jonson, Ben"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Cyrano-De-Bergerac_1254/master/1254.txt
+    # ~56k tokens
+    title: "Cyrano de Bergerac"
+    description: "play by Rostand, Edmond,"
+    author: "Rostand, Edmond,"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Dandy-DickA-Play-in-Three-Acts_40700/master/40700.txt
+    # ~37k tokens
+    title: "Dandy Dick"
+    description: "play by Pinero, Arthur Wing, Sir"
+    author: "Pinero, Arthur Wing, Sir"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Don-Garcia-of-Navarre--Or-the-Jealous-Prince.-A-Heroic-Comedy-in-Five-Acts._6740/master/6740.txt
+    # ~25k tokens
+    title: "Don Garcia of Navarre"
+    description: "play by Molière"
+    author: "Molière"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Edward-the-Second_20288/master/20288.txt
+    # ~35k tokens
+    title: "Edward II."
+    description: "play by Marlowe, Christopher"
+    author: "Marlowe, Christopher"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Epicoene--Or-The-Silent-Woman_4011/master/4011.txt
+    # ~79k tokens
+    title: "Epicoene"
+    description: "play by Jonson, Ben"
+    author: "Jonson, Ben"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Every-Man-in-His-Humour_3694/master/3694.txt
+    # ~73k tokens
+    title: "Every Man In His Humour"
+    description: "play by Jonson, Ben"
+    author: "Jonson, Ben"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Every-Man-out-of-His-Humour_3695/master/3695.txt
+    # ~92k tokens
+    title: "Every Man Out Of His Humour"
+    description: "play by Jonson, Ben"
+    author: "Jonson, Ben"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/King-Richard-III_1103/master/1103.txt
+    # ~50k tokens
+    title: "King Richard III"
+    description: "play by Shakespeare, William,"
+    author: "Shakespeare, William,"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/L-Aiglon_30012/master/30012.txt
+    # ~65k tokens
+    title: "L'Aiglon"
+    description: "play by Rostand, Edmond Parker, Louis Napoleon"
+    author: "Rostand, Edmond Parker, Louis Napoleon"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Love-for-Love--a-Comedy_1244/master/1244-0.txt
+    # ~47k tokens
+    title: "Love for Love"
+    description: "play by Congreve, William,"
+    author: "Congreve, William,"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Lysistrata_7700/master/7700.txt
+    # ~21k tokens
+    title: "Lysistrata"
+    description: "play by Aristophanes Lindsay, Jack Lindsay, Norman"
+    author: "Aristophanes Lindsay, Jack Lindsay, Norman"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Massacre-at-Paris_1496/master/1496.txt
+    # ~17k tokens
+    title: "Massacre at Paris"
+    description: "play by Marlowe, Christopher"
+    author: "Marlowe, Christopher"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Much-Ado-about-Nothing_1118/master/1118.txt
+    # ~34k tokens
+    title: "Much Ado About Nothing"
+    description: "play by Shakespeare, William,"
+    author: "Shakespeare, William,"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/New-Comedies_11749/master/11749.txt
+    # ~46k tokens
+    title: "New Irish Comedies"
+    description: "play by Gregory, Lady"
+    author: "Gregory, Lady"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Othello-the-Moor-of-Venice_1531/master/1531.txt
+    # ~40k tokens
+    title: "Othello, the Moor of Venice"
+    description: "play by Shakespeare, William"
+    author: "Shakespeare, William"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Peace_2571/master/2571.txt
+    # ~23k tokens
+    title: "Peace"
+    description: "play by Aristophanes"
+    author: "Aristophanes"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/rubenxyz/retired_assassin/master/retired_assassin.pdf
+    # ~2k tokens
+    title: "Retired Assassin"
+    description: "screenplay by Ruben"
+    author: "Ruben"
+    date: "2018"
+    language: en
+    weight: 1
+    tags: [screenplay, film, script, pdf, cc-by]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Tragedy-of-Romeo-and-Juliet_1112/master/1112.txt
+    # ~40k tokens
+    title: "Romeo and Juliet"
+    description: "play by Shakespeare, William"
+    author: "Shakespeare, William"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Sejanus--His-Fall_5232/master/5232.txt
+    # ~81k tokens
+    title: "Sejanus: His Fall"
+    description: "play by Jonson, Ben"
+    author: "Jonson, Ben"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Seven-Short-Plays_41653/master/41653.txt
+    # ~55k tokens
+    title: "Seven Short Plays"
+    description: "play by Gregory, Lady"
+    author: "Gregory, Lady"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Sganarelle-or-the-Self-Deceived-Husband_6681/master/6681.txt
+    # ~14k tokens
+    title: "Sganarelle"
+    description: "play by Molière"
+    author: "Molière"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Six-Short-Plays_5060/master/5060.txt
+    # ~37k tokens
+    title: "Six Short Plays, Complete"
+    description: "play by Galsworthy, John"
+    author: "Galsworthy, John"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Strife--A-Drama-in-Three-Acts_2908/master/2908.txt
+    # ~33k tokens
+    title: "Strife (First Series Plays)"
+    description: "play by Galsworthy, John"
+    author: "Galsworthy, John"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Tartuffe--Or-The-Hypocrite_2027/master/2027.txt
+    # ~27k tokens
+    title: "Tartuffe"
+    description: "play by Molière Page, Curtis Hidden"
+    author: "Molière Page, Curtis Hidden"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Acharnians_3012/master/3012.txt
+    # ~20k tokens
+    title: "The Acharnians"
+    description: "play by Aristophanes"
+    author: "Aristophanes"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Alchemist_4081/master/4081.txt
+    # ~76k tokens
+    title: "The Alchemist"
+    description: "play by Jonson, Ben"
+    author: "Jonson, Ben"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Benefit-of-the-Doubt-a-Comedy-in-Three-Acts_56151/master/56151-0.txt
+    # ~69k tokens
+    title: "The Benefit of the Doubt; a Comedy in Three Acts"
+    description: "play by Arthur Wing Pinero"
+    author: "Arthur Wing Pinero"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Big-DrumA-Comedy-in-Four-Acts_25984/master/25984.txt
+    # ~71k tokens
+    title: "The Big Drum"
+    description: "play by Pinero, Arthur Wing, Sir"
+    author: "Pinero, Arthur Wing, Sir"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Birds_3013/master/3013.txt
+    # ~31k tokens
+    title: "The Birds"
+    description: "play by Aristophanes"
+    author: "Aristophanes"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Blunderer_6563/master/6563.txt
+    # ~33k tokens
+    title: "The Blunderer"
+    description: "play by Molière"
+    author: "Molière"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Bores--A-Comedy-in-Three-Acts_6680/master/6680.txt
+    # ~19k tokens
+    title: "The Bores"
+    description: "play by Molière"
+    author: "Molière"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Cabinet-MinisterA-farce-in-four-acts_33957/master/33957.txt
+    # ~43k tokens
+    title: "The Cabinet Minister"
+    description: "play by Pinero, Arthur Wing, Sir"
+    author: "Pinero, Arthur Wing, Sir"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Clouds_2562/master/2562.txt
+    # ~24k tokens
+    title: "The Clouds"
+    description: "play by Hickie, W. J. Aristophanes"
+    author: "Hickie, W. J. Aristophanes"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Double-Dealer--A-Comedy_1191/master/1191.txt
+    # ~38k tokens
+    title: "The Double-Dealer"
+    description: "play by Street, G. S. (George Slythe) Congreve, William"
+    author: "Street, G. S. (George Slythe) Congreve, William"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Eldest-Son_2909/master/2909.txt
+    # ~22k tokens
+    title: "The Eldest Son (Second Series Plays)"
+    description: "play by Galsworthy, John"
+    author: "Galsworthy, John"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Plays---Fifth-Series_5059/master/5059.txt
+    # ~88k tokens
+    title: "The Fifth Series Plays, Complete"
+    description: "play by Galsworthy, John"
+    author: "Galsworthy, John"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Plays---First-Series_5055/master/5055.txt
+    # ~89k tokens
+    title: "The First Series Plays, Complete"
+    description: "play by Galsworthy, John"
+    author: "Galsworthy, John"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Plays---Fourth-Series_5058/master/5058.txt
+    # ~90k tokens
+    title: "The Fourth Series Plays, Complete"
+    description: "play by Galsworthy, John"
+    author: "Galsworthy, John"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Frogs_7998/master/7998.txt
+    # ~22k tokens
+    title: "The Frogs"
+    description: "play by Aristophanes"
+    author: "Aristophanes"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Gay-Lord-QuexA-Comedy-in-Four-Acts_15744/master/15744.txt
+    # ~48k tokens
+    title: "The Gay Lord Quex"
+    description: "play by Pinero, Arthur Wing, Sir"
+    author: "Pinero, Arthur Wing, Sir"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Impostures-of-Scapin_8776/master/8776.txt
+    # ~20k tokens
+    title: "The Impostures of Scapin"
+    description: "play by Molière Wall, Charles Heron"
+    author: "Molière Wall, Charles Heron"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/Bitzack1/The-Last-Room---Screenplay/main/The%20Last%20Room.pdf
+    # ~12k tokens
+    title: "The Last Room"
+    description: "screenplay by Bitzack1"
+    author: "Bitzack1"
+    date: "2025"
+    language: en
+    weight: 1
+    tags: [screenplay, film, script, pdf]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Learned-Women_8772/master/8772.txt
+    # ~25k tokens
+    title: "The Learned Women"
+    description: "play by Wall, Charles Heron Molière"
+    author: "Wall, Charles Heron Molière"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Love-Tiff_6564/master/6564.txt
+    # ~27k tokens
+    title: "The Love-Tiff"
+    description: "play by Molière"
+    author: "Molière"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-MagistrateA-Farce-in-Three-Acts_41750/master/41750.txt
+    # ~38k tokens
+    title: "The Magistrate"
+    description: "play by Pinero, Arthur Wing, Sir"
+    author: "Pinero, Arthur Wing, Sir"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Middle-Class-Gentleman_2992/master/2992.txt
+    # ~27k tokens
+    title: "The Middle Class Gentleman"
+    description: "play by Jones, Philip Dwight Molière"
+    author: "Jones, Philip Dwight Molière"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Notorious-Mrs.-Ebbsmith_15357/master/15357.txt
+    # ~38k tokens
+    title: "The Notorious Mrs. Ebbsmith"
+    description: "play by Pinero, Arthur Wing, Sir"
+    author: "Pinero, Arthur Wing, Sir"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Old-Bachelor--a-Comedy_1192/master/1192.txt
+    # ~35k tokens
+    title: "The Old Bachelor"
+    description: "play by Congreve, William,"
+    author: "Congreve, William,"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Poetaster_5166/master/5166.txt
+    # ~80k tokens
+    title: "The Poetaster"
+    description: "play by Jonson, Ben"
+    author: "Jonson, Ben"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Pretentious-Young-Ladies_6562/master/6562.txt
+    # ~17k tokens
+    title: "The Pretentious Young Ladies"
+    description: "play by Molière"
+    author: "Molière"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-School-for-Husbands_6742/master/6742.txt
+    # ~20k tokens
+    title: "The School for Husbands"
+    description: "play by Molière"
+    author: "Molière"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Second-Mrs.-TanquerayA-Play-in-Four-Acts_40736/master/40736.txt
+    # ~39k tokens
+    title: "The Second Mrs. Tanqueray"
+    description: "play by Pinero, Sir Arthur Wing"
+    author: "Pinero, Sir Arthur Wing"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Plays---Second-Series_5056/master/5056.txt
+    # ~66k tokens
+    title: "The Second Series Plays, Complete"
+    description: "play by Galsworthy, John"
+    author: "Galsworthy, John"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Silver-Box--A-Comedy-in-Three-Acts_2906/master/2906.txt
+    # ~27k tokens
+    title: "The Silver Box (First Series Plays)"
+    description: "play by Galsworthy, John"
+    author: "Galsworthy, John"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Plays---Third-Series_5057/master/5057.txt
+    # ~79k tokens
+    title: "The Third Series Plays, Complete"
+    description: "play by Galsworthy, John"
+    author: "Galsworthy, John"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Tragedy-of-Dido-Queene-of-Carthage_16169/master/16169.txt
+    # ~21k tokens
+    title: "The Tragedy of Dido Queene of Carthage"
+    description: "play by Marlowe, Christopher"
+    author: "Marlowe, Christopher"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Unicorn-from-the-Stars-and-Other-Plays_26144/master/26144.txt
+    # ~34k tokens
+    title: "The Unicorn from the Stars and Other Plays"
+    description: "play by Yeats, W. B. (William Butler) Gregory, Lady"
+    author: "Yeats, W. B. (William Butler) Gregory, Lady"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Way-of-the-World_1292/master/1292-0.txt
+    # ~42k tokens
+    title: "The Way of the World"
+    description: "play by Congreve, William,"
+    author: "Congreve, William,"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Winter-s-Tale_1539/master/1539.txt
+    # ~39k tokens
+    title: "The Winter's Tale"
+    description: "play by Shakespeare, William"
+    author: "Shakespeare, William"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Three-Wonder-Plays_14588/master/14588.txt
+    # ~67k tokens
+    title: "Three Wonder Plays"
+    description: "play by Gregory, Lady"
+    author: "Gregory, Lady"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Volpone--Or-The-Fox_4039/master/4039.txt
+    # ~80k tokens
+    title: "Volpone; Or, The Fox"
+    description: "play by Jonson, Ben"
+    author: "Jonson, Ben"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [play, drama, script, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/A-Dark-Night-s-Work_2522/master/2522.txt
+    # ~94k tokens
+    title: "A Dark Night's Work"
+    description: "novel by Gaskell"
+    author: "Gaskell"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/A-Princess-of-Mars_62/master/62.txt
+    # ~95k tokens
+    title: "A Princess of Mars"
+    description: "novel by Edgar Rice Burroughs"
+    author: "Edgar Rice Burroughs"
+    date: "1875-1950 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/A-Strange-Disappearance_1167/master/1167.txt
+    # ~70k tokens
+    title: "A Strange Disappearance"
+    description: "novel by Anna Katharine Green"
+    author: "Anna Katharine Green"
+    date: "1846-1935 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain, mystery]
+  - url: https://raw.githubusercontent.com/GITenberg/A-Tale-of-Two-Cities_98/master/98.txt
+    # ~193k tokens
+    title: "A Tale of Two Cities"
+    description: "novel by Dickens"
+    author: "Dickens"
+    date: "1812-1870 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Alexander-s-Bridge_94/master/94.txt
+    # ~40k tokens
+    title: "Alexander's Bridge and The Barrel Organ"
+    description: "novel by Cather"
+    author: "Cather"
+    date: "1873-1947 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Allan-Quatermain_711/master/711.txt
+    # ~146k tokens
+    title: "Allan Quatermain"
+    description: "novel by Haggard"
+    author: "Haggard"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Arsene-Lupin_4014/master/4014.txt
+    # ~101k tokens
+    title: "Arsene Lupin"
+    description: "novel by Leblanc"
+    author: "Leblanc"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain, mystery]
+  - url: https://raw.githubusercontent.com/GITenberg/At-Fault_23810/master/23810.txt
+    # ~83k tokens
+    title: "At Fault"
+    description: "novel by Kate Chopin"
+    author: "Kate Chopin"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Back-to-God-s-Country-and-Other-Stories_4539/master/4539.txt
+    # ~93k tokens
+    title: "Back to God's Country and Other Stories"
+    description: "novel by Curwood"
+    author: "Curwood"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Badge-of-Infamy_19471/master/19471.txt
+    # ~48k tokens
+    title: "Badge of Infamy"
+    description: "science fiction story by del Rey"
+    author: "del Rey"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Bleak-House_1023/master/1023.txt
+    # ~495k tokens
+    title: "Bleak House"
+    description: "novel by Dickens"
+    author: "Dickens"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Brigands-of-the-Moon_19066/master/19066.txt
+    # ~100k tokens
+    title: "Brigands of the Moon"
+    description: "science fiction story by Ray Cummings"
+    author: "Ray Cummings"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Citadel-of-the-Star-Lords_65813/master/65813-0.txt
+    # ~32k tokens
+    title: "Citadel of the Star Lords"
+    description: "science fiction story by Edmond Hamilton"
+    author: "Edmond Hamilton"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Cousin-Phillis_4268/master/4268.txt
+    # ~54k tokens
+    title: "Cousin Phillis"
+    description: "novel by Gaskell"
+    author: "Gaskell"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Cranford_394/master/394-0.txt
+    # ~100k tokens
+    title: "Cranford"
+    description: "novel by Gaskell"
+    author: "Gaskell"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/David-Copperfield_766/master/766.txt
+    # ~493k tokens
+    title: "David Copperfield"
+    description: "novel by Dickens"
+    author: "Dickens"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Desert-Gold_502/master/502.txt
+    # ~149k tokens
+    title: "Desert Gold"
+    description: "novel by Zane Grey"
+    author: "Zane Grey"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Don-Quixote_996/master/996.txt
+    # ~582k tokens
+    title: "Don Quixote"
+    description: "novel by Cervantes"
+    author: "Cervantes"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Elusive-Isabel_10943/master/10943.txt
+    # ~60k tokens
+    title: "Elusive Isabel"
+    description: "novel by Futrelle"
+    author: "Futrelle"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Emma_158/master/158.txt
+    # ~224k tokens
+    title: "Emma"
+    description: "novel by Austen"
+    author: "Austen"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Eve-s-Ransom_4297/master/4297.txt
+    # ~77k tokens
+    title: "Eve's Ransom"
+    description: "novel by Gissing"
+    author: "Gissing"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Far-from-the-Madding-Crowd_27/master/27.txt
+    # ~195k tokens
+    title: "Far from the Madding Crowd"
+    description: "novel by Thomas Hardy"
+    author: "Thomas Hardy"
+    date: "1840-1928 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Father-Goriot_1237/master/1237.txt
+    # ~145k tokens
+    title: "Father Goriot"
+    description: "novel by Balzac"
+    author: "Balzac"
+    date: "1799-1850 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Flatland--a-romance-of-many-dimensions_97/master/97.txt
+    # ~49k tokens
+    title: "Flatland"
+    description: "science fiction story by Edwin Abbott"
+    author: "Edwin Abbott"
+    date: "1838-1926 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/A-Journey-from-This-World-to-the-Next_1147/master/1147.txt
+    # ~64k tokens
+    title: "From This World to the Next"
+    description: "novel by Henry Fielding"
+    author: "Henry Fielding"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Great-Expectations_1400/master/1400.txt
+    # ~253k tokens
+    title: "Great Expectations"
+    description: "novel by Dickens"
+    author: "Dickens"
+    date: "1812-1870 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Greenmantle_559/master/559.txt
+    # ~134k tokens
+    title: "Greenmantle"
+    description: "novel by Buchan"
+    author: "Buchan"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain, mystery]
+  - url: https://raw.githubusercontent.com/GITenberg/Joseph-Andrews-Vol.-2_9609/master/9609.txt
+    # ~102k tokens
+    title: "Joseph Andrews, Vol. 2"
+    description: "novel by Henry Fielding"
+    author: "Henry Fielding"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Lorna-Doone--A-Romance-of-Exmoor_840/master/840.txt
+    # ~364k tokens
+    title: "Lorna Doone, A Romance of Exmoor"
+    description: "novel by Blackmore"
+    author: "Blackmore"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Maggie--A-Girl-of-the-Streets_447/master/447.txt
+    # ~33k tokens
+    title: "Maggie: A Girl of the Streets"
+    description: "novel by Stephen Crane"
+    author: "Stephen Crane"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Middlemarch_145/master/145.txt
+    # ~457k tokens
+    title: "Middlemarch"
+    description: "novel by George Eliot"
+    author: "George Eliot"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Miss-Ludington-s-Sister_6903/master/6903.txt
+    # ~60k tokens
+    title: "Miss Ludington's Sister"
+    description: "novel by Edward Bellamy"
+    author: "Edward Bellamy"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/My-Lady-Ludlow_2524/master/2524.txt
+    # ~106k tokens
+    title: "My Lady Ludlow"
+    description: "novel by Gaskell"
+    author: "Gaskell"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/O-Pioneers-_24/master/24.txt
+    # ~76k tokens
+    title: "O Pioneers!"
+    description: "novel by Cather"
+    author: "Cather"
+    date: "1873-1947 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Oliver-Twist_730/master/730.txt
+    # ~229k tokens
+    title: "Oliver Twist"
+    description: "novel by Dickens"
+    author: "Dickens"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Options_1583/master/1583.txt
+    # ~90k tokens
+    title: "Options"
+    description: "novel by O. Henry"
+    author: "O. Henry"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Plain-Tales-from-the-Hills_1858/master/1858.txt
+    # ~102k tokens
+    title: "Plain Tales from the Hills"
+    description: "novel by Kipling"
+    author: "Kipling"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Planet-of-the-Damned_21873/master/21873.txt
+    # ~80k tokens
+    title: "Planet of the Damned"
+    description: "science fiction story by Harry Harrison"
+    author: "Harry Harrison"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Police-Your-Planet_20212/master/20212.txt
+    # ~64k tokens
+    title: "Police Your Planet"
+    description: "science fiction story by del Rey"
+    author: "del Rey"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Pride-and-Prejudice_1342/master/1342.txt
+    # ~174k tokens
+    title: "Pride and Prejudice"
+    description: "novel by Austen"
+    author: "Austen"
+    date: "1775-1817 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Puck-of-Pook-s-Hill_557/master/557.txt
+    # ~80k tokens
+    title: "Puck of Pook's Hill"
+    description: "novel by Kipling"
+    author: "Kipling"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Rewards-and-Fairies_556/master/556.txt
+    # ~102k tokens
+    title: "Rewards and Fairies"
+    description: "novel by Kipling"
+    author: "Kipling"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Salammbo_1290/master/1290.txt
+    # ~155k tokens
+    title: "Salammbo"
+    description: "novel by Flaubert"
+    author: "Flaubert"
+    date: "1821-1880 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Sense-and-Sensibility_161/master/161.txt
+    # ~171k tokens
+    title: "Sense and Sensibility"
+    description: "novel by Austen"
+    author: "Austen"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Silas-Marner_550/master/550.txt
+    # ~100k tokens
+    title: "Silas Marner"
+    description: "novel by George Eliot"
+    author: "George Eliot"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Sister-Carrie--a-Novel_233/master/233.txt
+    # ~224k tokens
+    title: "Sister Carrie"
+    description: "novel by Dreiser"
+    author: "Dreiser"
+    date: "1871-1945 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Supermind_22342/master/22342.txt
+    # ~104k tokens
+    title: "Supermind"
+    description: "science fiction story by Randall Garrett"
+    author: "Randall Garrett"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Tartarin-of-Tarascon_1862/master/1862.txt
+    # ~43k tokens
+    title: "Tartarin of Tarascon"
+    description: "novel by Daudet"
+    author: "Daudet"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Tarzan-of-the-Apes_78/master/78.txt
+    # ~123k tokens
+    title: "Tarzan of the Apes"
+    description: "novel by Edgar Rice Burroughs"
+    author: "Edgar Rice Burroughs"
+    date: "1875-1950 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Tess-of-the-d-Urbervilles--a-Pure-Woman_110/master/110.txt
+    # ~214k tokens
+    title: "Tess of the d'Urbervilles"
+    description: "novel by Thomas Hardy"
+    author: "Thomas Hardy"
+    date: "1840-1928 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Battle-Ground_6872/master/6872.txt
+    # ~179k tokens
+    title: "The Battle Ground"
+    description: "novel by Ellen Glasgow"
+    author: "Ellen Glasgow"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Chase-of-the-Golden-Plate_38981/master/38981.txt
+    # ~48k tokens
+    title: "The Chase of the Golden Plate"
+    description: "novel by Futrelle"
+    author: "Futrelle"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Collectors--13-Being-Cases-mostly-under-the-Ninth-and-Tenth-Commandments_13114/master/13114.txt
+    # ~50k tokens
+    title: "The Collectors"
+    description: "novel by Jewett"
+    author: "Jewett"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Colors-of-Space_20796/master/20796.txt
+    # ~66k tokens
+    title: "The Colors of Space"
+    description: "science fiction story by Marion Zimmer Bradley"
+    author: "Marion Zimmer Bradley"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Copy-Cat-and-Other-Stories_1716/master/1716.txt
+    # ~116k tokens
+    title: "The Copy-Cat and Other Stories"
+    description: "novel by Mary Freeman"
+    author: "Mary Freeman"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Count-of-Monte-Cristo_1184/master/1184.txt
+    # ~666k tokens
+    title: "The Count of Monte Cristo"
+    description: "novel by Dumas"
+    author: "Dumas"
+    date: "1802-1870 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Count-s-Millions_305/master/305.txt
+    # ~165k tokens
+    title: "The Count's Millions"
+    description: "novel by Gaboriau"
+    author: "Gaboriau"
+    date: "1832-1873 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Country-of-the-Pointed-Firs_367/master/367.txt
+    # ~58k tokens
+    title: "The Country of the Pointed Firs"
+    description: "novel by Jewett"
+    author: "Jewett"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Crushed-Flower-and-Other-Stories_5779/master/5779.txt
+    # ~119k tokens
+    title: "The Crushed Flower and Other Stories"
+    description: "novel by Andreyev"
+    author: "Andreyev"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Crystal-Stopper_1563/master/1563.txt
+    # ~107k tokens
+    title: "The Crystal Stopper"
+    description: "novel by Leblanc"
+    author: "Leblanc"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain, mystery]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Dark-Flower_2192/master/2192.txt
+    # ~109k tokens
+    title: "The Dark Flower"
+    description: "novel by Galsworthy"
+    author: "Galsworthy"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Diamond-Master_14896/master/14896.txt
+    # ~41k tokens
+    title: "The Diamond Master"
+    description: "novel by Futrelle"
+    author: "Futrelle"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Door-Through-Space_19726/master/19726.txt
+    # ~60k tokens
+    title: "The Door Through Space"
+    description: "science fiction story by Marion Zimmer Bradley"
+    author: "Marion Zimmer Bradley"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Duchesse-of-Langeais_469/master/469.txt
+    # ~79k tokens
+    title: "The Duchesse de Langeais"
+    description: "novel by Balzac"
+    author: "Balzac"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Fortunes-and-Misfortunes-of-the-Famous-Moll-Flanders_370/master/370.txt
+    # ~179k tokens
+    title: "The Fortunes and Misfortunes of the Famous Moll Flanders &c."
+    description: "novel by Defoe"
+    author: "Defoe"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Freelands_2309/master/2309.txt
+    # ~142k tokens
+    title: "The Freelands"
+    description: "novel by Galsworthy"
+    author: "Galsworthy"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Gods-of-Mars_64/master/64.txt
+    # ~115k tokens
+    title: "The Gods of Mars"
+    description: "novel by Edgar Rice Burroughs"
+    author: "Edgar Rice Burroughs"
+    date: "1875-1950 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Golden-Slave_59258/master/59258.txt
+    # ~98k tokens
+    title: "The Golden Slave"
+    description: "science fiction story by Poul Anderson"
+    author: "Poul Anderson"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Golden-Snare_4515/master/4515.txt
+    # ~74k tokens
+    title: "The Golden Snare"
+    description: "novel by Curwood"
+    author: "Curwood"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Goodness-of-St.-Rocque-and-Other-Stories_688/master/688.txt
+    # ~38k tokens
+    title: "The Goodness of St. Rocque and Other Stories"
+    description: "novel by Dunbar"
+    author: "Dunbar"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Grand-Babylon-H-tel_2813/master/2813.txt
+    # ~96k tokens
+    title: "The Grand Babylon Hotel"
+    description: "novel by Arnold Bennett"
+    author: "Arnold Bennett"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Grim-Smile-of-the-Five-Towns_4734/master/4734.txt
+    # ~91k tokens
+    title: "The Grim Smile of the Five Towns"
+    description: "novel by Arnold Bennett"
+    author: "Arnold Bennett"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-House-Behind-the-Cedars_472/master/472.txt
+    # ~99k tokens
+    title: "The House Behind the Cedars"
+    description: "novel by Chesnutt"
+    author: "Chesnutt"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Impossibles_22338/master/22338.txt
+    # ~74k tokens
+    title: "The Impossibles"
+    description: "science fiction story by Randall Garrett"
+    author: "Randall Garrett"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Jungle-Book_236/master/236.txt
+    # ~69k tokens
+    title: "The Jungle Book"
+    description: "novel by Kipling"
+    author: "Kipling"
+    date: "1865-1936 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Last-of-the-Mohicans--A-narrative-of-1757_940/master/940.txt
+    # ~215k tokens
+    title: "The Last of the Mohicans"
+    description: "novel by James Fenimore Cooper"
+    author: "James Fenimore Cooper"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Legion-of-Lazarus_32486/master/32486.txt
+    # ~30k tokens
+    title: "The Legion of Lazarus"
+    description: "science fiction story by Edmond Hamilton"
+    author: "Edmond Hamilton"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Little-Regiment-and-Other-Episodes-of-the-American-Civil-War_6979/master/6979.txt
+    # ~43k tokens
+    title: "The Little Regiment"
+    description: "novel by Stephen Crane"
+    author: "Stephen Crane"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Little-White-Bird--or-Adventures-in-Kensington-gardens_1376/master/1376.txt
+    # ~89k tokens
+    title: "The Little White Bird"
+    description: "novel by Barrie"
+    author: "Barrie"
+    date: "1860-1937 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Longest-Journey_2604/master/2604.txt
+    # ~133k tokens
+    title: "The Longest Journey"
+    description: "novel by Forster"
+    author: "Forster"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Man-Without-a-Country-and-Other-Tales_15868/master/15868.txt
+    # ~108k tokens
+    title: "The Man Without a Country and Other Tales"
+    description: "novel by Edward Everett Hale"
+    author: "Edward Everett Hale"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Marrow-of-Tradition_11228/master/11228.txt
+    # ~128k tokens
+    title: "The Marrow of Tradition"
+    description: "novel by Chesnutt"
+    author: "Chesnutt"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Nabob-Volume-1_20646/master/20646.txt
+    # ~121k tokens
+    title: "The Nabob, Volume 1 (of 2)"
+    description: "novel by Daudet"
+    author: "Daudet"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Pathfinder--Or-The-Inland-Sea_1880/master/1880.txt
+    # ~250k tokens
+    title: "The Pathfinder"
+    description: "novel by James Fenimore Cooper"
+    author: "James Fenimore Cooper"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Precipice_7307/master/7307.txt
+    # ~146k tokens
+    title: "The Precipice"
+    description: "novel by Goncharov"
+    author: "Goncharov"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Private-Papers-of-Henry-Ryecroft_1463/master/1463.txt
+    # ~87k tokens
+    title: "The Private Papers of Henry Ryecroft"
+    description: "novel by Gissing"
+    author: "Gissing"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Recollections-of-Geoffrey-Hamlyn_3786/master/3786.txt
+    # ~288k tokens
+    title: "The Recollections of Geoffrey Hamlyn"
+    description: "novel by Henry Kingsley"
+    author: "Henry Kingsley"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Red-Badge-of-Courage_73/master/73.txt
+    # ~66k tokens
+    title: "The Red Badge of Courage"
+    description: "novel by Stephen Crane"
+    author: "Stephen Crane"
+    date: "1871-1900 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Sensitive-Man_31501/master/31501.txt
+    # ~30k tokens
+    title: "The Sensitive Man"
+    description: "science fiction story by Poul Anderson"
+    author: "Poul Anderson"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Sinister-Invasion_65483/master/65483-0.txt
+    # ~31k tokens
+    title: "The Sinister Invasion"
+    description: "science fiction story by Edmond Hamilton"
+    author: "Edmond Hamilton"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Sky-Is-Falling_18768/master/18768.txt
+    # ~52k tokens
+    title: "The Sky Is Falling"
+    description: "science fiction story by del Rey"
+    author: "del Rey"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Strength-of-Gideon-and-Other-Stories_15886/master/15886.txt
+    # ~83k tokens
+    title: "The Strength of Gideon and Other Stories"
+    description: "novel by Dunbar"
+    author: "Dunbar"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Thirty-Nine-Steps_558/master/558.txt
+    # ~55k tokens
+    title: "The Thirty-nine Steps"
+    description: "novel by Buchan"
+    author: "Buchan"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain, mystery]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Three-Musketeers_1257/master/1257.txt
+    # ~332k tokens
+    title: "The Three Musketeers"
+    description: "novel by Dumas"
+    author: "Dumas"
+    date: "1802-1870 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Vanishing-Man--13-A-Detective-Romance_10476/master/10476.txt
+    # ~137k tokens
+    title: "The Vanishing Man"
+    description: "novel by R. Austin Freeman"
+    author: "R. Austin Freeman"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain, mystery]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Vicar-of-Wakefield_2667/master/2667.txt
+    # ~90k tokens
+    title: "The Vicar of Wakefield"
+    description: "novel by Goldsmith"
+    author: "Goldsmith"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-White-Invaders_20551/master/20551.txt
+    # ~46k tokens
+    title: "The White Invaders"
+    description: "science fiction story by Ray Cummings"
+    author: "Ray Cummings"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Wind-in-the-Rose-Bush-and-Other-Stories-of-the-Supernatural_1617/master/1617.txt
+    # ~56k tokens
+    title: "The Wind in the Rose-bush and Other Stories of the Supernatural"
+    description: "novel by Mary Freeman"
+    author: "Mary Freeman"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Wind-in-the-Willows_289/master/289.txt
+    # ~83k tokens
+    title: "The Wind in the Willows"
+    description: "novel by Kenneth Grahame"
+    author: "Kenneth Grahame"
+    date: "1859-1932 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Woman-in-the-Alcove_1851/master/1851.txt
+    # ~92k tokens
+    title: "The Woman in the Alcove"
+    description: "novel by Anna Katharine Green"
+    author: "Anna Katharine Green"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain, mystery]
+  - url: https://raw.githubusercontent.com/GITenberg/The-World-with-a-Thousand-Moons_32317/master/32317.txt
+    # ~25k tokens
+    title: "The World with a Thousand Moons"
+    description: "science fiction story by Edmond Hamilton"
+    author: "Edmond Hamilton"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/This-Side-of-Paradise_805/master/805.txt
+    # ~121k tokens
+    title: "This Side of Paradise"
+    description: "novel by F. Scott Fitzgerald"
+    author: "F. Scott Fitzgerald"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Three-Men-in-a-Boat_308/master/308.txt
+    # ~92k tokens
+    title: "Three Men in a Boat"
+    description: "novel by Jerome K. Jerome"
+    author: "Jerome K. Jerome"
+    date: "1859-1927 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Ursula_1223/master/1223.txt
+    # ~118k tokens
+    title: "Ursula"
+    description: "novel by Balzac"
+    author: "Balzac"
+    date: "1799-1850 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Warlord-of-Mars_68/master/68.txt
+    # ~79k tokens
+    title: "Warlord of Mars"
+    description: "novel by Edgar Rice Burroughs"
+    author: "Edgar Rice Burroughs"
+    date: "1875-1950 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Whirligigs_1595/master/1595.txt
+    # ~109k tokens
+    title: "Whirligigs"
+    description: "novel by O. Henry"
+    author: "O. Henry"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/A-Columbus-of-Space_8673/master/8673.txt
+    # ~100k tokens
+    title: "A Columbus of Space"
+    description: "science fiction story by Serviss"
+    author: "Serviss"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/A-Connecticut-Yankee-in-King-Arthur-s-Court_86/master/86.txt
+    # ~164k tokens
+    title: "A Connecticut Yankee in King Arthur's Court, Complete"
+    description: "novel by Twain"
+    author: "Twain"
+    date: "1835-1911 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Adaptation_24749/master/24749.txt
+    # ~36k tokens
+    title: "Adaptation"
+    description: "science fiction story by Mack Reynolds"
+    author: "Mack Reynolds"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Adventures-of-Huckleberry-Finn_76/master/76.txt
+    # ~144k tokens
+    title: "Adventures of Huckleberry Finn, Complete"
+    description: "novel by Twain"
+    author: "Twain"
+    date: "1835-1911 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/After-world-s-end_70814/master/70814-0.txt
+    # ~51k tokens
+    title: "After world's end"
+    description: "science fiction story by Jack Williamson"
+    author: "Jack Williamson"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Anna-Karenina_1399/master/1399.txt
+    # ~501k tokens
+    title: "Anna Karenina"
+    description: "novel by Tolstoy"
+    author: "Tolstoy"
+    date: "1828-1910 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Around-the-World-in-80-Days_103/master/103.txt
+    # ~94k tokens
+    title: "Around the World in 80 Days"
+    description: "science fiction story by Jules Verne"
+    author: "Jules Verne"
+    date: "1828-1905 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/At-the-Back-of-the-North-Wind_225/master/225.txt
+    # ~119k tokens
+    title: "At the Back of the North Wind"
+    description: "novel by George MacDonald"
+    author: "George MacDonald"
+    date: "1824-1905 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Burning-Daylight_746/master/746.txt
+    # ~160k tokens
+    title: "Burning Daylight"
+    description: "novel by Jack London"
+    author: "Jack London"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Dope_1182/master/1182.txt
+    # ~130k tokens
+    title: "Dope"
+    description: "novel by Rohmer"
+    author: "Rohmer"
+    date: "1883-1959 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain, mystery]
+  - url: https://raw.githubusercontent.com/GITenberg/Fire-Tongue_1159/master/1159.txt
+    # ~93k tokens
+    title: "Fire-Tongue"
+    description: "novel by Rohmer"
+    author: "Rohmer"
+    date: "1883-1959 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain, mystery]
+  - url: https://raw.githubusercontent.com/GITenberg/Gold-in-the-Sky_23882/master/23882.txt
+    # ~55k tokens
+    title: "Gold in the Sky"
+    description: "science fiction story by Nourse"
+    author: "Nourse"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Gulliver-s-Travels_829/master/829.txt
+    # ~147k tokens
+    title: "Gulliver's Travels"
+    description: "novel by Jonathan Swift"
+    author: "Jonathan Swift"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-House-of-Mirth_284/master/284.txt
+    # ~186k tokens
+    title: "House of Mirth"
+    description: "novel by Wharton"
+    author: "Wharton"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Ivanhoe--A-Romance_82/master/82.txt
+    # ~282k tokens
+    title: "Ivanhoe"
+    description: "novel by Walter Scott"
+    author: "Walter Scott"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/John-Barleycorn_318/master/318.txt
+    # ~91k tokens
+    title: "John Barleycorn"
+    description: "novel by Jack London"
+    author: "Jack London"
+    date: "1876-1916 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Little-Fuzzy_18137/master/18137.txt
+    # ~86k tokens
+    title: "Little Fuzzy"
+    description: "science fiction story by H. Beam Piper"
+    author: "H. Beam Piper"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Love-of-Life-and-Other-Stories_710/master/710.txt
+    # ~67k tokens
+    title: "Love of Life"
+    description: "novel by Jack London"
+    author: "Jack London"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Main-Street_543/master/543.txt
+    # ~241k tokens
+    title: "Main Street"
+    description: "novel by Sinclair Lewis"
+    author: "Sinclair Lewis"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/McTeague--A-Story-of-San-Francisco_165/master/165.txt
+    # ~162k tokens
+    title: "McTeague"
+    description: "novel by Frank Norris"
+    author: "Frank Norris"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Mercenary_24370/master/24370.txt
+    # ~31k tokens
+    title: "Mercenary"
+    description: "science fiction story by Mack Reynolds"
+    author: "Mack Reynolds"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Mistress-Wilding_1457/master/1457.txt
+    # ~128k tokens
+    title: "Mistress Wilding"
+    description: "novel by Sabatini"
+    author: "Sabatini"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Moby-Dick--Or-The-Whale_2701/master/2701.txt
+    # ~309k tokens
+    title: "Moby Dick; or The Whale"
+    description: "novel by Melville"
+    author: "Melville"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Murder-in-the-Gunroom_17866/master/17866.txt
+    # ~98k tokens
+    title: "Murder in the Gunroom"
+    description: "science fiction story by H. Beam Piper"
+    author: "H. Beam Piper"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain, mystery]
+  - url: https://raw.githubusercontent.com/GITenberg/Four-Short-Stories-By-Emile-Zola_1069/master/1069.txt
+    # ~296k tokens
+    title: "Nana, The Miller's Daughter, Captain Burle, Death of Olivier Becaille"
+    description: "novel by Zola"
+    author: "Zola"
+    date: "1840-1902 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Operation-Terror_17870/master/17870.txt
+    # ~66k tokens
+    title: "Operation Terror"
+    description: "science fiction story by Leinster"
+    author: "Leinster"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Piccadilly-Jim_2005/master/2005.txt
+    # ~115k tokens
+    title: "Piccadilly Jim"
+    description: "novel by Wodehouse"
+    author: "Wodehouse"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Spacehounds-of-IPC_20857/master/20857.txt
+    # ~130k tokens
+    title: "Spacehounds of IPC"
+    description: "science fiction story by E. E. Smith"
+    author: "E. E. Smith"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Star-Born_18458/master/18458.txt
+    # ~89k tokens
+    title: "Star Born"
+    description: "science fiction story by Andre Norton"
+    author: "Andre Norton"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Star-Surgeon_18492/master/18492.txt
+    # ~74k tokens
+    title: "Star Surgeon"
+    description: "science fiction story by Nourse"
+    author: "Nourse"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Starman-s-Quest_27444/master/27444.txt
+    # ~67k tokens
+    title: "Starman's Quest"
+    description: "science fiction story by Silverberg"
+    author: "Silverberg"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Summer_166/master/166.txt
+    # ~80k tokens
+    title: "Summer"
+    description: "novel by Wharton"
+    author: "Wharton"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Adventures-of-Tom-Sawyer_74/master/74.txt
+    # ~99k tokens
+    title: "The Adventures of Tom Sawyer, Complete"
+    description: "novel by Twain"
+    author: "Twain"
+    date: "1835-1911 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Call-of-the-Wild_215/master/215.txt
+    # ~44k tokens
+    title: "The Call of the Wild"
+    description: "novel by Jack London"
+    author: "Jack London"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Clue-of-the-Twisted-Candle_2688/master/2688.txt
+    # ~81k tokens
+    title: "The Clue of the Twisted Candle"
+    description: "novel by Edgar Wallace"
+    author: "Edgar Wallace"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain, mystery]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Daffodil-Mystery_20912/master/20912.txt
+    # ~97k tokens
+    title: "The Daffodil Mystery"
+    description: "novel by Edgar Wallace"
+    author: "Edgar Wallace"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain, mystery]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Fortune-of-the-Rougons_5135/master/5135.txt
+    # ~188k tokens
+    title: "The Fortune of the Rougons"
+    description: "novel by Zola"
+    author: "Zola"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Fugitive_7971/master/7971.txt
+    # ~28k tokens
+    title: "The Fugitive"
+    description: "novel by Tagore"
+    author: "Tagore"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Hungry-Stones-and-Other-Stories_2518/master/2518.txt
+    # ~67k tokens
+    title: "The Hungry Stones And Other Stories"
+    description: "novel by Tagore"
+    author: "Tagore"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Kingdom-of-the-Blind_1442/master/1442.txt
+    # ~100k tokens
+    title: "The Kingdom of the Blind"
+    description: "novel by Oppenheim"
+    author: "Oppenheim"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Malefactor_1314/master/1314.txt
+    # ~103k tokens
+    title: "The Malefactor"
+    description: "novel by Oppenheim"
+    author: "Oppenheim"
+    date: "1866-1946 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Moon-Metal_8199/master/8199.txt
+    # ~35k tokens
+    title: "The Moon Metal"
+    description: "science fiction story by Serviss"
+    author: "Serviss"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Mysterious-Island_1268/master/1268.txt
+    # ~284k tokens
+    title: "The Mysterious Island"
+    description: "science fiction story by Jules Verne"
+    author: "Jules Verne"
+    date: "1828-1905 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Prime-Minister_2158/master/2158.txt
+    # ~386k tokens
+    title: "The Prime Minister"
+    description: "novel by Trollope"
+    author: "Trollope"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Reef_283/master/283.txt
+    # ~136k tokens
+    title: "The Reef"
+    description: "novel by Wharton"
+    author: "Wharton"
+    date: "1862-1937 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Scarlet-Pimpernel_60/master/60.txt
+    # ~123k tokens
+    title: "The Scarlet Pimpernel"
+    description: "novel by Orczy"
+    author: "Orczy"
+    date: "1865-1947 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain, mystery]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Touchstone_267/master/267.txt
+    # ~38k tokens
+    title: "The Touchstone"
+    description: "novel by Wharton"
+    author: "Wharton"
+    date: "1862-1937 (author's lifetime)"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Virginian--A-Horseman-of-the-Plains_1298/master/1298.txt
+    # ~181k tokens
+    title: "The Virginian"
+    description: "novel by Wister"
+    author: "Wister"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-Warden_619/master/619.txt
+    # ~101k tokens
+    title: "The Warden"
+    description: "novel by Trollope"
+    author: "Trollope"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/The-green-girl_71255/master/71255-0.txt
+    # ~56k tokens
+    title: "The green girl"
+    description: "science fiction story by Jack Williamson"
+    author: "Jack Williamson"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/This-World-Is-Taboo_18172/master/18172.txt
+    # ~54k tokens
+    title: "This World Is Taboo"
+    description: "science fiction story by Leinster"
+    author: "Leinster"
+    date: "1950s-1960s"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Triplanetary_20782/master/20782.txt
+    # ~86k tokens
+    title: "Triplanetary"
+    description: "science fiction story by E. E. Smith"
+    author: "E. E. Smith"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Twenty-Thousand-Leagues-under-the-Sea_164/master/164.txt
+    # ~150k tokens
+    title: "Twenty Thousand Leagues under the Sea (slightly abridged)"
+    description: "science fiction story by Jules Verne"
+    author: "Jules Verne"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, science-fiction, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Typee--A-Romance-of-the-South-Seas_1900/master/1900.txt
+    # ~167k tokens
+    title: "Typee"
+    description: "novel by Melville"
+    author: "Melville"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Uncle-Tom-s-Cabin_203/master/203.txt
+    # ~256k tokens
+    title: "Uncle Tom's Cabin"
+    description: "novel by Stowe"
+    author: "Stowe"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Vanity-Fair_599/master/599.txt
+    # ~436k tokens
+    title: "Vanity Fair"
+    description: "novel by Thackeray"
+    author: "Thackeray"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Virgin-Soil_2466/master/2466.txt
+    # ~139k tokens
+    title: "Virgin Soil"
+    description: "novel by Turgenev"
+    author: "Turgenev"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/Where-There-s-a-Will_330/master/330.txt
+    # ~89k tokens
+    title: "Where There's A Will"
+    description: "novel by Rinehart"
+    author: "Rinehart"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://raw.githubusercontent.com/GITenberg/White-Fang_910/master/910.txt
+    # ~102k tokens
+    title: "White Fang"
+    description: "novel by Jack London"
+    author: "Jack London"
+    date: "pre-1929"
+    language: en
+    weight: 1
+    tags: [novel, fiction, public-domain]
+  - url: https://en.wikipedia.org/api/rest_v1/page/html/Alan_Turing
+    # ~12k tokens
+    title: "Alan Turing"
+    description: "encyclopedia article"
+    author: "Wikipedia contributors"
+    date: "2026"
+    language: en
+    weight: 0.5
+    tags: [wikipedia, biography]
+  - url: https://raw.githubusercontent.com/GITenberg/Bulfinch-s-Mythology--The-Age-of-Fable_3327/master/3327.txt
+    # ~212k tokens
+    title: "Bulfinch's Mythology: The Age of Fable"
+    description: "fiction by Bulfinch, Thomas"
+    author: "Bulfinch, Thomas"
+    date: "1855-1867"
+    language: en
+    weight: 1
+    tags: [mythology, public-domain]
+  - url: https://en.wikipedia.org/api/rest_v1/page/html/Charles_Dickens
+    # ~12k tokens
+    title: "Charles Dickens"
+    description: "encyclopedia article"
+    author: "Wikipedia contributors"
+    date: "2026"
+    language: en
+    weight: 0.5
+    tags: [wikipedia, biography]
+  - url: https://en.wikipedia.org/api/rest_v1/page/html/Jane_Austen
+    # ~12k tokens
+    title: "Jane Austen"
+    description: "encyclopedia article"
+    author: "Wikipedia contributors"
+    date: "2026"
+    language: en
+    weight: 0.5
+    tags: [wikipedia, biography]
+  - url: https://en.wikipedia.org/api/rest_v1/page/html/Leo_Tolstoy
+    # ~12k tokens
+    title: "Leo Tolstoy"
+    description: "encyclopedia article"
+    author: "Wikipedia contributors"
+    date: "2026"
+    language: en
+    weight: 0.5
+    tags: [wikipedia, biography]
+  - url: https://en.wikipedia.org/api/rest_v1/page/html/Mark_Twain
+    # ~12k tokens
+    title: "Mark Twain"
+    description: "encyclopedia article"
+    author: "Wikipedia contributors"
+    date: "2026"
+    language: en
+    weight: 0.5
+    tags: [wikipedia, biography]
+  - url: https://en.wikipedia.org/api/rest_v1/page/html/English_language
+    # ~12k tokens
+    title: "English language"
+    description: "encyclopedia article"
+    author: "Wikipedia contributors"
+    date: "2026"
+    language: en
+    weight: 0.5
+    tags: [wikipedia, society]
+  - url: https://en.wikipedia.org/api/rest_v1/page/html/Film
+    # ~12k tokens
+    title: "Film"
+    description: "encyclopedia article"
+    author: "Wikipedia contributors"
+    date: "2026"
+    language: en
+    weight: 0.5
+    tags: [wikipedia, culture]
+  - url: https://en.wikipedia.org/api/rest_v1/page/html/History_of_writing
+    # ~12k tokens
+    title: "History of writing"
+    description: "encyclopedia article"
+    author: "Wikipedia contributors"
+    date: "2026"
+    language: en
+    weight: 0.5
+    tags: [wikipedia, history]
+  - url: https://en.wikipedia.org/api/rest_v1/page/html/Human_brain
+    # ~12k tokens
+    title: "Human brain"
+    description: "encyclopedia article"
+    author: "Wikipedia contributors"
+    date: "2026"
+    language: en
+    weight: 0.5
+    tags: [wikipedia, science]
+---
