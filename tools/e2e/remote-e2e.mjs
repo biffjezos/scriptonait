@@ -68,12 +68,13 @@ const api = async (method, route, body) => {
 /// A backend as the page builds one, with every stream event recorded.
 function pageBackend() {
   const backend = new RemoteBackend({ baseUrl, token, onFatalError: (m) => events.fatal.push(m) });
-  const events = { progress: [], checkpoints: [], phases: [], sessions: [], stopped: [], fatal: [] };
+  const events = { progress: [], checkpoints: [], phases: [], sessions: [], stopped: [], fatal: [], recovered: [] };
   backend.onStream('train-progress', (e) => events.progress.push(e));
   backend.onStream('remote-checkpoint', (e) => events.checkpoints.push(e));
   backend.onStream('remote-phase', (e) => events.phases.push(e.text));
   backend.onStream('remote-session', (e) => events.sessions.push(e));
   backend.onStream('train-stopped', (e) => events.stopped.push(e));
+  backend.onStream('remote-recovered', (e) => events.recovered.push(e));
   return { backend, events };
 }
 
@@ -226,6 +227,17 @@ try {
   check('the returning page gets a snapshot first', returning.events.checkpoints.length === 1);
   await until('progress on the returning page', () => returning.events.progress.length >= 3);
   check('the returning page follows the progress', returning.events.progress.length >= 3);
+
+  // A browser that restarted knows only the address and token.
+  const fresh = pageBackend();
+  const listed = await fresh.backend.listSessions();
+  const mine = listed.find((r) => r.id === second.sessionId);
+  check('the server lists the running session', mine && mine.state === 'training' && mine.history.length >= 3 && mine.settings.batch_size === 4, mine && `${mine.history.length} points, batch ${mine.settings.batch_size}`);
+  const recovered = await fresh.backend.call('recover', {});
+  check('one call picks the running session up with no id', recovered.state === 'training', `step ${recovered.step}`);
+  check('its loss curve and settings come back', fresh.events.recovered.length === 1 && fresh.events.recovered[0].history.length >= 3 && fresh.events.recovered[0].settings.max_steps === 100000);
+  await until('progress after recovering', () => fresh.events.progress.length >= 2);
+  fresh.backend.abortController && fresh.backend.abortController.abort();
 
   await returning.backend.call('stop');
   await until('the stop', () => returning.events.stopped.length > 0 && longRun.events.stopped.length > 0);
