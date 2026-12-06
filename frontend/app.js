@@ -1549,6 +1549,8 @@ function readImportOptions() {
     maxLineChars: Number($('import-line-width').value),
     timeoutSeconds: Number($('import-timeout').value),
     parallel: Number($('import-parallel').value),
+    viaServer: $('import-via-server').checked,
+    keepOnServer: $('import-via-server').checked && $('import-keep-on-server').checked,
     metaHeader: readMetaUse().header,
     metaSubject: readMetaUse().subject,
   };
@@ -1577,7 +1579,11 @@ function applyMetaUse(options) {
     if (saved) for (const f of META_FIELDS) $(`meta-${column}-${f}`).checked = Boolean(saved[f]);
   }
 }
-for (const id of ['import-line-width', 'import-timeout', 'import-parallel']) {
+function applyServerDownloadChoice() {
+  $('import-keep-on-server').disabled = !$('import-via-server').checked;
+}
+$('import-via-server').addEventListener('change', applyServerDownloadChoice);
+for (const id of ['import-line-width', 'import-timeout', 'import-parallel', 'import-via-server', 'import-keep-on-server']) {
   $(id).addEventListener('change', () =>
     withNotice('Saving setting', 'Setting saved', () => db.putImportOptions(readImportOptions())));
 }
@@ -1622,6 +1628,15 @@ async function startImportJob(entries) {
   }
   entries = todo;
   const options = readImportOptions();
+  let server = null;
+  if (options.viaServer) {
+    const { url, token } = await currentRemoteServerConfig();
+    if (!url) {
+      showError('Set the server address in Settings first.');
+      return;
+    }
+    server = { baseUrl: url, token, keep: options.keepOnServer };
+  }
   const controller = new AbortController();
   const job = { controller, done: false };
   importJob = job;
@@ -1637,6 +1652,7 @@ async function startImportJob(entries) {
     parallel: options.parallel,
     timeoutSeconds: options.timeoutSeconds,
     maxLineChars: options.maxLineChars,
+    server,
     signal: controller.signal,
     onUpdate: (index, state, detail) => {
       rows[index].state = state;
@@ -4803,6 +4819,9 @@ async function applyLoadedSettings() {
       if (importOptions.maxLineChars >= 0) $('import-line-width').value = String(importOptions.maxLineChars);
       if (importOptions.timeoutSeconds >= 0) $('import-timeout').value = String(importOptions.timeoutSeconds);
       if (importOptions.parallel > 0) $('import-parallel').value = String(importOptions.parallel);
+      $('import-via-server').checked = Boolean(importOptions.viaServer);
+      $('import-keep-on-server').checked = Boolean(importOptions.keepOnServer);
+      applyServerDownloadChoice();
       applyMetaUse(importOptions);
     }
   } catch (error) {

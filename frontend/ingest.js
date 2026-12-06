@@ -407,13 +407,35 @@ export function bytesToPlainText(bytes, { contentType = '', name = '', maxLineCh
 
 // --- Download jobs ------------------------------------------------------
 
+/// The same download, made by the llm-server (`server` is
+/// `{ baseUrl, token, keep }`): it reads sites a browser may not, and with
+/// `keep` also stores the document on the server's volume.
+function fetchThroughServer(server, url, signal) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (server.token) headers.Authorization = `Bearer ${server.token}`;
+  return fetch(`${server.baseUrl.replace(/\/+$/, '')}/fetch`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ url, keep: Boolean(server.keep) }),
+    signal,
+  });
+}
+
+async function failureReason(response) {
+  try {
+    const body = await response.clone().json();
+    if (body && typeof body.error === 'string') return body.error;
+  } catch (_) { /* not the server's own error body */ }
+  return `HTTP ${response.status}`;
+}
+
 /// Runs the entries (`{ url, meta }`) through fetch with at most `parallel` in flight.
 /// `onUpdate(index, state, detail)` reports each URL's progress
 /// ('downloading' | 'processing' | 'failed') and `onDocument(index,
 /// text)` hands over each finished document; it may be async, and a
 /// throw from it marks that URL failed. Direct fetch only: a site that
 /// refuses cross-origin reads fails with the browser's own error.
-export async function runDownloadJob(entries, { parallel, timeoutSeconds, maxLineChars, signal, onUpdate, onDocument }) {
+export async function runDownloadJob(entries, { parallel, timeoutSeconds, maxLineChars, signal, onUpdate, onDocument, server = null }) {
   let next = 0;
   const worker = async () => {
     while (next < entries.length && !signal.aborted) {
@@ -427,8 +449,10 @@ export async function runDownloadJob(entries, { parallel, timeoutSeconds, maxLin
       try {
         if (!url) throw new Error('missing url');
         onUpdate(index, 'downloading');
-        const response = await fetch(url, { signal: controller.signal });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const response = server
+          ? await fetchThroughServer(server, url, controller.signal)
+          : await fetch(url, { signal: controller.signal });
+        if (!response.ok) throw new Error(await failureReason(response));
         const bytes = new Uint8Array(await response.arrayBuffer());
         onUpdate(index, 'processing');
         const text = await bytesToPlainText(bytes, {
