@@ -3365,6 +3365,7 @@ $('train-btn').addEventListener('click', async () => {
         maxSteps: remoteSettings.maxSteps,
         peakLr: remotePeakLr,
         batchSize: remoteSettings.batchSize,
+        stageStartStep,
       }).catch((error) => console.warn('[scriptonait] could not record the remote run start', error));
       $('train-stats').textContent = 'Started on the remote GPU…';
       return;

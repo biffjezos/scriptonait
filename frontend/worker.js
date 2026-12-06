@@ -1094,6 +1094,29 @@ function reportPlan(state) {
 /// of a number six hours old.
 let runId = null;
 
+/// The schedule the server's training loop runs (flat, then decay).
+const REMOTE_SCHEDULE_MODE = 'wsd';
+
+/// One held-out measurement row, local or remote. The fields that come
+/// from the plan (step, tokens seen, epochs, learning rate, plateau scale)
+/// are read here so both kinds of run record them the same way; `fields`
+/// carries what only the caller knows, and may override `lr`.
+function postMeasurement(id, fields) {
+  const plan = JSON.parse(llm.training_plan());
+  post('train-record', {
+    runId: id,
+    kind: 'measurement',
+    at: Date.now(),
+    step: plan.step,
+    runStep: Math.max(0, plan.step - plan.startStep),
+    tokensSeen: plan.tokensSeen,
+    epochs: plan.trainingTokens > 0 ? plan.tokensSeen / plan.trainingTokens : 0,
+    lr: plan.lrNow,
+    plateauScale: plan.plateauScale,
+    ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)),
+  });
+}
+
 /// The remote run being measured here, if any: see 'remote-measure'.
 let remoteRun = null;
 
@@ -1748,40 +1771,24 @@ async function train({
           // from — and the reason it carries the settings as well as
           // the results is that a curve without them cannot be
           // explained after the fact.
-          {
-            const plan = JSON.parse(llm.training_plan());
-            post('train-record', {
-              runId,
-              kind: 'measurement',
-              at: Date.now(),
-              step: plan.step,
-              runStep: Math.max(0, plan.step - plan.startStep),
-              tokensSeen: plan.tokensSeen,
-              epochs: plan.trainingTokens > 0 ? plan.tokensSeen / plan.trainingTokens : 0,
-              loss: smoothedLoss,
-              probe: trainingProbe,
-              heldOut: measured,
-              gap,
-              bitsPerByte: bpb,
-              lr: plan.lrNow,
-              plateauScale: plan.plateauScale,
-              gradNorm: lastGradNorm,
-              tokensPerSecond: recentStepMs > 0 ? tokensPerStep / (recentStepMs / 1000) : 0,
-              msPerStep: recentStepMs,
-              elapsedSeconds: (performance.now() - startedAt) / 1000,
-              batchSize: live.batchSize,
-              tokensPerStep,
-              phase: lastPhase,
-              quality: lastQuality,
-              // 'wsd' | 'cosine-cuts' | 'cosine' — see the Settings tab's
-              // Scheduler panel. Recorded per row, not just in the
-              // run-started event, so a row from after a schedule switch
-              // mid-run (this session's own cosine-decay test, for one)
-              // says which mode it was measured under instead of leaving
-              // that only inferable from the event log.
-              scheduleMode: live.scheduleMode,
-            });
-          }
+          postMeasurement(runId, {
+            loss: smoothedLoss,
+            probe: trainingProbe,
+            heldOut: measured,
+            gap,
+            bitsPerByte: bpb,
+            gradNorm: lastGradNorm,
+            tokensPerSecond: recentStepMs > 0 ? tokensPerStep / (recentStepMs / 1000) : 0,
+            msPerStep: recentStepMs,
+            elapsedSeconds: (performance.now() - startedAt) / 1000,
+            batchSize: live.batchSize,
+            tokensPerStep,
+            phase: lastPhase,
+            quality: lastQuality,
+            // 'wsd' | 'cosine-cuts' | 'cosine': recorded per row so a row
+            // from after a schedule switch says which mode it was under.
+            scheduleMode: live.scheduleMode,
+          });
         }
       } catch (error) {
         log(`held-out loss failed: ${(error && error.message) || error}`);
@@ -1998,10 +2005,11 @@ const handlers = {
     return { startStep: plan.step, plannedSteps: plan.plannedSteps };
   },
 
-  async 'remote-run-start'({ id, maxSteps, peakLr, batchSize }) {
+  async 'remote-run-start'({ id, maxSteps, peakLr, batchSize, stageStartStep }) {
     remoteRun = { id, heldOut: [], lastPhase: null, bpb: 0, startedAt: performance.now() };
     runId = id;
     llm.set_project_plan(maxSteps);
+    if (stageStartStep > 0) llm.set_stage_start(stageStartStep);
     if (peakLr > 0) llm.set_learning_rate(peakLr);
     const plan = JSON.parse(llm.training_plan());
     const info = llm.info();
@@ -2055,21 +2063,13 @@ const handlers = {
         (gap === null ? '' : `, gap ${gap.toFixed(4)}`) +
         (bpb > 0 ? `, ${bpb.toFixed(3)} bits per byte` : ''),
     );
-    post('train-record', {
-      runId: remoteRun.id,
-      kind: 'measurement',
-      at: Date.now(),
-      step: planNow.step,
-      runStep: Math.max(0, planNow.step - planNow.startStep),
-      tokensSeen: planNow.tokensSeen,
-      epochs: planNow.trainingTokens > 0 ? planNow.tokensSeen / planNow.trainingTokens : 0,
+    postMeasurement(remoteRun.id, {
       loss: smoothedLoss,
       probe: probe >= 0 ? probe : null,
       heldOut: measured,
       gap,
       bitsPerByte: bpb,
-      lr: typeof lr === 'number' ? lr : planNow.lrNow,
-      plateauScale: planNow.plateauScale,
+      lr: typeof lr === 'number' ? lr : undefined,
       gradNorm,
       tokensPerSecond,
       msPerStep,
@@ -2078,7 +2078,7 @@ const handlers = {
       tokensPerStep,
       phase: remoteRun.lastPhase,
       quality: quality || null,
-      scheduleMode: 'wsd',
+      scheduleMode: REMOTE_SCHEDULE_MODE,
     });
     return { validationLoss: measured, trainingProbe: probe };
   },
