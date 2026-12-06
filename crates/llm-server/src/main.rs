@@ -29,6 +29,7 @@
 mod activity;
 mod auth;
 mod gpu_actor;
+mod library;
 mod protocol;
 mod routes;
 mod state;

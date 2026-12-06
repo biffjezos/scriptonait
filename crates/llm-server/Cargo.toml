@@ -27,6 +27,8 @@ tower-http = { version = "0.5", features = ["cors"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
+# Downloads for the page (`/fetch`): rustls, so the image needs no OpenSSL.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 
 # The dedicated GPU thread (gpu_actor.rs) drives llm-gpu's async calls
 # with this instead of a nested tokio runtime - the same role it plays
