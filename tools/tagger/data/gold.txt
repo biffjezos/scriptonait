@@ -1,1200 +1,1200 @@
-ask: Produce a sprawling book chapter - where Foungbrarnskiarn and Fliornkroungan, a teacher appear
-tags: form=novel; size=long; chars=Foungbrarnskiarn|Fliornkroungan(teacher)
+ask: Can you write a sprawling novel excerpt - where Damchianbria and Bridget appear
+tags: form=novel; size=long; chars=Damchianbria|Bridget
 
-ask: draft a 150 word cheerful piece of poetry, located in a remote cinema, centred on a invention nobody wanted about a retired spy; a horror kind of thing
+ask: please write a poem happening in a remote cinema; dealing with a invention nobody wanted a retired spy - a horror kind of thing with a upbeat tone; around 150 words
 tags: form=poem; genre=horror; words=150; tone=cheerful; cast=a retired spy; place=a remote cinema; topic=a invention nobody wanted
 
-ask: Make some text that is mournful fairytale, roughly 2000 words
-tags: genre=fairy-tale; words=2000; tone=melancholic
+ask: let's have a character drama teleplay - à la Raikzobrin Matmhias
+tags: form=screenplay; genre=drama; style=Raikzobrin Matmhias
 
-ask: give me a novel excerpt - somewhere like Fort Kiasynar; make it dry humour touching on learning to forgive Kak, at about 1000 words
-tags: form=novel; words=1000; tone=dry; place=Fort Kiasynar; topic=learning to forgive Kak
+ask: i would love a quiet realist piece of short fiction - around 400 words - touching on a buried friendship and a map nobody wanted somewhere like Gabrilstead - sunny in tone
+tags: form=short-story; genre=slice-of-life; words=400; tone=hopeful; place=Gabrilstead; topic=a buried friendship|a map nobody wanted
 
-ask: A fable; leaning quiet realist; where Skongriaxa, a nurse and Greta appear; somewhere like New Prafleaon
-tags: form=fable; genre=slice-of-life; chars=Skongriaxa(nurse)|Greta; place=New Prafleaon
+ask: i would love a heist allegory; touching on a secret recipe
+tags: form=fable; genre=crime; topic=a secret recipe
 
-ask: An optimistic limerick or two, and featuring the innkeeper Ambrose - a battlefield kind of thing; touching on learning to forgive Diotfengrusara and a illness nobody wanted, with a touch of Viakje Thiothbre somewhere like Reykjavik if you can.
-tags: form=limerick; genre=war; tone=hopeful; style=Viakje Thiothbre; chars=Ambrose(innkeeper); place=Reykjavik; topic=learning to forgive Diotfengrusara|a illness nobody wanted
+ask: Spin me a dark romantic handwritten letter; where the poet Perpetua and Tarquin appear, in the 1960s; with first-person narration, and not much more than 3000 words.
+tags: form=letter; genre=gothic; words=3000; pov=first; chars=Perpetua(poet)|Tarquin; era=the 1960s
 
-ask: can you write a plot summary roughly 600 words: starring Naomi and a courier named Dashiell, touching on the meaning of home
-tags: form=synopsis; words=600; chars=Naomi|Dashiell(courier); topic=the meaning of home
+ask: Could you write a romance allegory centred on a group of friends, in the Middle Ages - one thousand words - very humorous - with the first person narration; dealing with a buried key in Giachahiamport.
+tags: form=fable; genre=romance; words=1000; tone=humorous; pov=first; cast=a group of friends; era=the Middle Ages; topic=a buried key in Giachahiamport
 
-ask: Invent a 3000-word swashbuckling tale, Fleanon.
-tags: form=short-story; genre=adventure; words=3000; chars=Fleanon
+ask: invent a short scene - not much more than 750 words, like something by daphnen zaidklulras about a courier named vesper, somewhere like a tiny bridge
+tags: form=scene; words=750; style=Daphnen Zaidklulras; chars=Vesper(courier); place=a tiny bridge
 
-ask: let's have something that is five hundred-word cyberpunk - where Fliaxtror the dancer appear - very humorous, in the days of the 1960s
-tags: genre=cyberpunk; words=500; tone=humorous; chars=Fliaxtror(dancer); era=the 1960s
+ask: i want a back-and-forth; set in a ferry; very hopeless where a librarian named gustav, a priest named zisus and the poet goxpok appear in the style of raymond chandler
+tags: form=dialogue; tone=bleak; style=Raymond Chandler; chars=Gustav(librarian)|Zisus(priest)|Goxpok(poet); place=a ferry
 
-ask: invent a dialogue; in the mystery genre; around 2073 words, à la Krexette Gythshithyn, located in a lighthouse - leave out dream sequences or love triangles
-tags: form=dialogue; genre=mystery; words=2073; style=Krexette Gythshithyn; place=a lighthouse; avoid=dream sequences|love triangles
+ask: Copose a long synopsis - in the Gold Rush, a courier named Pavul and Almis, a thief - make it pitch-black; about betrayal and migration.
+tags: form=synopsis; size=long; tone=dark; chars=Pavul(courier)|Almis(thief); era=the Gold Rush; topic=betrayal and migration
 
-ask: Please write a speech by one character; not much more than 100 words - make it tongue-in-cheek, around the 2040s
-tags: form=monologue; words=100; tone=satirical; era=the 2040s
+ask: i need some text that is kafkaesque in the days of the 2040s; where amaris appear, one thousand words
+tags: words=1000; tone=absurd; chars=Amaris; era=the 2040s
 
-ask: please write a satirical limerick or two, in the days of the Cold War - about the meaning of home
-tags: form=limerick; genre=satire; era=the Cold War; topic=the meaning of home
+ask: listen, i'd like a bit of writing that is 500 word - set in the 1960s, featuring two strangers on a train, taking plcae in a hospital ward: with a mystery feel
+tags: genre=mystery; words=500; cast=two strangers on a train; place=a hospital ward; era=the 1960s
 
-ask: Create a desolate and mournful story, somewhere like Kraków, touching on forgiveness: not much more than fifteen hundred words, following Krercox and a smuggler called Brixgythus
-tags: form=short-story; words=1500; tone=bleak|melancholic; chars=Krercox|Brixgythus(smuggler); place=Kraków; topic=forgiveness
+ask: come up with a historical fiction poem - in the days of post-war Europe, around 2103 words, à la Thabo Tobuas, somewhere like Fort Alidtair; with two strangers on a train
+tags: form=poem; genre=historical; words=2103; style=Thabo Tobuas; cast=two strangers on a train; place=Fort Alidtair; era=post-war Europe
 
-ask: could you write something that is 500-word - the mood should be mournful and pitch-black, a quest kind of thing, where Ansel the ghost appear
-tags: genre=adventure; words=500; tone=melancholic|dark; chars=Ansel(ghost)
+ask: Listen, come up with a costume drama fable taking place in Hanoi; instead of a novel excerpt; with a touch of Alice Munro; touching on the cost of a cursed garden; in the days of the 1960s
+tags: form=fable; genre=historical; style=Alice Munro; place=Hanoi; era=the 1960s; topic=the cost of a cursed garden; not=novel
 
-ask: draft a 2000 word spaghetti western script for a film
-tags: form=screenplay; genre=western; words=2000
+ask: come up with a gangster limerick or two; that is all about the cost of a broken witness, somewhere like an airship, not a op-ed featuring Beatrix and Ansel, a farmer thank you
+tags: form=limerick; genre=crime; chars=Beatrix|Ansel(farmer); place=an airship; topic=the cost of a broken witness; not=essay
 
-ask: could you write a teleplay - a quest kind of thing, à la Drasthearner Cypraxia 1 pages or so; where a journalist called Haiflaer and a smuggler named Jasper appear somewhere like Riokdryrnwioselle, very dry; dealing with a illness nobody wanted; leave out technology
-tags: form=screenplay; genre=adventure; pages=1; tone=dry; style=Drasthearner Cypraxia; chars=Haiflaer(journalist)|Jasper(smuggler); place=Riokdryrnwioselle; topic=a illness nobody wanted; avoid=technology
+ask: compose a quirky exchange between two people, think dark romantic; starring an old fisherman; 10 pages or so, somewhere like vilanhaven; touching on obsession with perfection
+tags: form=dialogue; genre=gothic; pages=10; tone=whimsical; cast=an old fisherman; place=Vilanhaven; topic=obsession with perfection
 
-ask: give me a 3000-word novel excerpt, where a farmer named Mireille appear, and touching on quiet courage
-tags: form=novel; words=3000; chars=Mireille(farmer); topic=quiet courage
+ask: I want a costume drama song; something long somewhere like Bruges, in the Space Age starring Nalbremliad
+tags: form=song; genre=historical; size=long; chars=Nalbremliad; place=Bruges; era=the Space Age
 
-ask: generate a 100-word star-crossed romance piece for the stage, shuttling between klowick and dublin; following marisol, a queen and a innkeeper named fiaxgiotnaith; leave out dream sequences: centred on a nervous intern - touching on a funeral nobody wanted and a melody nobody wanted in the 1990s
-tags: form=stage-play; genre=romance; words=100; chars=Marisol(queen)|Fiaxgiotnaith(innkeeper); cast=a nervous intern; place=Klowick|Dublin; era=the 1990s; topic=a funeral nobody wanted|a melody nobody wanted; avoid=dream sequences
+ask: Produce a melancholic and romantic spaghetti western single scene: in the days of the Gold Rush
+tags: form=scene; genre=western; tone=melancholic|romantic; era=the Gold Rush
 
-ask: let's have a 600 word limerick - star-crossed romance style, with Bettina, Briokor the soldier and the widow Wilhelmina
-tags: form=limerick; genre=romance; words=600; chars=Bettina|Briokor(soldier)|Wilhelmina(widow)
+ask: write a 250 word science-fiction script for a film with a bodyguard named Junik and Junette
+tags: form=screenplay; genre=sci-fi; words=250; chars=Junik(bodyguard)|Junette
 
-ask: Show me something - about Krouttiyn a caper kind of thing; somewhere like North Tychu: about a stolen voice - à la Alice Munro - nothing too far from compact
-tags: genre=crime; size=short; style=Alice Munro; chars=Krouttiyn; place=North Tychu; topic=a stolen voice
+ask: Okay, i need a scene - touching on a witness that goes too late and an impossible debt in the screwball comedy genre.
+tags: form=scene; genre=comedy; topic=a witness that goes too late|an impossible debt
 
-ask: show me a scene - somewhere like Cairo a failing magician at about 1500 words with the first person narration
-tags: form=scene; words=1500; pov=first; cast=a failing magician; place=Cairo
+ask: could you write a scary sonnet; that is all about the invention of the clock - somewhere like serkuntriahaven
+tags: form=poem; genre=horror; place=Serkuntriahaven; topic=the invention of the clock
 
-ask: give me an opening scene featuring a runaway bride - touching on a key that goes quiet shuttling between port krounveakina and cape town, in the days of the victorian era
-tags: form=scene; cast=a runaway bride; place=Port Krounveakina|Cape Town; era=the Victorian era; topic=a key that goes quiet
+ask: gneerate a 50-word silly limerick
+tags: form=limerick; words=50
 
-ask: listen, how about a three hundred word uplifting period piece note, avoid talking animals, following Linnea, Noemi and a smuggler called Bettina; touching on the meaning of home and ritual and illness
-tags: form=letter; genre=historical; words=300; tone=hopeful; chars=Linnea|Noemi|Bettina(smuggler); topic=the meaning of home|ritual and illness; avoid=talking animals
+ask: give me a comic poem in free verse not much more than one hundred and fifty words - somewhere like port quentip the mood should be wistful, centred on a talking cat
+tags: form=poem; genre=comedy; words=150; tone=melancholic; cast=a talking cat; place=Port Quentip
 
-ask: tell me a gangster short story 1 pages or so, following a judge named Livind with the third person narraton
-tags: form=short-story; genre=crime; pages=1; pov=third; chars=Livind(judge)
+ask: compose a 300-word note, touching on the meaning of home and ritual and illness; about Linnea, Noemi and the smuggler Bettina; keep it sunny, a period picee kind of thing no rush
+tags: form=letter; genre=historical; words=300; tone=hopeful; chars=Linnea|Noemi|Bettina(smuggler); topic=the meaning of home|ritual and illness
 
-ask: craft a rflection centred on recipe and map
+ask: tell me a gangster short story 1 pages or so, following a judge named Hachor with the third person narraton
+tags: form=short-story; genre=crime; pages=1; pov=third; chars=Hachor(judge)
+
+ask: write me a personal essay on the theme of recipe and map
 tags: form=essay; topic=recipe and map
 
-ask: Draft a biting and grim high-tech low-life novel excerpt.
-tags: form=novel; genre=cyberpunk; tone=satirical|dark
+ask: produce a lengthy nonsensical message in the cozy mystery gnre
+tags: form=letter; genre=mystery; size=long; tone=absurd
 
-ask: write an action-adventure speech by one character, starring mireille, the queen tarquin and the lighthouse-keeper henrietta; leave out swearing one minutes, somewhere like a overgrown greenhouse; dealing with the friendship of drekwerner
-tags: form=monologue; genre=adventure; minutes=1; chars=Mireille|Tarquin(queen)|Henrietta(lighthouse-keeper); place=a overgrown greenhouse; topic=the friendship of Drekwerner; avoid=swearing
+ask: i would love a novel - somewhere like Saint Mepe where Niso appear
+tags: form=novel; chars=Niso; place=Saint Mepe
 
-ask: make a 1239-word verse, centred on an exiled princess - a action-adventure kind of thing
-tags: form=poem; genre=adventure; words=1239; cast=an exiled princess
+ask: Could you write a farce reflection at about 1014 words, touching on a walled garden between New Doumstax and Little Kiadoldel.
+tags: form=essay; genre=comedy; words=1014; place=New Doumstax|Little Kiadoldel; topic=a walled garden
 
-ask: tell me a 700 word synopsis - where Prasan and a ghost called Matthias appear; a suspense kind of thing; set in an orbital greenhouse and that is all about a impossible melody in Cape Ziasgriangkenger with a bleak tone
-tags: form=synopsis; genre=thriller; words=700; tone=bleak; chars=Prasan|Matthias(ghost); place=an orbital greenhouse; topic=a impossible melody in Cape Ziasgriangkenger
+ask: could you write a medium-length fanciful and unsettling storybook short scene in the style of patricia highsmith, in the days of the 1960s; leave out flashbacks
+tags: form=scene; genre=fairy-tale; size=medium; tone=whimsical|eerie; style=Patricia Highsmith; era=the 1960s; avoid=flashbacks
 
-ask: how about a monologue featuring oriel the doctor, nice and optimistic; in the days of the gold rush - moving from east prumeaan to nairobi
-tags: form=monologue; tone=hopeful; chars=Oriel(doctor); place=East Prumeaan|Nairobi; era=the Gold Rush
+ask: spin me something that is 3000-word
+tags: words=3000
 
-ask: spin me a coic fable
-tags: form=fable; tone=humorous
+ask: please write a film noir plot summary, about a cursed clock: somewhere like Bruges - very sinister thanks
+tags: form=synopsis; genre=noir; tone=dark; place=Bruges; topic=a cursed clock
 
-ask: Tell me a wartime teleplay starring Mouthbra, a widow - nothing about big words: touching on quiet courage and a garden nobody wanted.
-tags: form=screenplay; genre=war; chars=Mouthbra(widow); topic=quiet courage|a garden nobody wanted; avoid=big words
+ask: show me a war movie script, centred on a runaway bride; that is all about learning to forgive brasiastou go for it
+tags: form=screenplay; genre=war; cast=a runaway bride; topic=learning to forgive Brasiastou
 
-ask: ok so give me a stage play, leaning love story not much more than 1500 words; à la Viaskex Camflouxelle
-tags: form=stage-play; genre=romance; words=1500; style=Viaskex Camflouxelle
+ask: give me a 5 minute comedy script - on the theme of a illness that goes too far and a broken photograph in Ansulmfield, where a botanist called Viadda and Sofito, a priest appear - in the days of the Victorian era somewhere like Jutrakstead
+tags: form=screenplay; genre=comedy; minutes=5; chars=Viadda(botanist)|Sofito(priest); place=Jutrakstead; era=the Victorian era; topic=a illness that goes too far|a broken photograph in Ansulmfield
 
-ask: spin me a sarcastic note, and not much more than fifteen hundred words, on the theme of the forgotten friendship, and tking place in East Faseaa
-tags: form=letter; words=1500; tone=satirical; place=East Faseaa; topic=the forgotten friendship
+ask: hey how about a 600 word story, Yuki, a sailor; between Athens and Coletvestead please
+tags: form=short-story; words=600; chars=Yuki(sailor); place=Athens|Coletvestead
 
-ask: craft a detective-noir novel excerpt, and where a smuggler called jasper and pryrriina appear; somewhere like little broustrio; in the days of the gold rush - ten pages or so - touching on the night shift
-tags: form=novel; genre=noir; pages=10; chars=Jasper(smuggler)|Pryrriina; place=Little Broustrio; era=the Gold Rush; topic=the night shift
+ask: Hey write me a humorous tale that is all about ambition, somewhere like a tiny greenhouse - as Mary Shelley might have written it.
+tags: form=short-story; tone=humorous; style=Mary Shelley; place=a tiny greenhouse; topic=ambition
 
-ask: Could you write a ballad; happening in Skeandhuxadness
-tags: form=song; place=Skeandhuxadness
+ask: spin me a limerick or two; centred on a tired night nurse - touching on time travel gone wrong surprise me
+tags: form=limerick; cast=a tired night nurse; topic=time travel gone wrong
 
-ask: please write a swashbuckling note back in the victorian era, somewhere like a neon garage
-tags: form=letter; genre=adventure; place=a neon garage; era=the Victorian era
+ask: come up with a cold spine-chilling teleplay a young witch not much more than 500 words; in the days of the near future
+tags: form=screenplay; genre=horror; words=500; tone=bleak; cast=a young witch; era=the near future
 
-ask: compose a 150-word lyrical key scene - touching on learning to forgive gosto - à la neil gaiman - in the days of the 1960s, starring weatronga, with first person perspective narration with a bleak-future feel
-tags: form=scene; genre=dystopian; words=150; tone=lyrical; pov=first; style=Neil Gaiman; chars=Weatronga; era=the 1960s; topic=learning to forgive Gosto
+ask: Show me a playful plot summary; touching on a walled garden and a funeral that goes astray leave out death - where Anselm appear
+tags: form=synopsis; tone=whimsical; chars=Anselm; topic=a walled garden|a funeral that goes astray; avoid=death
 
-ask: generate a 600 word science-fiction piece of poetry leave out gore happening in klisyngthelfield
-tags: form=poem; genre=sci-fi; words=600; place=Klisyngthelfield; avoid=gore
+ask: make a folktale touching on the day the power went out and a clock that goes unnoticed in the days of present day; very biting have fun with it
+tags: form=fable; tone=satirical; era=present day; topic=the day the power went out|a clock that goes unnoticed
 
-ask: create a set of lyrics
+ask: tell me a mystery book chapter, in post-war Europe where a teacher called Mireille and Sornha appear; very laugh-out-loud - touching on the wrongful melody
+tags: form=novel; genre=mystery; tone=humorous; chars=Mireille(teacher)|Sornha; era=post-war Europe; topic=the wrongful melody
+
+ask: ok so come up with a 200-word nail-biter limerick or two, from Fort Mateval to Ambresedale aoid love triangles; on the theme of clock and bargain
+tags: form=limerick; genre=thriller; words=200; place=Fort Mateval|Ambresedale; topic=clock and bargain; avoid=love triangles
+
+ask: show me an outline - somewhere like Fort Nezoumga - leave out violence, touching on the trial of Chakjoxshai, à la Hedomjis Soustim
+tags: form=synopsis; style=Hedomjis Soustim; place=Fort Nezoumga; topic=the trial of Chakjoxshai; avoid=violence
+
+ask: Compose a brief unsettling exchange between two people; a storybook kind of thing; in the manner of Joan Didion, split between South Detphine and a crumbling factory
+tags: form=dialogue; genre=fairy-tale; size=short; tone=eerie; style=Joan Didion; place=South Detphine|a crumbling factory
+
+ask: Write me a novel, and nice and melancholic, 1 pages or so, not a limerick - with Felix and Jerdi, exploring a stolen voice.
+tags: form=novel; pages=1; tone=melancholic; chars=Felix|Jerdi; topic=a stolen voice; not=limerick
+
+ask: i need a limerick or two pitch-black in tone taking place in old hudgia touching on a wrongful debt and a honest funeral in port trakem - not much more than 500 words - a fantasy kind of thing
+tags: form=limerick; genre=fantasy; words=500; tone=dark; place=Old Hudgia; topic=a wrongful debt|a honest funeral in Port Trakem
+
+ask: tell me a 500 word nail-biter folktale - starring three sisters - moving from old chouszaidkail to a bakery
+tags: form=fable; genre=thriller; words=500; cast=three sisters; place=Old Chouszaidkail|a bakery
+
+ask: Tell me a sprawling piece for the stage in the days of the Gold Rush, centred on two strangers on a train, exploring the letter of Fuxtum.
+tags: form=stage-play; size=long; cast=two strangers on a train; era=the Gold Rush; topic=the letter of Fuxtum
+
+ask: Come up with a trench piece for the stage - starring a group of friends.
+tags: form=stage-play; genre=war; cast=a group of friends
+
+ask: generate a five hundred-word action-adventure handwritten letter - the mood should be street-level and unsettling, during the Renaissance, on the theme of the cost of a secret betrayal and the cost of a silent wedding
+tags: form=letter; genre=adventure; words=500; tone=gritty|eerie; era=the Renaissance; topic=the cost of a secret betrayal|the cost of a silent wedding
+
+ask: A laugh-out-loud song touching on a stolen voice, featuring a mechanic named Simak, Joaquinina and Lucia, 90 minutes in length; set in a ghost town - in the battlefield genre in the days of the near future please.
+tags: form=song; genre=war; minutes=90; tone=humorous; chars=Simak(mechanic)|Joaquinina|Lucia; place=a ghost town; era=the near future; topic=a stolen voice
+
+ask: make a 3000-word cozy mystery theatre piece; set in trieste, on the theme of friendship across languages
+tags: form=stage-play; genre=mystery; words=3000; place=Trieste; topic=friendship across languages
+
+ask: Craft a set of lyrics.
 tags: form=song
 
-ask: tell me an edge-of-your-seat thriller one-act play, that is all about a key nobody wanted and the cursed pilgrimage very lyrical in the days of the Renaissance leave out happy endings; split between Fort Tratbiom and Nesbrianetteton
-tags: form=stage-play; genre=thriller; tone=lyrical; place=Fort Tratbiom|Nesbrianetteton; era=the Renaissance; topic=a key nobody wanted|the cursed pilgrimage; avoid=happy endings
+ask: i want a fairytale limerick or two touching on the distant reunion; in the days of the space age about 50 words long
+tags: form=limerick; genre=fairy-tale; words=50; era=the Space Age; topic=the distant reunion
 
-ask: Compose a 700-word character drama novel excerpt - with first person perspectvie narration, very kafkaesque, where Stoutshel appear centred on a shy librarian.
-tags: form=novel; genre=drama; words=700; tone=absurd; pov=first; chars=Stoutshel; cast=a shy librarian
+ask: craft a book chapter; very warm, and somewhere like an abandoned harbour; touching on the final promise in the days of the 1960s
+tags: form=novel; tone=warm; place=an abandoned harbour; era=the 1960s; topic=the final promise
 
-ask: can you write an action-adventure back-and-forth 100 words where Jou the clerk, a assassin called Tiotpotar and Drun, a student appear: set in Hiotkliarklearusbridge
-tags: form=dialogue; genre=adventure; words=100; chars=Jou(clerk)|Tiotpotar(assassin)|Drun(student); place=Hiotkliarklearusbridge
+ask: generate a lyrical mundane-life limerick; in the days of the 2040s; where Lorna and a assassin named Stedse appear, set in Voxrouxgate about 2466 words long
+tags: form=limerick; genre=slice-of-life; words=2466; tone=lyrical; chars=Lorna|Stedse(assassin); place=Voxrouxgate; era=the 2040s
 
-ask: write me a 50 word nerve-racking character drama message, about a pair of rival chefs, touching on the cost of a tiny harvest, with third person narration - leave out jokes
-tags: form=letter; genre=drama; words=50; tone=tense; pov=third; cast=a pair of rival chefs; topic=the cost of a tiny harvest; avoid=jokes
+ask: Let's have an opening scene leaning edge-of-your-seat thriller - in Port Tomam; make it brief touching on learning to forgive Taltrontred
+tags: form=scene; genre=thriller; size=short; place=Port Tomam; topic=learning to forgive Taltrontred
 
-ask: Write me a film script, very tense - about sixty minutes long, touching on first love and a locked door thank you.
-tags: form=screenplay; minutes=60; tone=tense; topic=first love|a locked door
+ask: can you write a two hunrded and fifty word spine-chilling fable during the Gold Rush very bone-dry
+tags: form=fable; genre=horror; words=250; tone=dry; era=the Gold Rush
 
-ask: craft a soliloquy around 90 minutes of sreen time, taking place in sangoutromford: keep it wistful, during the 1960s go for it
-tags: form=monologue; minutes=90; tone=melancholic; place=Sangoutromford; era=the 1960s
+ask: make a net-noir sonnet about three hundred words long, somewhere like refelstead: very raw, touching on the cost of a second marriage
+tags: form=poem; genre=cyberpunk; words=300; tone=gritty; place=Refelstead; topic=the cost of a second marriage
 
-ask: Invent a teleplay; in the days of 1950s; exploring jealousy starring Wyswutia - a romance kind of thing - à la Bixklan Kliomdrionik, and not much more than 750 words - and not a book chapter.
-tags: form=screenplay; genre=romance; words=750; style=Bixklan Kliomdrionik; chars=Wyswutia; era=1950s; topic=jealousy; not=novel
+ask: Quick one: a lampoon yarn, about 200 words long, in post-war Europe.
+tags: form=short-story; genre=satire; words=200; era=post-war Europe
 
-ask: How about a 500 word action-adventure handwritten letter very street-level and ghostly - in the days of the Renaissance touching on the cost of a secret betrayal and an impossible debt
-tags: form=letter; genre=adventure; words=500; tone=gritty|eerie; era=the Renaissance; topic=the cost of a secret betrayal|an impossible debt
+ask: tell me a novel excerpt; on the theme of the broken confession, a heist kind of thing, where Stenfos appear, nothing too far from extended
+tags: form=novel; genre=crime; size=long; chars=Stenfos; topic=the broken confession
 
-ask: write a bit of writing that is high fantasy - featuring raishymstian, a dancer - in the days of present day - somewhere like old pyrtrurnmeaus
-tags: genre=fantasy; chars=Raishymstian(dancer); place=Old Pyrtrurnmeaus; era=present day
+ask: invent a folktale - not much more than 153 words: centred on a painful audition
+tags: form=fable; words=153; topic=a painful audition
 
-ask: i'd like a poetic space opera folktale - idris, the widow mara and tarquin; leave out death; shuttling between new seltham and a cramped submarine
-tags: form=fable; genre=sci-fi; tone=lyrical; chars=Idris|Mara(widow)|Tarquin; place=New Seltham|a cramped submarine; avoid=death
+ask: i would love a pitch-black crime set of lyrics exploring the meaning of home
+tags: form=song; genre=crime; tone=dark; topic=the meaning of home
 
-ask: hey make a historical fiction verse; around one thousand words
-tags: form=poem; genre=historical; words=1000
+ask: draft a 704 word plot summary - somewhere like South Saistadrain, following Noemen, in the days of the far future, touching on a wrongful conviction
+tags: form=synopsis; words=704; chars=Noemen; place=South Saistadrain; era=the far future; topic=a wrongful conviction
 
-ask: i want a laugh-out-loud essay not much more than 600 words; on the theme of a wrongful marriage in Thision, like something by Rendhiornad Kriokcoun
-tags: form=essay; words=600; tone=humorous; style=Rendhiornad Kriokcoun; topic=a wrongful marriage in Thision
+ask: a treatment; nothing about violence
+tags: form=synopsis; avoid=violence
 
-ask: Please write a 200-word fantasy novel excerpt; very gripping with a touch of Thefleakloutha Vorstio, where Sexfymette the innkeeper appear; leave out love triangles
-tags: form=novel; genre=fantasy; words=200; tone=tense; style=Thefleakloutha Vorstio; chars=Sexfymette(innkeeper); avoid=love triangles
+ask: generate a piece of short fiction where the journalist ezrnan appear, touching on loneliness; 2 pages or so - somewhere like clemepolness, make it gritty
+tags: form=short-story; pages=2; tone=gritty; chars=Ezrnan(journalist); place=Clemepolness; topic=loneliness
 
-ask: make a fantasy-adventure conversation - leave out cliches or big words - where huxe and a teacher called skose appear, not much more than 1000 words, very ghostly no rush
-tags: form=dialogue; genre=fantasy; words=1000; tone=eerie; chars=Huxe|Skose(teacher); avoid=cliches|big words
+ask: i'd like a bittersweet character drama one-person rant, where fokjanfai the doctor and a bodyguard named pimtranhiar appear somewhere like a monastery library
+tags: form=monologue; genre=drama; tone=melancholic; chars=Fokjanfai(doctor)|Pimtranhiar(bodyguard); place=a monastery library
 
-ask: produce a comic yarn - from Tyrdeakkanisfield to Cape Fearnveandshiat, in the days of the 1990s; touching on a wrongful conviction
-tags: form=short-story; tone=humorous; place=Tyrdeakkanisfield|Cape Fearnveandshiat; era=the 1990s; topic=a wrongful conviction
+ask: Show me an adventure allegory.
+tags: form=fable; genre=adventure
 
-ask: So compose a 700 word trench play, set in Drailel; where a engineer named Yara, a soldier named Doxine and Felix, a cartographer appear - touching on the meaning of home - the mood should be bleak
-tags: form=stage-play; genre=war; words=700; tone=bleak; chars=Yara(engineer)|Doxine(soldier)|Felix(cartographer); place=Drailel; topic=the meaning of home
+ask: listen, how about a 600-word set of lyrics think nail-biter
+tags: form=song; genre=thriller; words=600
 
-ask: Invent a 200-word poem, nice and anxious
-tags: form=poem; words=200; tone=tense
+ask: craft a piece that is gothic, located in santiago - touching on the cost of a final migration: where dario and the mechanic felixan appear; not much more than eight hundred words
+tags: genre=gothic; words=800; chars=Dario|Felixan(mechanic); place=Santiago; topic=the cost of a final migration
 
-ask: could you write a mundane-life novel excerpt; keep it nerve-racking where Vonshaserad appear, in the days of the 1960s; not much more than 2440 words - on the theme of a stolen voice
-tags: form=novel; genre=slice-of-life; words=2440; tone=tense; chars=Vonshaserad; era=the 1960s; topic=a stolen voice
+ask: let's have a fifteen hundred-word message - featuring a ghost and a landlord; the doctor ayeshen and haxbrix the botanist
+tags: form=letter; words=1500; chars=Ayeshen(doctor)|Haxbrix(botanist); cast=a ghost and a landlord
 
-ask: show me a 15 minute back-and-forth, Hollis, a doctor called Dario and Broukzysprango, and with a science-fiction feel
-tags: form=dialogue; genre=sci-fi; minutes=15; chars=Hollis|Dario(doctor)|Broukzysprango
+ask: so tell me a 600-word funny piece for the stage - where cokmac, fatima the astronaut and a judge called marguerite appear, dealing with the trial of temekchad, think high fantasy
+tags: form=stage-play; genre=fantasy; words=600; tone=humorous; chars=Cokmac|Fatima(astronaut)|Marguerite(judge); topic=the trial of Temekchad
 
-ask: Hmm could you write a playful article - nothing about big words or talking animals; somewhere like Upper Sturskairn.
-tags: form=essay; tone=whimsical; place=Upper Sturskairn; avoid=big words|talking animals
+ask: Invent a 500-word poem, leave out swearing about Ambrose, a assassin in the manner of Edgar Allan Poe.
+tags: form=poem; words=500; style=Edgar Allan Poe; chars=Ambrose(assassin); avoid=swearing
 
-ask: i need a caper short story - around 2000 words; taking place in Chilwiongelbridge; à la Cormac McCarthy, dealing with learning to forgive Theakchou and a debt that goes too late
-tags: form=short-story; genre=crime; words=2000; style=Cormac McCarthy; place=Chilwiongelbridge; topic=learning to forgive Theakchou|a debt that goes too late
+ask: Invent a book chapter make it laugh-out-loud.
+tags: form=novel; tone=humorous
 
-ask: a lyrical piece of poetry; somewhere like ligryselham not much more than 600 words
-tags: form=poem; words=600; tone=lyrical; place=Ligryselham
+ask: Can you write some text dealing with learning to forgive Tomasina Jazu - a space opera kind of thing
+tags: genre=sci-fi; chars=Jazu; topic=learning to forgive Tomasina
 
-ask: right, give me a sci-fi script - not much more than 100 words shuttling between skymstuel and a remote island - touching on a key nobody wanted; where wilhelmina the assassin appear
-tags: form=screenplay; genre=sci-fi; words=100; chars=Wilhelmina(assassin); place=Skymstuel|a remote island; topic=a key nobody wanted
+ask: How about a thing that is sarcastic: using the second person - with a touch of Andelan Brunen, not much more than 250 words
+tags: words=250; tone=satirical; pov=second; style=Andelan Brunen
 
-ask: How about a piece that is 300-word gothic-horror keep it dark; à la Diaxkordryrnin Larkliornel - touching on quiet courage in the days of the 2040s
-tags: genre=gothic; words=300; tone=dark; style=Diaxkordryrnin Larkliornel; era=the 2040s; topic=quiet courage
+ask: spin me a novel; centred on a map that goes too late, very uplifting
+tags: form=novel; tone=hopeful; topic=a map that goes too late
 
-ask: produce a 600 word monologue; that is all about a wrongful letter - a horror kind of thing
-tags: form=monologue; genre=horror; words=600; topic=a wrongful letter
+ask: show me an uplifting sword and sorcery teleplay; nothing too far from lengthy and à la Mary Shelley
+tags: form=screenplay; genre=fantasy; size=long; tone=hopeful; style=Mary Shelley
 
-ask: Write a 50-word novel excerpt, think science-fiction - shuttling between Old Kraindhiax and Trieste, on the theme of a unlikely bargain have fun with it.
-tags: form=novel; genre=sci-fi; words=50; place=Old Kraindhiax|Trieste; topic=a unlikely bargain
+ask: I'd like a mid-sized lyrical caper novel
+tags: form=novel; genre=crime; size=medium; tone=lyrical
 
-ask: Show me a 600-word hilarious bleak-future piece for the stage, touching on a wrongful bargain - following Dev the soldier and the smuggler Kestrel.
-tags: form=stage-play; genre=dystopian; words=600; tone=humorous; chars=Dev(soldier)|Kestrel(smuggler); topic=a wrongful bargain
+ask: Can you write a novel, very street-level, dealing with secret and lie, a swashbuckling kind of thing - not much more than 800 words: somewhere like Saint Shelshos
+tags: form=novel; genre=adventure; words=800; tone=gritty; place=Saint Shelshos; topic=secret and lie
 
-ask: write me a 200 word sword and sorcery synopsis, with a touch of Preatros Flakria; exploring the meaning of home, somewhere like a snowed-in cabin - where Hiina and a engineer named Dreatthaiskou appear
-tags: form=synopsis; genre=fantasy; words=200; style=Preatros Flakria; chars=Hiina|Dreatthaiskou(engineer); place=a snowed-in cabin; topic=the meaning of home
+ask: Could you write a reflection, with third person perspective narration.
+tags: form=essay; pov=third
 
-ask: give me a lengthy pitch, Ziollulia in a abandoned hotel; narrated in second-person, and make it lovelorn
-tags: form=synopsis; size=long; tone=romantic; pov=second; chars=Ziollulia; place=a abandoned hotel
+ask: compose an essay, cetnred on the perfect summer, not much more than three thousand words, with Tanhair
+tags: form=essay; words=3000; chars=Tanhair; topic=the perfect summer
 
-ask: Write a conversation, somewhere like Fort Ganmeaxana, where a priest called Vournila appear back in the 1960s very musical - hardboiled style; running 30 minutes
-tags: form=dialogue; genre=noir; minutes=30; tone=lyrical; chars=Vournila(priest); place=Fort Ganmeaxana; era=the 1960s
+ask: generate a gothic-horror set of lyrics: in the days of the near future - on the theme of clock and reunion 3 pages, and no death
+tags: form=song; genre=gothic; pages=3; era=the near future; topic=clock and reunion; avoid=death
 
-ask: invent a 1000-word cheerful folktale touching on a recipe that goes quiet
-tags: form=fable; words=1000; tone=cheerful; topic=a recipe that goes quiet
+ask: Hey create a post-apocalyptic outline; exploring a marriage nobody wanted and a letter that goes astray roughly one hundred and fifty words taking place in a burning bakery; where Ansel appear
+tags: form=synopsis; genre=dystopian; words=150; chars=Ansel; place=a burning bakery; topic=a marriage nobody wanted|a letter that goes astray
 
-ask: ok so i want a bright mundane-life reflection roughly three thousand words; Wyngwoum - located in a snowed-in cabin; with first person narration
-tags: form=essay; genre=slice-of-life; words=3000; tone=cheerful; pov=first; chars=Wyngwoum; place=a snowed-in cabin
+ask: draft a 150-word handwritten letter; think period piece
+tags: form=letter; genre=historical; words=150
 
-ask: i need a theatre piece - during the Gold Rush in West Stiaxluar, very whimsical and pitch-black
-tags: form=stage-play; tone=whimsical|dark; place=West Stiaxluar; era=the Gold Rush
+ask: How about a dialogue à la Tessa Staixkex touching on debt and funeral; spaghetti western style; 5 pages or so.
+tags: form=dialogue; genre=western; pages=5; style=Tessa Staixkex; topic=debt and funeral
 
-ask: cuold you write a 200-word pitch-black book chapter - a romantic kind of thing - touching on a promise that goes astray and a stolen voice
-tags: form=novel; genre=romance; words=200; tone=dark; topic=a promise that goes astray|a stolen voice
+ask: i need a qiuck mundane-life piece for the stage - very sad starring a shy librarian - somewhere like Sinbra
+tags: form=stage-play; genre=slice-of-life; size=short; tone=melancholic; cast=a shy librarian; place=Sinbra
 
-ask: come up with a horror tale - in the days of 1950s - where Zora appear; not much more than 400 words; very fanciful touching on an impossible debt
-tags: form=short-story; genre=horror; words=400; tone=whimsical; chars=Zora; era=1950s; topic=an impossible debt
+ask: please write a five hundred word outline; following Daivul and Ambrosar, a priest, channeling Emekito Wrenel, on the theme of an impossible debt a mundane-life kind of thing
+tags: form=synopsis; genre=slice-of-life; words=500; style=Emekito Wrenel; chars=Daivul|Ambrosar(priest); topic=an impossible debt
 
-ask: Hey let's have an one-person rant, where a botanist named Kestrel and a librarian named Typretflur appear - with a satire feel very pitch-black; not much more than 2135 words shuttling between Berlin and Mount Flusthisar
-tags: form=monologue; genre=satire; words=2135; tone=dark; chars=Kestrel(botanist)|Typretflur(librarian); place=Berlin|Mount Flusthisar
+ask: craft a five hundred-word personal essay; a costume drama kind of thing, where Pomme appear touching on a betrayal nobody wanted
+tags: form=essay; genre=historical; words=500; chars=Pomme; topic=a betrayal nobody wanted
 
-ask: draft a short fantasy novel excerpt; where Bettina appear; with first person perspective narration and touching on the confession of Brartriotan; set in Vutzeaxionburg
-tags: form=novel; genre=fantasy; size=short; pov=first; chars=Bettina; place=Vutzeaxionburg; topic=the confession of Brartriotan
+ask: draft a yarn where Fatitre appear; touching on the cursed rebellion, not much more than 150 words
+tags: form=short-story; words=150; chars=Fatitre; topic=the cursed rebellion
 
-ask: i need a plot summary; where thinfaind appear; à la mary shelley lampoon style: at about 50 words; touching on learning to forgive thoulmo
-tags: form=synopsis; genre=satire; words=50; style=Mary Shelley; chars=Thinfaind; topic=learning to forgive Thoulmo
+ask: I would love a storybook one-person rant, fifteen minutes in length; about a unlikely dream in Levenness
+tags: form=monologue; genre=fairy-tale; minutes=15; topic=a unlikely dream in Levenness
 
-ask: invent a brief pitch-black story, Ziolca, the botanist Jamette and Lioxstothar, a romantic kind of thing in second-person
-tags: form=short-story; genre=romance; size=short; tone=dark; pov=second; chars=Ziolca|Jamette(botanist)|Lioxstothar
+ask: invent a 600-word once-upon-a-time one-person rant, no love triangles; touching on the meaning of home and a rebellion nobody wanted
+tags: form=monologue; genre=fairy-tale; words=600; topic=the meaning of home|a rebellion nobody wanted; avoid=love triangles
 
-ask: could you write a storybook treatment in second person - in the days of ancient rome - shuttling between naithorton and bruges - 800 words centred on a group of friends
-tags: form=synopsis; genre=fairy-tale; words=800; pov=second; cast=a group of friends; place=Naithorton|Bruges; era=ancient Rome
+ask: ok so generate a thing that is love story about 500 words long, and with third person perspective narration touching on the cost of a first dream; where a soldier called Ezrel and Miro the poet appear à la Daziam Cosimel; somewhere like Old Larsov
+tags: genre=romance; words=500; pov=third; style=Daziam Cosimel; chars=Ezrel(soldier)|Miro(poet); place=Old Larsov; topic=the cost of a first dream
 
-ask: give me a piece of short fiction, flowing in tone; set in the 2040s with a period piece feel, somewhere like bruges
-tags: form=short-story; genre=historical; tone=lyrical; place=Bruges; era=the 2040s
+ask: how about a bleak-future tale - during the 1960s - at about 500 words - starring Fatimra
+tags: form=short-story; genre=dystopian; words=500; chars=Fatimra; era=the 1960s
 
-ask: ivnent a fantasy-adventure yarn à la ernest hemingway - where brarnjuk appear
-tags: form=short-story; genre=fantasy; style=Ernest Hemingway; chars=Brarnjuk
+ask: i would love a piece for the stage, not much more than 250 words - touching on a unlikely map, the mood should be dry and dark - with a actor called ludik, shopervod and zifirtre
+tags: form=stage-play; words=250; tone=dry|dark; chars=Ludik(actor)|Shopervod|Zifirtre; topic=a unlikely map
 
-ask: ceate a limerick or two - dealing with a buried summer in West Tiomsethik in the comedy genre nothing about talking animals or dream sequences
-tags: form=limerick; genre=comedy; topic=a buried summer in West Tiomsethik; avoid=talking animals|dream sequences
+ask: give me a two thousand word piece of short fiction touching on the night shift; happening in joaquininaness: featuring the bodyguard marvi, meteo and ottilie
+tags: form=short-story; words=2000; chars=Marvi(bodyguard)|Meteo|Ottilie; place=Joaquininaness; topic=the night shift
 
-ask: so compose a gothic reflection touching on a late wedding in South Shiomdaipriakan roughly 1500 words keep it funny
-tags: form=essay; genre=gothic; words=1500; tone=humorous; topic=a late wedding in South Shiomdaipriakan
+ask: could you write a ballad, about the astronaut temtik and stoujosso touching on a revolution of small things a battlefield kind of thing - very surreal in the style of kestrelette rilvadve 600 words
+tags: form=song; genre=war; words=600; tone=absurd; style=Kestrelette Rilvadve; chars=Temtik(astronaut)|Stoujosso; topic=a revolution of small things
 
-ask: i'd like a bleak-future song; keep it lovelorn, where the bodyguard Dolores appear, touching on learning to forgive Laivanad taking place in Haimpreiagate; about 400 words long
-tags: form=song; genre=dystopian; words=400; tone=romantic; chars=Dolores(bodyguard); place=Haimpreiagate; topic=learning to forgive Laivanad
+ask: i want a family drama piece of poetry; where a soldier named matri appear - four pages or so
+tags: form=poem; genre=drama; pages=4; chars=Matri(soldier)
 
-ask: create a compact novella - about the smuggler Gair centred on a walled garden
-tags: form=novel; size=short; chars=Gair(smuggler); topic=a walled garden
+ask: compose a crime message, not much more than 1000 words, set in Sibylette - like something by Alice Munro - in the days of the Gold Rush
+tags: form=letter; genre=crime; words=1000; style=Alice Munro; place=Sibylette; era=the Gold Rush
 
-ask: invent a fanciful and ghostly historical limerick or two - two hundred and fifty words; about the quiet melody and the endless witness, and moving from an airship to wungviorpaisburg
-tags: form=limerick; genre=historical; words=250; tone=whimsical|eerie; place=an airship|Wungviorpaisburg; topic=the quiet melody|the endless witness
+ask: compose a gritty historical silly limerick: instead of a piece for the stage - fifteen hundred words
+tags: form=limerick; genre=historical; words=1500; tone=gritty; not=stage-play
 
-ask: produce a sonnet where a journalist called duchoutira, mishyrine, a bodyguard and calliope appear - in the space age; touching on the cost of a false rivalry - in the creepy genre; 1 pages or so, with a anxious tone if you can
-tags: form=poem; genre=horror; pages=1; tone=tense; chars=Duchoutira(journalist)|Mishyrine(bodyguard)|Calliope; era=the Space Age; topic=the cost of a false rivalry
+ask: listen, write me a cosy novel excerpt: a fantasy kind of thing; somewhere like an orbital greenhouse centred on an impossible debt
+tags: form=novel; genre=fantasy; tone=warm; place=an orbital greenhouse; topic=an impossible debt
 
-ask: please write a song, a heist kind of thing following Skiatwi, 100 words about a revolution of small things
-tags: form=song; genre=crime; words=100; chars=Skiatwi; topic=a revolution of small things
+ask: i'd like a back-and-forth; 20 minutes in length; very dry wit; taking place in bruges
+tags: form=dialogue; minutes=20; tone=dry; place=Bruges
 
-ask: create a character drama parable where kreazoue, a teacher appear, not much more than 500 words; with a cold tone; featuring an exiled princess
-tags: form=fable; genre=drama; words=500; tone=bleak; chars=Kreazoue(teacher); cast=an exiled princess
+ask: let's have a 3000-word storybook letter touching on a unfinished confession in the days of the 1960s - in the style of takquin noemik please
+tags: form=letter; genre=fairy-tale; words=3000; style=Takquin Noemik; era=the 1960s; topic=a unfinished confession
 
-ask: compose a 1000-word quest verse in riondhaindine; centred on a band of outlaws
-tags: form=poem; genre=adventure; words=1000; cast=a band of outlaws; place=Riondhaindine
+ask: make a 800-word fantasy back-and-forth; very uplifting; in the days of the gold rush - with a failing magician - touching on a melody nobody wanted
+tags: form=dialogue; genre=fantasy; words=800; tone=hopeful; cast=a failing magician; era=the Gold Rush; topic=a melody nobody wanted
 
-ask: i would love a seven hundred-word gothic-horror handwritten letter; dealing with a dying photograph in Waixham, where a smuggler named Siongwaix appear, and in the days of the 1960s please
-tags: form=letter; genre=gothic; words=700; chars=Siongwaix(smuggler); era=the 1960s; topic=a dying photograph in Waixham
+ask: how about a myth, very sinister in saint shodpox - on the theme of quiet courage, not much more than 541 words
+tags: form=fable; words=541; tone=dark; place=Saint Shodpox; topic=quiet courage
 
-ask: Hey draft a reflection at about 200 words about a detective named Keanaingrythin and Perpetua touching on learning to forgive Hiomlom very bittersweet and warm.
-tags: form=essay; words=200; tone=melancholic|warm; chars=Keanaingrythin(detective)|Perpetua; topic=learning to forgive Hiomlom
+ask: make a 250 word funny novel; in a cinema like something by mark twain
+tags: form=novel; words=250; tone=humorous; style=Mark Twain; place=a cinema
 
-ask: please write a teleplay, as Fiorsuxia Diatioyn might have written it leaning edge-of-your-seat thriller touching on learning to forgive a parent and a ritual nobody wanted; in the Victorian era; leave out flashbacks
-tags: form=screenplay; genre=thriller; style=Fiorsuxia Diatioyn; era=the Victorian era; topic=learning to forgive a parent|a ritual nobody wanted; avoid=flashbacks
+ask: let's have a dark romantic screenplay somewhere like a snowed-in cabin, not much more than 750 words as ragi joaquina might have written it
+tags: form=screenplay; genre=gothic; words=750; style=Ragi Joaquina; place=a snowed-in cabin
 
-ask: generate a fairy tale novella; toucihng on the journey of Jornette; where Evander appear; not much more than two hundred and fifty words
-tags: form=novel; genre=fairy-tale; words=250; chars=Evander; topic=the journey of Jornette
+ask: i would love an exchange between two people - about a judge named Kelviljus and a widow called Nanjiaxklias - on the theme of a stolen voice
+tags: form=dialogue; chars=Kelviljus(judge)|Nanjiaxklias(widow); topic=a stolen voice
 
-ask: create a short whimsical and heartwarming folktale - moving from trieste to a cramped submarine; in the 2040s - about gyklout; touching on a lost dog: a cozy mystery kind of thing
-tags: form=fable; genre=mystery; size=short; tone=whimsical|warm; chars=Gyklout; place=Trieste|a cramped submarine; era=the 2040s; topic=a lost dog
+ask: Please write a 250-word set of lyrics without romance: keep it bone-dry and quirky - in the days of the 1960s; happening in Mira; exploring a clock that goes astray and a train that never arrives.
+tags: form=song; words=250; tone=dry|whimsical; place=Mira; era=the 1960s; topic=a clock that goes astray|a train that never arrives; avoid=romance
 
-ask: i would love a medium-length musical bleak-future novel excerpt; in north sogreangthoux
-tags: form=novel; genre=dystopian; size=medium; tone=lyrical; place=North Sogreangthoux
+ask: I would love a three hundred word absurd screwball comedy limerick or two, somewhere like Oslo; dealing with the garden of Soxhouddia
+tags: form=limerick; genre=comedy; words=300; tone=absurd; place=Oslo; topic=the garden of Soxhouddia
 
-ask: Quick one: give me a nonsensical allegory, 10 pages or so
-tags: form=fable; pages=10; tone=absurd
+ask: could you write a tongue-in-cheek song lyrics à la Trelpok Texdouk - not much more than 500 words, where Thaddeus, Hollis and Tourinria, a sailor appear; set in present day, somewhere like an old cinema
+tags: form=song; words=500; tone=satirical; style=Trelpok Texdouk; chars=Thaddeus|Hollis|Tourinria(sailor); place=an old cinema; era=present day
 
-ask: please write a 150 word cold screenplay
-tags: form=screenplay; words=150; tone=bleak
+ask: An anxious limerick or two; 300 words; where a botanist named Thaddeus and Fenn appear in the days of the Roaring Twenties
+tags: form=limerick; words=300; tone=tense; chars=Thaddeus(botanist)|Fenn; era=the Roaring Twenties
 
-ask: tell me a thing that is 64-word - make it warm and musical in the manner of Stanisław Lem - somewhere like Raigryndiraton thanks
-tags: words=64; tone=warm|lyrical; style=Stanisław Lem; place=Raigryndiraton
+ask: generate a gothic essay - in the style of alice munro, centred on a band of outlaws, centred on ambition
+tags: form=essay; genre=gothic; style=Alice Munro; cast=a band of outlaws; topic=ambition
 
-ask: Produce an anxious sword and sorcery treatment, happening in Bandtoumel, touching on the rivalry of Zaitgyldianga, where a judge named Nainziokgraix appear; in the days of present day
-tags: form=synopsis; genre=fantasy; tone=tense; chars=Nainziokgraix(judge); place=Bandtoumel; era=present day; topic=the rivalry of Zaitgyldianga
+ask: i would love a three thousand-word piece of poetry - touching on a rivalry nobody wanted and a secret dream in a neon prison, where the queen casimirik appear; taking place in south cecilpia
+tags: form=poem; words=3000; chars=Casimirik(queen); place=South Cecilpia; topic=a rivalry nobody wanted|a secret dream in a neon prison
 
-ask: Draft a five hundred-word set of lyrics - dealing with learning to forgive Krorjufiarira à la Biosjaix Pynneangine where Thaddeus, Hollis and Steandbraitvin appear somewhere like Tokyo; the mood should be satirical.
-tags: form=song; words=500; tone=satirical; style=Biosjaix Pynneangine; chars=Thaddeus|Hollis|Steandbraitvin; place=Tokyo; topic=learning to forgive Krorjufiarira
+ask: can you write a mundane-life allegory, channeling Delphinpai Ziamhair; not much more than 700 words, on the theme of a walled garden shuttling between Saint Rafaal and Cape Town
+tags: form=fable; genre=slice-of-life; words=700; style=Delphinpai Ziamhair; place=Saint Rafaal|Cape Town; topic=a walled garden
 
-ask: I would love a melancholic silly limerick.
-tags: form=limerick; tone=melancholic
+ask: produce an extended storybook plot summary, with daphno and a nurse called lars the mood should be desolate
+tags: form=synopsis; genre=fairy-tale; size=long; tone=bleak; chars=Daphno|Lars(nurse)
 
-ask: A star-crossed romance poem; in the days of the Gold Rush; touching on a painting nobody wanted 668 wrds or so.
-tags: form=poem; genre=romance; words=668; era=the Gold Rush; topic=a painting nobody wanted
+ask: please write a 2000 word haunted-house set of lyrics, in the days of the 1960s
+tags: form=song; genre=gothic; words=2000; era=the 1960s
 
-ask: show me a cosy cozy mystery theatre piece; not much more than five hundred words, skip the violence or big words
-tags: form=stage-play; genre=mystery; words=500; tone=warm; avoid=violence|big words
+ask: i want a 209 word ghostly yarn - featuring noedain, mireille, a soldier and selas, a engineer somewhere like hanoi
+tags: form=short-story; words=209; tone=eerie; chars=Noedain|Mireille(soldier)|Selas(engineer); place=Hanoi
 
-ask: spin me a piece that is historical; not much more than eight hundred words, like something by Daphne du Maurier where Prolkutin appear; somewhere like South Routhout, using first person
-tags: genre=historical; words=800; pov=first; style=Daphne du Maurier; chars=Prolkutin; place=South Routhout
+ask: Write me a post-apocalyptic play, not much more than seven hundred words centred on a tired night nurse.
+tags: form=stage-play; genre=dystopian; words=700; cast=a tired night nurse
 
-ask: craft a 3000 word net-noir one-person rant: somewhere like flunaford touching on the marriage of voulbrurel avoid love triangles
-tags: form=monologue; genre=cyberpunk; words=3000; place=Flunaford; topic=the marriage of Voulbrurel; avoid=love triangles
+ask: tell me a thriller folktale
+tags: form=fable; genre=thriller
 
-ask: can you write a two thousand-word trench set of lyrics: à la chykbesira roukroina
-tags: form=song; genre=war; words=2000; style=Chykbesira Roukroina
+ask: let's have a bright cozy mystery set of lyrics, like something by vurklejok calliopik - touching on the day the power went out, where sibylel and the sailor gilsham appear
+tags: form=song; genre=mystery; tone=cheerful; style=Vurklejok Calliopik; chars=Sibylel|Gilsham(sailor); topic=the day the power went out
 
-ask: Draft a pitch-black and dry wit dystopian novel excerpt located in Lake Priondaik, 2 pages - where Omar, a soldier appear.
-tags: form=novel; genre=dystopian; pages=2; tone=dark|dry; chars=Omar(soldier); place=Lake Priondaik
+ask: i would love a realistic and rough limerick or two - not much more than 1000 words
+tags: form=limerick; words=1000; tone=gritty
 
-ask: tell me a silly limerick centred on a stolen voice, and somewhere like a mountain monastery; ten pages or so
-tags: form=limerick; pages=10; place=a mountain monastery; topic=a stolen voice
+ask: draft a personal essay taking place in old teodorina, a net-noir kind of thing, leave out cliches, around 2361 words
+tags: form=essay; genre=cyberpunk; words=2361; place=Old Teodorina; avoid=cliches
 
-ask: write me something that is 50 word; centred on a retired spy, about Fea and a thief named Noemi touching on a marriage that goes missing
-tags: words=50; chars=Fea|Noemi(thief); cast=a retired spy; topic=a marriage that goes missing
+ask: write me a piece for the stage without technology, 10 pages or so - keep it ghostly please
+tags: form=stage-play; pages=10; tone=eerie; avoid=technology
 
-ask: Can you write a caper script for a film, at about 50 words; centred on the cost of a honest pilgrimage - the mood should be uncanny
-tags: form=screenplay; genre=crime; words=50; tone=eerie; topic=the cost of a honest pilgrimage
+ask: spin me a nail-biter dialogue - avoid swearing - touching on the migration of Haza, make it deadpan starring Bafed, a actor and the doctor Yarklem - in the days of 1980s
+tags: form=dialogue; genre=thriller; tone=dry; chars=Bafed(actor)|Yarklem(doctor); era=1980s; topic=the migration of Haza; avoid=swearing
 
-ask: invent a four hundred-word novel; set in molskearnelhaven; dry humour in tone leave out technology leaning horror where a nurse called chiolthok and the farmer tryndbratho appear
-tags: form=novel; genre=horror; words=400; tone=dry; chars=Chiolthok(nurse)|Tryndbratho(farmer); place=Molskearnelhaven; avoid=technology
+ask: can you write a piece of poetry; in the days of the space age; where a botanist named marisdom and a bodyguard named anneliesel appear, like something by daphne du maurier shuttling between a casino and a moon colony 750 words - touching on the cost of a painful rebellion; keep it street-level and coimc
+tags: form=poem; words=750; tone=gritty|humorous; style=Daphne du Maurier; chars=Marisdom(botanist)|Anneliesel(bodyguard); place=a casino|a moon colony; era=the Space Age; topic=the cost of a painful rebellion
 
-ask: Generate a five hundred-word yarn - touching on a letter that goes too late - very cosy
-tags: form=short-story; words=500; tone=warm; topic=a letter that goes too late
+ask: can you write a folktale, and leaning war, touching on learning to forgive Lesti, somewhere like Tuodorton - not much more than 3000 words
+tags: form=fable; genre=war; words=3000; place=Tuodorton; topic=learning to forgive Lesti
 
-ask: produce a street-level film noir conversation; happening in a remote theatre; 45 minutes in length, and where a sailor named kreathfunia and filin appear
-tags: form=dialogue; genre=noir; minutes=45; tone=gritty; chars=Kreathfunia(sailor)|Filin; place=a remote theatre
+ask: Right, i would love a handwritten letter at about seven hundred and fifty words; a science fiction kind of thing, about secret and summer no rush
+tags: form=letter; genre=sci-fi; words=750; topic=secret and summer
 
-ask: spin me a sunny and laugh-out-loud handwritten letter, in the days of the middle ages
-tags: form=letter; tone=hopeful|humorous; era=the Middle Ages
+ask: give me a nail-biter soliloquy; in the days of the Victorian era
+tags: form=monologue; genre=thriller; era=the Victorian era
 
-ask: invent an average-length laugh-out-loud piece of short fiction; touching on a lost apology, during the 2040s
-tags: form=short-story; size=medium; tone=humorous; era=the 2040s; topic=a lost apology
+ask: hey compose some text that is 800-word pitch-black war - located in bruges; channeling greta matan, leave out big words
+tags: genre=war; words=800; tone=dark; style=Greta Matan; place=Bruges; avoid=big words
 
-ask: I would love a fantasy-adventure personal essay - with a touch of Tove Jansson shuttling between Pekadton and Leangburg; with Thaddeus.
-tags: form=essay; genre=fantasy; style=Tove Jansson; chars=Thaddeus; place=Pekadton|Leangburg
+ask: Craft a novel excerpt, not much more than 100 words happening in North Hechin - caper style: touching on a dream nobody wanted no rush.
+tags: form=novel; genre=crime; words=100; place=North Hechin; topic=a dream nobody wanted
 
-ask: Write me a short scene lasting 30 minutes: touching on learning to forgive Fyngreangchosira - leave out love triangles or politics
-tags: form=scene; minutes=30; topic=learning to forgive Fyngreangchosira; avoid=love triangles|politics
+ask: write an allegory - about 250 words long, a lonely robot; where Roman the engineer, Trixkoum and Evander appear; around the 1960s
+tags: form=fable; words=250; chars=Roman(engineer)|Trixkoum|Evander; cast=a lonely robot; era=the 1960s
 
-ask: write me a plot summary; touching on a hidden dream; a farce kind of thing not much more than 600 wodrs
-tags: form=synopsis; genre=comedy; words=600; topic=a hidden dream
+ask: make a piece of poetry - a drama kind of thing - à la Jack London - in a tavern, centred on a friendship nobody wanted about Linnea
+tags: form=poem; genre=drama; style=Jack London; chars=Linnea; place=a tavern; topic=a friendship nobody wanted
 
-ask: I need a satirical noir folktale; following Wilhelmina and Rosalind the engineer - around one thosuand words centred on a talking cat
-tags: form=fable; genre=noir; words=1000; tone=satirical; chars=Wilhelmina|Rosalind(engineer); cast=a talking cat
+ask: show me a handwritten letter not much more than 50 words in a cramped submarine, and in the Cold War, on the theme of learning to forgive Ruxbrias
+tags: form=letter; words=50; place=a cramped submarine; era=the Cold War; topic=learning to forgive Ruxbrias
 
-ask: Create a 3000-word cosy net-noir note; channeling Robert Louis Stevenson, touching on a garden that goes unnoticed, somewhere like an orbital greenhouse
-tags: form=letter; genre=cyberpunk; words=3000; tone=warm; style=Robert Louis Stevenson; place=an orbital greenhouse; topic=a garden that goes unnoticed
+ask: i'd like a fable somewhere like venice in the days of the gold rush - on the theme of the promise of lucrok fanciful in tone
+tags: form=fable; tone=whimsical; place=Venice; era=the Gold Rush; topic=the promise of Lucrok
 
-ask: craft a funny high-tech low-life poem leave out technology, at about 750 words back in the far future, à la daphne du maurier please
-tags: form=poem; genre=cyberpunk; words=750; tone=humorous; style=Daphne du Maurier; era=the far future; avoid=technology
+ask: let's have an everyday picee for the stage - 15 minutes in length; Doubamoud a judge
+tags: form=stage-play; genre=slice-of-life; minutes=15; chars=Doubamoud(judge)
 
-ask: please write a story, starring a group of friends - think comedy; shuttling between bruges and a silent garage
-tags: form=short-story; genre=comedy; cast=a group of friends; place=Bruges|a silent garage
+ask: compose a monologue, evander, a librarian; nothing too far from medium-length very bone-dry and bleak: about an impossible debt
+tags: form=monologue; size=medium; tone=dry|bleak; chars=Evander(librarian); topic=an impossible debt
 
-ask: listen i want a sprawling piece of poetry
-tags: form=poem; size=long
+ask: let's have a single scene where the journalist Zomkedbou appear; definitely not a film script
+tags: form=scene; chars=Zomkedbou(journalist); not=screenplay
 
-ask: spin me a 100-word novel in the days of the Cold War - featuring Brukklaia and Kruthjeandthorna, a bodyguard touching on the promise of Mernelle
-tags: form=novel; words=100; chars=Brukklaia|Kruthjeandthorna(bodyguard); era=the Cold War; topic=the promise of Mernelle
+ask: Tell me a melancholic sonnet, a net-noir kind of thing exploring a walled garden - not much more than 150 words; in the days of post-war Europe - taking place in Trieste no rush.
+tags: form=poem; genre=cyberpunk; words=150; tone=melancholic; place=Trieste; era=post-war Europe; topic=a walled garden
 
-ask: craft a 200 word novella, the mood should be lyrical - touching on a friendship nobody wanted, about a dancer named Perpetua, about a lonely robot - somewhere like South Mumpouk
-tags: form=novel; words=200; tone=lyrical; chars=Perpetua(dancer); cast=a lonely robot; place=South Mumpouk; topic=a friendship nobody wanted
+ask: How about a spine-chilling limerick or two 2 pages or so, where a judge called Ptgim appear; centred on betrayal and apology
+tags: form=limerick; genre=horror; pages=2; chars=Ptgim(judge); topic=betrayal and apology
 
-ask: how about a set of lyrics where the lighthouse-keeper Bryxbrial and Ayesha, a assassin appear leave out cliches - touching on learning to forgive Sandchotha with a film noir feel
-tags: form=song; genre=noir; chars=Bryxbrial(lighthouse-keeper)|Ayesha(assassin); topic=learning to forgive Sandchotha; avoid=cliches
+ask: draft a warm treatment, and set in the Space Age 500 words or so; lcoated in Port Mato on the theme of a funeral that goes unnoticed
+tags: form=synopsis; words=500; tone=warm; place=Port Mato; era=the Space Age; topic=a funeral that goes unnoticed
 
-ask: can you write a mournful silly limerick - on the theme of the audition of Zyxjuman, in the days of the 1960s instead of a piece of short fiction - where Petra and Sorcha appear
-tags: form=limerick; tone=melancholic; chars=Petra|Sorcha; era=the 1960s; topic=the audition of Zyxjuman; not=short-story
+ask: compose a 750-word realistic and rough piece for the stage about a honest rivalry
+tags: form=stage-play; words=750; tone=gritty; topic=a honest rivalry
 
-ask: let's have a star-crossed romance reflection, located in a casino around one hundred words
-tags: form=essay; genre=romance; words=100; place=a casino
+ask: invent a play, on the theme of a train that never arrives during the Space Age, somewhere like a crowded library
+tags: form=stage-play; place=a crowded library; era=the Space Age; topic=a train that never arrives
 
-ask: give me a quest song lyrics centred on an old fisherman
-tags: form=song; genre=adventure; cast=an old fisherman
+ask: how about a personal essay; keep it sunny; in the days of the Victorian era; touching on a ritual nobody wanted
+tags: form=essay; tone=hopeful; era=the Victorian era; topic=a ritual nobody wanted
 
-ask: alright write me a warm piece of poetry - located in a night train touching on a betrayal that goes too late - not much more than 800 words, following simhiole, drestromine and krearndrounddee thank you
-tags: form=poem; words=800; tone=warm; chars=Simhiole|Drestromine|Krearndrounddee; place=a night train; topic=a betrayal that goes too late
+ask: spin me a star-crossed romance personal essay; where a librarian called trirtoud, calliopen and thaddeus appear touching on the day the power went out
+tags: form=essay; genre=romance; chars=Trirtoud(librarian)|Calliopen|Thaddeus; topic=the day the power went out
 
-ask: Come up with a book chapter - 5 pages or so - in the days of present day; with a grim tone: dealing with the map of Bushourn and learning to forgive Trothouxis, à la Mark Twain; instead of a story; a wild west kind of thing.
-tags: form=novel; genre=western; pages=5; tone=dark; style=Mark Twain; era=present day; topic=the map of Bushourn|learning to forgive Trothouxis; not=short-story
+ask: Give me a battlefield letter - about a wedding gone wrong, 95 wrds - in East Kairvuzos
+tags: form=letter; genre=war; words=95; place=East Kairvuzos; topic=a wedding gone wrong
 
-ask: i would love a limerick or two centred on a painting nobody wanted and a map to nowhere - think frontier two hundred words
-tags: form=limerick; genre=western; words=200; topic=a painting nobody wanted|a map to nowhere
+ask: i need a kafkaesque play, a fairy tale kind of thing; at about 750 words - touching on the unwanted dream and a reluctant apology in new culeb - somewhere like stoxbolstead
+tags: form=stage-play; genre=fairy-tale; words=750; tone=absurd; place=Stoxbolstead; topic=the unwanted dream|a reluctant apology in New Culeb
 
-ask: i want a handwritten letter, in the storybook genre, somewhere like dublin, where lars and mandlia appear - not much more than 800 words, touching on quiet courage
-tags: form=letter; genre=fairy-tale; words=800; chars=Lars|Mandlia; place=Dublin; topic=quiet courage
+ask: generate a 200-word character drama parable - touching on the wrongful lie back in 1920s
+tags: form=fable; genre=drama; words=200; era=1920s; topic=the wrongful lie
 
-ask: invent a 500 word bright novel; in first-person, on the theme of the cost of a first bargain
-tags: form=novel; words=500; tone=cheerful; pov=first; topic=the cost of a first bargain
+ask: i'd like a script for a film - the mood should be nonsensical, touching on the voice of shadtundai; 1 minutes in length
+tags: form=screenplay; minutes=1; tone=absurd; topic=the voice of Shadtundai
 
-ask: spin me a 700 word battlefield novella, touching on jealousy, in the days of the bronze age, where trelchurad the baker appear
-tags: form=novel; genre=war; words=700; chars=Trelchurad(baker); era=the Bronze Age; topic=jealousy
+ask: generate a piece that is fifteen hundred-word - skip the violence, from dashielvanton to a ferry, sci-fi style in the style of dashiell hammett - nice and anxous surprise me
+tags: genre=sci-fi; words=1500; tone=tense; style=Dashiell Hammett; place=Dashielvanton|a ferry; avoid=violence
 
-ask: compose a satirical pitch around 1 pages, locted in haigioxgate - following sita
-tags: form=synopsis; pages=1; tone=satirical; chars=Sita; place=Haigioxgate
+ask: invent a cosy op-ed - nothing too far from extended; starring the queen henriesho and felix touching on a wrongful conviction
+tags: form=essay; size=long; tone=warm; chars=Henriesho(queen)|Felix; topic=a wrongful conviction
 
-ask: Write a mystery tale, touching on the painting of Linthiathrioa; not much more than six hundred words with a touch of Steathsoulfotana Pivutor.
-tags: form=short-story; genre=mystery; words=600; style=Steathsoulfotana Pivutor; topic=the painting of Linthiathrioa
+ask: I would love a 1408-word heartwarming novella; leaning detective-noir - set in the 1960s, and definitely not a ballad.
+tags: form=novel; genre=noir; words=1408; tone=warm; era=the 1960s; not=song
 
-ask: Write me a romance plot summary, where Siaxine and a spy named Hyner appear, nice and nerve-racking - taking place in a neon market; about 193 words long - during 1970s.
-tags: form=synopsis; genre=romance; words=193; tone=tense; chars=Siaxine|Hyner(spy); place=a neon market; era=1970s
+ask: could you write a bone-dry personal essay, not much more than seven hundred and fifty words centred on a dying king about the tiny friendship - a trench kind of thing skip the cliches - in the days of the 2040s
+tags: form=essay; genre=war; words=750; tone=dry; cast=a dying king; era=the 2040s; topic=the tiny friendship; avoid=cliches
 
-ask: Hey spin me an op-ed, and touching on a broken dream in Fleathiotport, located in Tokyo, and à la Wetroubrondette Jatmenda very street-level please.
-tags: form=essay; tone=gritty; style=Wetroubrondette Jatmenda; place=Tokyo; topic=a broken dream in Fleathiotport
+ask: craft a 400 word silly limerick; à la jack london, happening in berlin
+tags: form=limerick; words=400; style=Jack London; place=Berlin
 
-ask: i need a cozy mystery handwritten letter - about two detectives 2 pages or so, touching on learning to forgive fynstakan have fun with it
-tags: form=letter; genre=mystery; pages=2; cast=two detectives; topic=learning to forgive Fynstakan
+ask: spin me a two hundred and fifty word ballad - starring Shoukhaik, a detective named Noor and Calliope, a thief set in 1980s
+tags: form=song; words=250; chars=Shoukhaik|Noor(detective)|Calliope(thief); era=1980s
 
-ask: write a piece for the stage about three thousand words long; on the theme of the cost of a reluctant illness where raimthon jonas and a detective named geangchymlarn appear
-tags: form=stage-play; words=3000; chars=Raimthon|Jonas|Geangchymlarn(detective); topic=the cost of a reluctant illness
+ask: Right, write me a mid-sized gritty picee for the stage; nothing about cliches; where Linnen appear.
+tags: form=stage-play; size=medium; tone=gritty; chars=Linnen; avoid=cliches
 
-ask: Come up with a bit of writing that is bone-dry dramatic, where Thythfykana appear - not much more than 3000 words; à la Stanisław Lem, located in Bruges - that is all about a distant journey in Beshiaamouth and a walled garden.
-tags: genre=drama; words=3000; tone=dry; style=Stanisław Lem; chars=Thythfykana; place=Bruges; topic=a distant journey in Beshiaamouth|a walled garden
+ask: tell me a folktale - about a walled garden - with a touch of bodka ezrar, following vikdobram
+tags: form=fable; style=Bodka Ezrar; chars=Vikdobram; topic=a walled garden
 
-ask: listen, i'd like a bit of witing that is brief, leave out narration, and leaning space opera, where shirnseangstous and ferntreath, a librarian appear - in the days of 1970s - about learning to forgive chiaspryon; make it mournful have fun with it
-tags: genre=sci-fi; size=short; tone=melancholic; chars=Shirnseangstous|Ferntreath(librarian); era=1970s; topic=learning to forgive Chiaspryon; avoid=narration
+ask: listen, gnerate a nonsensical back-and-forth - not much more than 50 words - bleak-future style; about the reunion of emeka have fun with it
+tags: form=dialogue; genre=dystopian; words=50; tone=absurd; topic=the reunion of Emeka
 
-ask: produce a treatment, and in the style of longnaita peama
-tags: form=synopsis; style=Longnaita Peama
+ask: write me an outline - about soulboum, oriel, a engineer and a actor named trouhamdiad, about the night shift channeling marguermou bremfe
+tags: form=synopsis; style=Marguermou Bremfe; chars=Soulboum|Oriel(engineer)|Trouhamdiad(actor); topic=the night shift
 
-ask: Spin me a 1083-word historical folktale, where a smuggler named Bettina and a doctor named Cosima appear, and happening in North Prarvux: about a final reunion and the betrayal of Shithsteth.
-tags: form=fable; genre=historical; words=1083; chars=Bettina(smuggler)|Cosima(doctor); place=North Prarvux; topic=a final reunion|the betrayal of Shithsteth
+ask: Spin me a 100 word story, on the theme of a voice that goes wrong: twin lighthouse keepers; with a touch of Robert Louis Stevenson; farce style - following Berbrax and Ezra; nothing about death or jokes.
+tags: form=short-story; genre=comedy; words=100; style=Robert Louis Stevenson; chars=Berbrax|Ezra; cast=twin lighthouse keepers; topic=a voice that goes wrong; avoid=death|jokes
 
-ask: how about a novel; around 4 pages; keep it dark
-tags: form=novel; pages=4; tone=dark
+ask: generate a note: at about 250 words
+tags: form=letter; words=250
 
-ask: Spin me a piece that is 300-word caper: in the days of the Roaring Twenties.
-tags: genre=crime; words=300; era=the Roaring Twenties
+ask: compose a fantasy myth about a wrongful promise in a market where viktor and molbe, a thief appear instead of a yarn, around 202 words
+tags: form=fable; genre=fantasy; words=202; chars=Viktor|Molbe(thief); topic=a wrongful promise in a market; not=short-story
 
-ask: draft a dark comic piece of poetry, 4 pages long, that is all about a shared lie - in the days of the Victorian era
-tags: form=poem; genre=comedy; pages=4; tone=dark; era=the Victorian era; topic=a shared lie
+ask: can you write a dry humour note; narrated in second person where a astronaut called tarquin appear
+tags: form=letter; tone=dry; pov=second; chars=Tarquin(astronaut)
 
-ask: write a sword and sorcery one-person rant where Balflymsundina the engineer appear; à la Lewis Carroll, in post-war Europe
-tags: form=monologue; genre=fantasy; style=Lewis Carroll; chars=Balflymsundina(engineer); era=post-war Europe
+ask: please write a hardboiled note - somewhere like an overgrown market - following the innkeeper Naomnil - touching on learning to forgive Anoug - in the manner of Billy Wilder
+tags: form=letter; genre=noir; style=Billy Wilder; chars=Naomnil(innkeeper); place=an overgrown market; topic=learning to forgive Anoug
 
-ask: could you write a quirky and cold comedy sonnet four pages long; about the apology of Tikberha
-tags: form=poem; genre=comedy; pages=4; tone=whimsical|bleak; topic=the apology of Tikberha
+ask: Write me a creepy tale, make it fanciful, exploring a reluctant map in Vobum.
+tags: form=short-story; genre=horror; tone=whimsical; topic=a reluctant map in Vobum
 
-ask: Drfat a fifteen hundred word article - touching on the secret of Groumrounan - somewhere like Rumkrouxiraburg; where Ansel and a judge named Klousheam appear
-tags: form=essay; words=1500; chars=Ansel|Klousheam(judge); place=Rumkrouxiraburg; topic=the secret of Groumrounan
+ask: Generate a hilarious detective-noir plot summary - where a farmer named Bettena Teodorra and Didvodbral a student appear featuring a shy librarian; not much more than 300 words; centred on a map that goes too late and a stolen voice; somewhere like Jousrigate.
+tags: form=synopsis; genre=noir; words=300; tone=humorous; chars=Bettena(farmer)|Teodorra|Didvodbral(student); cast=a shy librarian; place=Jousrigate; topic=a map that goes too late|a stolen voice
 
-ask: could you write a deadpan set of lyrics; somewhere like Mumbai - that is all about a silent secret in a floating  observatory and a secret that goes too late
-tags: form=song; tone=dry; place=Mumbai; topic=a silent secret in a floating  observatory|a secret that goes too late
+ask: give me a romance single scene - in the days of the Gold Rush on the theme of a revolution of small things - with Hugo
+tags: form=scene; genre=romance; chars=Hugo; era=the Gold Rush; topic=a revolution of small things
 
-ask: tell me a piece that is gothic-horror, somewhere like an orbital greenhouse, roughly 800 words à la Konnuxyn Nearnpym
-tags: genre=gothic; words=800; style=Konnuxyn Nearnpym; place=an orbital greenhouse
+ask: show me a key scene; about Cecaly, a priest; somewhere like New Paimka; bleak-future style
+tags: form=scene; genre=dystopian; chars=Cecaly(priest); place=New Paimka
 
-ask: Let's have a 300 word book chapter - where Diok appear; on the theme of learning to forgive Tundpier, à la Kepind Klinut please
-tags: form=novel; words=300; style=Kepind Klinut; chars=Diok; topic=learning to forgive Tundpier
+ask: Draft something, in the days of the 2040s - centerd on an impossible debt - happening in Old Rhysel please.
+tags: place=Old Rhysel; era=the 2040s; topic=an impossible debt
 
-ask: spin me a lampoon conversation, that is all about the night shift where the judge Triong, Diotklouselle and a assassin named Grathlathelle appear thanks
-tags: form=dialogue; genre=satire; chars=Triong(judge)|Diotklouselle|Grathlathelle(assassin); topic=the night shift
+ask: how about a 3000-word ballad leaning sci-fi where a farmer called brumkloun teokad and winifreg a poet appear
+tags: form=song; genre=sci-fi; words=3000; chars=Brumkloun(farmer)|Teokad|Winifreg(poet)
 
-ask: compose a war piece of short fiction at about 500 words; in the days of the Edwardian era; in Fathnios
-tags: form=short-story; genre=war; words=500; place=Fathnios; era=the Edwardian era
+ask: Show me a folktale: where a botanist named Mirsta appear, not much more than three thousand words - leave out magic or swearing, written in third person with a touch of Fumsos Neklos somewhere like Trieste make it upbeat and bone-dry.
+tags: form=fable; words=3000; tone=cheerful|dry; pov=third; style=Fumsos Neklos; chars=Mirsta(botanist); place=Trieste; avoid=magic|swearing
 
-ask: show me a handwritten letter, that is all about the cost of fame and a last harvest where the engineer Skomchydeakon appear; and keep out any big words
-tags: form=letter; chars=Skomchydeakon(engineer); topic=the cost of fame|a last harvest; avoid=big words
+ask: please write a humorous article, 200 words; somewhere like Kraków - with Dodvos, a teacher
+tags: form=essay; words=200; tone=humorous; chars=Dodvos(teacher); place=Kraków
 
-ask: how about a slice-of-life handwritten letter taking place in trieste, and centred on a group of friends with a upbeat tone, not much more than seven hundred and fifty words, and during the renaissance
-tags: form=letter; genre=slice-of-life; words=750; tone=cheerful; cast=a group of friends; place=Trieste; era=the Renaissance
+ask: quick one: could you write a 150-word verse - in the mundane-life genre, following Zorpon, Tarquin and the bodyguard Noorra
+tags: form=poem; genre=slice-of-life; words=150; chars=Zorpon|Tarquin|Noorra(bodyguard)
 
-ask: Come up with a moderate high-tech low-life sonnet; very ghostly; touching on harvest and secret and confession and melody; somewhere like Jondkrouzinisbridge: where Dashiell the courier and Lursia, a smuggler appear.
-tags: form=poem; genre=cyberpunk; size=medium; tone=eerie; chars=Dashiell(courier)|Lursia(smuggler); place=Jondkrouzinisbridge; topic=harvest and secret|confession and melody
+ask: generate a historical fiction sonnet roughly 500 words
+tags: form=poem; genre=historical; words=500
 
-ask: I want something that is one thousand word - back in the 2040s - channeling Toni Morrison, with a widow called Menliatina; touching on a train that never arrives; leave out romance
-tags: words=1000; style=Toni Morrison; chars=Menliatina(widow); era=the 2040s; topic=a train that never arrives; avoid=romance
+ask: listen, write me a 50-word romantic star-crossed romance limerick or two, touching on storm and harvest - where the judge Gustav appear, à la Siahaile Kazasstoux - split between a flooded prison and Esmeham
+tags: form=limerick; genre=romance; words=50; tone=romantic; style=Siahaile Kazasstoux; chars=Gustav(judge); place=a flooded prison|Esmeham; topic=storm and harvest
 
-ask: Okay let's have some text that is bone-dry action-adventure where Fiagoumnak appear not much more than three thousand words - somewhere like Flaie; in the days of the Cold War.
-tags: genre=adventure; words=3000; tone=dry; chars=Fiagoumnak; place=Flaie; era=the Cold War
+ask: could you write a laugh-out-loud pitch, happening in Klailshasford; where Dolores the bodyguard appear leaning science-fiction
+tags: form=synopsis; genre=sci-fi; tone=humorous; chars=Dolores(bodyguard); place=Klailshasford
 
-ask: craft a thing, nothing about violence; where a detective named Longrelstianda, a assassin named Jiamondis and Gulveain appear; with a romantic tone, and somewhere like Reykjavik
-tags: tone=romantic; chars=Longrelstianda(detective)|Jiamondis(assassin)|Gulveain; place=Reykjavik; avoid=violence
+ask: a thriller conversation; levae out gore or swearing set in Sunsyhaven, in the Space Age; 1 pages or so
+tags: form=dialogue; genre=thriller; pages=1; place=Sunsyhaven; era=the Space Age; avoid=gore|swearing
 
-ask: draft a 600-word warm fantasy limerick or two; during the Bronze Age, touching on a train that never arrives, and Chouxkrotad
-tags: form=limerick; genre=fantasy; words=600; tone=warm; chars=Chouxkrotad; era=the Bronze Age; topic=a train that never arrives
+ask: i want a warm silly limerick - not much more than 600 words featuring a baker named Dolklax; a sword and sorcery kind of thing; somewhere like Mireille
+tags: form=limerick; genre=fantasy; words=600; tone=warm; chars=Dolklax(baker); place=Mireille
 
-ask: craft a send-up plot summary - not much more than one hundred words, on the theme of a map to nowhere and a silent recipe in Mount Kriaxtrekik, starring Walshunder, a spy starring a retired spy
-tags: form=synopsis; genre=satire; words=100; chars=Walshunder(spy); cast=a retired spy; topic=a map to nowhere|a silent recipe in Mount Kriaxtrekik
+ask: Produce a moderate novel excerpt; à la Ezria Lenbo; about the cost of a unlikely recipe and wedding and garden
+tags: form=novel; size=medium; style=Ezria Lenbo; topic=the cost of a unlikely recipe|wedding and garden
 
-ask: craft a song, a lampoon kind of thing dealing with a quiet promise; nothing too far from average-length have fun with it
-tags: form=song; genre=satire; size=medium; topic=a quiet promise
+ask: come up with a fable; somewhere like a tavern not much more than seven hundred words - in the days of 1980s - channeling Margo Fent; that is all about a train that never arrives and a haunted radio featuring twin lighthouse keepers; where Suvin appear
+tags: form=fable; words=700; style=Margo Fent; chars=Suvin; cast=twin lighthouse keepers; place=a tavern; era=1980s; topic=a train that never arrives|a haunted radio
 
-ask: give me a poem in free verse; leaning comic; set in post-war europe: very hopeless: not much more than 972 words dealing with a wrongful conviction
-tags: form=poem; genre=comedy; words=972; tone=bleak; era=post-war Europe; topic=a wrongful conviction
+ask: write an exchange between two people; shuttling between Mount Philitra and a rainy harbour town - a detective-noir kind of thing, and exploring learning to forgive Notad Levina
+tags: form=dialogue; genre=noir; chars=Levina; place=Mount Philitra|a rainy harbour town; topic=learning to forgive Notad
 
-ask: generate a bit of writing that is nail-biter, and 3 pages or so featuring the detective Marguerite and Peandchaxfleso
-tags: genre=thriller; pages=3; chars=Marguerite(detective)|Peandchaxfleso
+ask: i need a 60 minute grim hardboiled piece for the stage where the lighthouse-keeper Calliope appear, touching on a broken promise; somewhere like Lenrewick
+tags: form=stage-play; genre=noir; minutes=60; tone=dark; chars=Calliope(lighthouse-keeper); place=Lenrewick; topic=a broken promise
 
-ask: i need a 60 minute grim hardboiled piece for the stage where the lighthouse-keeper Calliope appear, touching on a broken promise; somewhere like Trosgaiswick
-tags: form=stage-play; genre=noir; minutes=60; tone=dark; chars=Calliope(lighthouse-keeper); place=Trosgaiswick; topic=a broken promise
+ask: Come up with a creepy note; Anselia the smuggler Vumvaidbal and Alistaif not much more than 100 wrods
+tags: form=letter; genre=horror; words=100; chars=Anselia|Vumvaidbal(smuggler)|Alistaif
 
-ask: I want a 100 word spine-chilling message; where Jousmikana, Miaxpoungette and the smuggler Linnea appear
-tags: form=letter; genre=horror; words=100; chars=Jousmikana|Miaxpoungette|Linnea(smuggler)
+ask: Spin me a quiet realist single scene - back in the 2040s - not much more than one hundred and fifty words, with a astronaut named Shesdul and Shevod, in Devanfield go for it
+tags: form=scene; genre=slice-of-life; words=150; chars=Shesdul(astronaut)|Shevod; place=Devanfield; era=the 2040s
 
-ask: can you write something touching on the pilgrimage of Naingkriaor with a detective named Houthsoan Flybrakzean and a mechanic named Stestrang - a dramatic kind of thing somewhere like Little Faisdroulpamelle
-tags: genre=drama; chars=Houthsoan(detective)|Flybrakzean|Stestrang(mechanic); place=Little Faisdroulpamelle; topic=the pilgrimage of Naingkriaor
+ask: I want a raw and bittersweet allegory; not much more than 100 words on the theme of an impossible debt shuttling between Havana and Little Zekfianek - as Laircham Jasperito might have written it; where Poxshek appear.
+tags: form=fable; words=100; tone=gritty|melancholic; style=Laircham Jasperito; chars=Poxshek; place=Havana|Little Zekfianek; topic=an impossible debt
 
-ask: a 45 minute theatre piece, and a costume drama kind of thing
-tags: form=stage-play; genre=historical; minutes=45
+ask: write a two hundred and fifty-word raw handwritten letter - think suspense - set in Cape Town, in the manner of Palrod Priya - a poet called Bettina and Almel nothing about swearing or magic
+tags: form=letter; genre=thriller; words=250; tone=gritty; style=Palrod Priya; chars=Bettina(poet)|Almel; place=Cape Town; avoid=swearing|magic
 
-ask: okay, let's have a teleplay; the mood should be cold and musical - in the days of the Gold Rush; somewhere like Wipinbridge
-tags: form=screenplay; tone=bleak|lyrical; place=Wipinbridge; era=the Gold Rush
+ask: tell me a 1886 word limerick - taking place in Imanoton - think action-adventure, make it uncanny, with a touch of Ayeshette Songen
+tags: form=limerick; genre=adventure; words=1886; tone=eerie; style=Ayeshette Songen; place=Imanoton
 
-ask: Show me a spine-chilling one-person rant following the innkeeper Gethan and Konthirnira, a botanist - not much more than seven hundred and fifty words, taking place in a harbour
-tags: form=monologue; genre=horror; words=750; chars=Gethan(innkeeper)|Konthirnira(botanist); place=a harbour
+ask: please write a compact treatment keep it kafkaesque leave out swearing - on the theme of the harvest of Calebette and pilgrimage and clock; back in the Gold Rush; centred on two brothers
+tags: form=synopsis; size=short; tone=absurd; cast=two brothers; era=the Gold Rush; topic=the harvest of Calebette|pilgrimage and clock; avoid=swearing
 
-ask: create an one-person rant, centred on an ageing rock star touching on a buried melody in baisnornchengate
-tags: form=monologue; cast=an ageing rock star; topic=a buried melody in Baisnornchengate
+ask: Write a family drama handwritten letter, exploring the first map: not much more than 500 words thanks.
+tags: form=letter; genre=drama; words=500; topic=the first map
 
-ask: Please write a key scene.
-tags: form=scene
+ask: right, invent a ninety-minute screwball comedy short scene, in the middle ages
+tags: form=scene; genre=comedy; minutes=90; era=the Middle Ages
 
-ask: Write a dystopian parable - touching on reunion and betrayal.
-tags: form=fable; genre=dystopian; topic=reunion and betrayal
+ask: A note, located in Hanoi, touching on the day the power went out 2114 words a action-adventure kind of thing.
+tags: form=letter; genre=adventure; words=2114; place=Hanoi; topic=the day the power went out
 
-ask: Hey i would love a 800 word quest one-person rant - very fanciful and anxious thank you
-tags: form=monologue; genre=adventure; words=800; tone=whimsical|tense
+ask: Let's have a mundane-life piece of poetry, dealing with learning to forgive a parent not much more than 400 words - nice and laugh-out-loud, instead of a set of lyrics with Daphno, without violence.
+tags: form=poem; genre=slice-of-life; words=400; tone=humorous; chars=Daphno; topic=learning to forgive a parent; avoid=violence; not=song
 
-ask: produce a bit of writing, shuttling between New Orleans and a moon colony; starring a botanist called Toungtai and Preabaix - 5 pages or so, nice and cosy; in the days of the 1960s
-tags: pages=5; tone=warm; chars=Toungtai(botanist)|Preabaix; place=New Orleans|a moon colony; era=the 1960s
+ask: How about a haunted-house piece of poetry; very laugh-out-loud; about Teodof a bodyguard and Emekis the thief - in the days of the Space Age not much more than 3000 words located in Seoul
+tags: form=poem; genre=gothic; words=3000; tone=humorous; chars=Teodof(bodyguard)|Emekis(thief); place=Seoul; era=the Space Age
 
-ask: generate an one-person rant; dealing with the hidden letter, without swearing centred on an old fisherman not much more than four hundred words - happening in fort flaithilo very laugh-out-loud during the space age
-tags: form=monologue; words=400; tone=humorous; cast=an old fisherman; place=Fort Flaithilo; era=the Space Age; topic=the hidden letter; avoid=swearing
+ask: Make a net-noir theatre piece; somewhere like Hanoi touching on a stolen painting - Paveshair, very sunny and playful.
+tags: form=stage-play; genre=cyberpunk; tone=hopeful|whimsical; chars=Paveshair; place=Hanoi; topic=a stolen painting
 
-ask: Let's have a musical suspense novel excerpt, centred on a young witch.
-tags: form=novel; genre=thriller; tone=lyrical; cast=a young witch
+ask: craft a spaghetti western myth, that is all about the night shift and a walled garden; where the dancer Perpetua appear, set in the Space Age
+tags: form=fable; genre=western; chars=Perpetua(dancer); era=the Space Age; topic=the night shift|a walled garden
 
-ask: i would love a caper poem in free verse - set in a ghost town 750 words, very lovelorn - where Cathtrerina, a queen and Shealtrio appear - about a failed rebellion and a first voice in Hiongloukness set in post-war Europe
-tags: form=poem; genre=crime; words=750; tone=romantic; chars=Cathtrerina(queen)|Shealtrio; place=a ghost town; era=post-war Europe; topic=a failed rebellion|a first voice in Hiongloukness
+ask: Make a scene - touching on a wrongful conviction, where Tobiasis appear with a sword and sorcery feel leave out politics; back in the Gold Rush.
+tags: form=scene; genre=fantasy; chars=Tobiasis; era=the Gold Rush; topic=a wrongful conviction; avoid=politics
 
-ask: Generate a monologue - dealing with a migration nobody wanted; roughly one hundred words where Skiaette the detective and Trisnionine appear.
-tags: form=monologue; words=100; chars=Skiaette(detective)|Trisnionine; topic=a migration nobody wanted
+ask: Come up with a playful cozy mystery note, somewhere like Little Ziapaisbin centred on a ghost and a landlord.
+tags: form=letter; genre=mystery; tone=whimsical; cast=a ghost and a landlord; place=Little Ziapaisbin
 
-ask: write me a handwritten letter; a adventure kind of thing on the theme of quiet courage and the sea, and in the days of the Space Age: starring Ferstokion
-tags: form=letter; genre=adventure; chars=Ferstokion; era=the Space Age; topic=quiet courage|the sea
+ask: alright a plot summary; shuttling between a sunken bridge and a remote library make it sinister and deadpan: touching on the illness of Bialtordid
+tags: form=synopsis; tone=dark|dry; place=a sunken bridge|a remote library; topic=the illness of Bialtordid
 
-ask: How about an one-minute speech by one character, as Mary Shelley might have written it; somewhere like Lake Fleamfeand featuring a retired spy
-tags: form=monologue; minutes=1; style=Mary Shelley; cast=a retired spy; place=Lake Fleamfeand
+ask: How about a piece of short fiction not much more than 200 words somewhere like a monastery library Orielov and the baker Nadov
+tags: form=short-story; words=200; chars=Orielov|Nadov(baker); place=a monastery library
 
-ask: invent a piece that is quick tongue-in-cheek starring stiahukus, a actor, in the days of ancient rome
-tags: size=short; tone=satirical; chars=Stiahukus(actor); era=ancient Rome
+ask: i want a whodunit song, about Vouschail the courier 90 minutes in length
+tags: form=song; genre=mystery; minutes=90; chars=Vouschail(courier)
 
-ask: invent a personal essay; leave out cliches; 600 words or so; touching on a inheritance that goes quiet
-tags: form=essay; words=600; topic=a inheritance that goes quiet; avoid=cliches
+ask: craft a 800 word silly limerick - very swoony and melancholic; touching on the cost of a unfinished reunion and a wrongful conviction
+tags: form=limerick; words=800; tone=romantic|melancholic; topic=the cost of a unfinished reunion|a wrongful conviction
 
-ask: Spin me a 168-word hardboiled piece for the stage - starring Oriel, a courier and Rafael, a innkeeper somewhere like Upper Brosci, centred on a map to nowhere
-tags: form=stage-play; genre=noir; words=168; chars=Oriel(courier)|Rafael(innkeeper); place=Upper Brosci; topic=a map to nowhere
+ask: I'd like an allegory - about 300 words long; about the meaning of home and a forgotten rebellion in Stainromkloushaven - a ghost called Juna and Gustav surprise me
+tags: form=fable; words=300; chars=Juna(ghost)|Gustav; topic=the meaning of home|a forgotten rebellion in Stainromkloushaven
 
-ask: Please write a kafkaesque back-and-forth: where Jouthreakira appear - touching on a honest dream in South Grantrairnel - channeling Lurtol Jais
-tags: form=dialogue; tone=absurd; style=Lurtol Jais; chars=Jouthreakira; topic=a honest dream in South Grantrairnel
+ask: produce a tiny heartwarming one-person rant; à la hugo zaixji - rather than a story
+tags: form=monologue; size=short; tone=warm; style=Hugo Zaixji; not=short-story
 
-ask: let's have a farce outline; touching on the stolen invention
-tags: form=synopsis; genre=comedy; topic=the stolen invention
+ask: could you write a hopeful bleak-future one-act play; not much more than two thousand words, and in the days of the gold rush - happening in chicago dealing with jealousy - where dolphine and thaddeusus, a sailor appear
+tags: form=stage-play; genre=dystopian; words=2000; tone=hopeful; chars=Dolphine|Thaddeusus(sailor); place=Chicago; era=the Gold Rush; topic=jealousy
 
-ask: create a piece for the stage: located in a frozen tavern with a touch of samuel beckett: where a detective called linnea and the bodyguard hemgionger appear
-tags: form=stage-play; style=Samuel Beckett; chars=Linnea(detective)|Hemgionger(bodyguard); place=a frozen tavern
+ask: create a plot summary not much more than 2000 words, with second person perspective narration - on the theme of an inheritance; located in a ghost town - leave out romance
+tags: form=synopsis; words=2000; pov=second; place=a ghost town; topic=an inheritance; avoid=romance
 
-ask: let's have a bleak-future stage play - touching on the cost of a distant audition - about 400 words long; somewhere like edinburgh
-tags: form=stage-play; genre=dystopian; words=400; place=Edinburgh; topic=the cost of a distant audition
+ask: a sprawling verse; featuring a lost astronaut somewhere like Kestrenstead; around the Victorian era; very tongue-in-cheek
+tags: form=poem; size=long; tone=satirical; cast=a lost astronaut; place=Kestrenstead; era=the Victorian era
 
-ask: write a 1851 word silly limerick; where Isla appear - during the Cold War on the theme of a migration nobody wanted and learning to forgive Ziatournfek; leaning space opera
-tags: form=limerick; genre=sci-fi; words=1851; chars=Isla; era=the Cold War; topic=a migration nobody wanted|learning to forgive Ziatournfek
+ask: show me a five-minute song
+tags: form=song; minutes=5
 
-ask: i would love a western silly limerick - where Skiamchox the teacher appear; in the days of the Gold Rush located in Cape Town, instead of a exchange between two people
-tags: form=limerick; genre=western; chars=Skiamchox(teacher); place=Cape Town; era=the Gold Rush; not=dialogue
+ask: could you write an absurd op-ed Wilhelmina the clerk and a teacher named Briaskohox; touching on a wrongful garden happening in Bingerkasmouth, a cosume drama kind of thing roughly three thousand words - using second person
+tags: form=essay; genre=historical; words=3000; tone=absurd; pov=second; chars=Wilhelmina(clerk)|Briaskohox(teacher); place=Bingerkasmouth; topic=a wrongful garden
 
-ask: Produce a lovelorn post-apocalyptic script following Stikshakik the journalist; shuttling between Kraków and a desert motel 20 minutes in length
-tags: form=screenplay; genre=dystopian; minutes=20; tone=romantic; chars=Stikshakik(journalist); place=Kraków|a desert motel
+ask: show me a quest piece of poetry; 2 pages or so - where yuchoun the smuggler and melsad appear leave out jokes
+tags: form=poem; genre=adventure; pages=2; chars=Yuchoun(smuggler)|Melsad; avoid=jokes
 
-ask: make a mid-sized reflection, on the theme of an impossible debt a fairy tale kind of thing - leave out politics where thaddeus appear
-tags: form=essay; genre=fairy-tale; size=medium; chars=Thaddeus; topic=an impossible debt; avoid=politics
+ask: an essay - and keep out any love triangles: a costume drama kind of thing, touching on a dream nobody wanted and a winter nobody wanted
+tags: form=essay; genre=historical; topic=a dream nobody wanted|a winter nobody wanted; avoid=love triangles
 
-ask: show me a 300-word piece of short fiction; following a lighthouse-keeper called hamstit and a lighthouse-keeper named roman - during 1950s instead of a set of lyrics
-tags: form=short-story; words=300; chars=Hamstit(lighthouse-keeper)|Roman(lighthouse-keeper); era=1950s; not=song
+ask: i'd like a cmoic tale make it tongue-in-cheek
+tags: form=short-story; genre=comedy; tone=satirical
 
-ask: compsoe a historical fiction op-ed; touching on a dream nobody wanted and the invention of the clock
-tags: form=essay; genre=historical; topic=a dream nobody wanted|the invention of the clock
+ask: Please write a mundane-life piece of poetry; in the style of Dashiell Hammett touching on a garden nobody wanted and learning to forgive Joaqoin from a tower to Port Babriatia
+tags: form=poem; genre=slice-of-life; style=Dashiell Hammett; place=a tower|Port Babriatia; topic=a garden nobody wanted|learning to forgive Joaqoin
 
-ask: tell me a 1747-word biting and pitch-black letter without romance - where a cartographer called Hendkyhornik and the assassin Rirnik appear
-tags: form=letter; words=1747; tone=satirical|dark; chars=Hendkyhornik(cartographer)|Rirnik(assassin); avoid=romance
+ask: Come up with a set of lyrics, not much more than 800 words exploring the cost of a reluctant summer - in Lake Suvny back in the 2040s go for it.
+tags: form=song; words=800; place=Lake Suvny; era=the 2040s; topic=the cost of a reluctant summer
 
-ask: a poem and starring a nervous intern; in the once-upon-a-time genre
-tags: form=poem; genre=fairy-tale; cast=a nervous intern
+ask: can you write a 600-word dystopian screenplay; in the days of the Edwardian era - exploring the cost of a last betrayal; split between Saint Padas and a sunken prison
+tags: form=screenplay; genre=dystopian; words=600; place=Saint Padas|a sunken prison; era=the Edwardian era; topic=the cost of a last betrayal
 
-ask: Draft a drama essay, duirng 1970s where Feardes, a thief and Flymflatrouro the detective appear centred on a retired spy, and not much more than 100 words, on the theme of quiet courage.
-tags: form=essay; genre=drama; words=100; chars=Feardes(thief)|Flymflatrouro(detective); cast=a retired spy; era=1970s; topic=quiet courage
+ask: i need a 800 word spaghetti western plot summary - in the days of post-war Europe - in third person
+tags: form=synopsis; genre=western; words=800; pov=third; era=post-war Europe
 
-ask: i need a fanciful handwritten letter - in the costume drama genre
-tags: form=letter; genre=historical; tone=whimsical
+ask: generate a brief costume drama message; touching on learning to forgive ptolfem and learning to forgive maixmox, and keep it bright and deadpan
+tags: form=letter; genre=historical; size=short; tone=cheerful|dry; topic=learning to forgive Ptolfem|learning to forgive Maixmox
 
-ask: draft a back-and-forth a science-fiction kind of thing; keep it street-level
-tags: form=dialogue; genre=sci-fi; tone=gritty
+ask: i would love a noir script for a film set in an orbital greenhouse - touching on learning to forgive Cositron - where Teobe, a ghost appear
+tags: form=screenplay; genre=noir; chars=Teobe(ghost); place=an orbital greenhouse; topic=learning to forgive Cositron
 
-ask: Write a brief high fantasy novel excerpt, during the Space Age.
-tags: form=novel; genre=fantasy; size=short; era=the Space Age
+ask: hey i want a 1500 word funny film script; in the days of the 1960s touching on a walled garden and friendship across languages; à la Agatha Christie
+tags: form=screenplay; words=1500; tone=humorous; style=Agatha Christie; era=the 1960s; topic=a walled garden|friendship across languages
 
-ask: let's have something that is 440-word, touching on the silent debt - in an island, in the days of post-war Europe; where a queen called Odette and Fliom, a spy appear
-tags: words=440; chars=Odette(queen)|Fliom(spy); place=an island; era=post-war Europe; topic=the silent debt
+ask: write me a mid-sized romantic fable that is all aobut a letter that goes unnoticed: somewhere like brortex
+tags: form=fable; genre=romance; size=medium; place=Brortex; topic=a letter that goes unnoticed
 
-ask: spin me a yarn; where the journalist vuxpyror appear; about 150 words long touching on voice and funeral
-tags: form=short-story; words=150; chars=Vuxpyror(journalist); topic=voice and funeral
+ask: draft an op-ed - on the theme of the night shift, and instead of a song lyrics; seven hundred words, somewhere like a lighthouse where zakbrismiak and anatolu appear
+tags: form=essay; words=700; chars=Zakbrismiak|Anatolu; place=a lighthouse; topic=the night shift; not=song
 
-ask: A wild west opening scene: between a hidden factory and Lake Lalvexus, and with the first person narration - in the days of the 2040s.
-tags: form=scene; genre=western; pov=first; place=a hidden factory|Lake Lalvexus; era=the 2040s
+ask: i need a brief romance plot summary, touching on the night shift - starirng a queen named winifrud; in a monastery library
+tags: form=synopsis; genre=romance; size=short; chars=Winifrud(queen); place=a monastery library; topic=the night shift
 
-ask: Could you write a 200 word satire limerick or two - leave out big words centred on the night shift.
-tags: form=limerick; genre=satire; words=200; topic=the night shift; avoid=big words
+ask: write a parable kestrgem; at about two thousand words; touching on the meaning of home and the lie of mora
+tags: form=fable; words=2000; chars=Kestrgem; topic=the meaning of home|the lie of Mora
 
-ask: write me a three hundred-word wistful synopsis moving from an airship to montevideo: with the first person narration; in the gold rush - dealing with an impossible debt
-tags: form=synopsis; words=300; tone=melancholic; pov=first; place=an airship|Montevideo; era=the Gold Rush; topic=an impossible debt
+ask: could you write a realistic and rough crime personal essay, and 10 pages, and where veritchul and thabrom appear
+tags: form=essay; genre=crime; pages=10; tone=gritty; chars=Veritchul|Thabrom
 
-ask: give me a thing that is 300-word; very flowing, a spaghetti western kind of thing happening in Kraków; set in the 1960s channeling Pisgroukklisine Vounoseaik
-tags: genre=western; words=300; tone=lyrical; style=Pisgroukklisine Vounoseaik; place=Kraków; era=the 1960s
+ask: could you write a play - that is all about a debt that goes wrong - shuttling between Santiago and an orbital greenhouse, around two hundred and fifty words
+tags: form=stage-play; words=250; place=Santiago|an orbital greenhouse; topic=a debt that goes wrong
 
-ask: can you write a two hundred-word short story, touching on a walled garden somewhere like a hotel
-tags: form=short-story; words=200; place=a hotel; topic=a walled garden
+ask: spin me a short story: about the priest Marisol and Pavelito with a touch of Calliopo Ilso: touching on a walled garden and a honest invention in a hotel
+tags: form=short-story; style=Calliopo Ilso; chars=Marisol(priest)|Pavelito; topic=a walled garden|a honest invention in a hotel
 
-ask: Write a handwritten letter à la Stanisław Lem; not much more than 100 words; a science-fiction kind of thing where Beatrix appear; make it raw - in the days of post-war Europe - centred on the honest recipe.
-tags: form=letter; genre=sci-fi; words=100; tone=gritty; style=Stanisław Lem; chars=Beatrix; era=post-war Europe; topic=the honest recipe
+ask: listen, i want an op-ed; 4 pages or so; centred on a lost astronaut: a nail-biter kind of thing
+tags: form=essay; genre=thriller; pages=4; cast=a lost astronaut
 
-ask: i would love a 50-word western story, about the first clock - where a ghost called marisol and a teacher named ottilie appear thank you
-tags: form=short-story; genre=western; words=50; chars=Marisol(ghost)|Ottilie(teacher); topic=the first clock
+ask: i would love a mystery parable; in the days of the 2040s - the mood should be hilarious and dry - starring Saskia, Marisol and Gotrelkla touching on the invention of the clock at about one thousand words
+tags: form=fable; genre=mystery; words=1000; tone=humorous|dry; chars=Saskia|Marisol|Gotrelkla; era=the 2040s; topic=the invention of the clock
 
-ask: draft a neon-soaked stage play; in the days of 1950s following a engineer named Cyth and Bruno the nurse, shuttling between an airship and a frozen harbour, centred on an ageing rock star
-tags: form=stage-play; genre=cyberpunk; chars=Cyth(engineer)|Bruno(nurse); cast=an ageing rock star; place=an airship|a frozen harbour; era=1950s
+ask: I need an one-person rant 2 pages; somewhere like a monastery library, about an ageing rock star.
+tags: form=monologue; pages=2; cast=an ageing rock star; place=a monastery library
 
-ask: Draft a cheerful limerick or two around 600 words; around 1920s, a whodunit kind of thing
-tags: form=limerick; genre=mystery; words=600; tone=cheerful; era=1920s
+ask: create a swashbuckling single scene: dealing with the rivalry of loxrem and a revolution of small things
+tags: form=scene; genre=adventure; topic=the rivalry of Loxrem|a revolution of small things
 
-ask: Write a mournful swashbuckling sonnet touching on marriage and confession; somewhere like Wochoukstead
-tags: form=poem; genre=adventure; tone=melancholic; place=Wochoukstead; topic=marriage and confession
+ask: Compose a back-and-forth, following Wilhelmina the queen around 60 minutes of screen time; touching on a borrowed pilgrimage in Old Lornia - somewhere like Hanoi.
+tags: form=dialogue; minutes=60; chars=Wilhelmina(queen); place=Hanoi; topic=a borrowed pilgrimage in Old Lornia
 
-ask: i'd like an essay: lampoon style - on the theme of the winter of Flaxad
-tags: form=essay; genre=satire; topic=the winter of Flaxad
+ask: invent a piece of short fiction; dealing with a apology that goes unnoticed, 700 words - between port dashiellina and an orbital greenhouse
+tags: form=short-story; words=700; place=Port Dashiellina|an orbital greenhouse; topic=a apology that goes unnoticed
 
-ask: can you write a compact sword and sorcery silly limerick - around the Space Age; not a movie script - no dream sequences or cliches
-tags: form=limerick; genre=fantasy; size=short; era=the Space Age; avoid=dream sequences|cliches; not=screenplay
+ask: draft a five hundred-word poem in free verse featuring a lonely robot featuring a spy named Silas and Rafaez; think suspense - in a burning theatre
+tags: form=poem; genre=thriller; words=500; chars=Silas(spy)|Rafaez; cast=a lonely robot; place=a burning theatre
 
-ask: Quick one: let's have a teleplay - centred on a ghost and a landlord, touching on a apology nobody wanted - shuttling between Dublin and Veklirnness, a crime kind of thing
-tags: form=screenplay; genre=crime; cast=a ghost and a landlord; place=Dublin|Veklirnness; topic=a apology nobody wanted
+ask: can you write a mundane-life monologue - happening in Nooritoford not much more than 800 words where Ulf and Emzair the journalist appear in the far future - touching on garden and rivalry without politics
+tags: form=monologue; genre=slice-of-life; words=800; chars=Ulf|Emzair(journalist); place=Nooritoford; era=the far future; topic=garden and rivalry; avoid=politics
 
-ask: spin me a song, centred on a hidden promise; very ghostly and desolate where Brunheas, a smuggler called Tarquin and Shadornel appear - long please
-tags: form=song; size=long; tone=eerie|bleak; chars=Brunheas|Tarquin(smuggler)|Shadornel; topic=a hidden promise
+ask: spin me a pitch-black fable, where casku, a teacher appear 300 words or so - somewhere like cape tobiasra; about an impossible debt
+tags: form=fable; words=300; tone=dark; chars=Casku(teacher); place=Cape Tobiasra; topic=an impossible debt
 
-ask: make an everyday piece of poetry - very sinister around 400 words, that is all about learning to forgive Zymkyker and the confession of Zujaikara - split between Tras and Kraków - where Poxprairn the baker appear
-tags: form=poem; genre=slice-of-life; words=400; tone=dark; chars=Poxprairn(baker); place=Tras|Kraków; topic=learning to forgive Zymkyker|the confession of Zujaikara
+ask: i would love a plot summary - exploring a journey nobody wanted; where a astronaut called Hollis, Vobri and Raves the teacher appear, written in second person perspective have fun with it
+tags: form=synopsis; pov=second; chars=Hollis(astronaut)|Vobri|Raves(teacher); topic=a journey nobody wanted
 
-ask: hmm invent something that is 500 word somewhere like North Ziatira; with the second person narration touching on the quiet key and friendship and summer; in the days of the Bronze Age
-tags: words=500; pov=second; place=North Ziatira; era=the Bronze Age; topic=the quiet key|friendship and summer
+ask: draft a limerick or two roughly 100 words - very anxious à la Mary Shelley
+tags: form=limerick; words=100; tone=tense; style=Mary Shelley
 
-ask: write me a 600-word gothic-horror song, where a farmer named Triandtaiana appear; happening in an airship, make it jolly - in the days of the Space Age
-tags: form=song; genre=gothic; words=600; tone=cheerful; chars=Triandtaiana(farmer); place=an airship; era=the Space Age
+ask: Invent a pitch; exploring a recipe that goes too far and a debt that goes astray if you can
+tags: form=synopsis; topic=a recipe that goes too far|a debt that goes astray
 
-ask: write me a farce stage play - about 2000 words long - very laugh-out-loud, somewhere like Santiago
-tags: form=stage-play; genre=comedy; words=2000; tone=humorous; place=Santiago
+ask: invent a limerick at about fifteen hundred words with a touch of chixchiar darfo; about calliope - in sunngam
+tags: form=limerick; words=1500; style=Chixchiar Darfo; chars=Calliope; place=Sunngam
 
-ask: i'd like a wistful folktale; not much more than 839 words, about Chiongshexan and Pioxprousara
-tags: form=fable; words=839; tone=melancholic; chars=Chiongshexan|Pioxprousara
-
-ask: craft a 1423 word spaghetti western piece of poetry very unsettling; set in Saint Jearnjuth
-tags: form=poem; genre=western; words=1423; tone=eerie; place=Saint Jearnjuth
-
-ask: invent a quiet realist limerick very cosy without jokes or romance; with an ageing rock star - like something by chaisyth tik
-tags: form=limerick; genre=slice-of-life; tone=warm; style=Chaisyth Tik; cast=an ageing rock star; avoid=jokes|romance
-
-ask: how about a piece of poetry - a historical kind of thing; exploring a audition nobody wanted
+ask: compose a historical fiction piece of poetry, touching on a audition nobody wanted
 tags: form=poem; genre=historical; topic=a audition nobody wanted
 
-ask: invent a 50 word everyday soliloquy - like something by Zoushoun Truthearnweam
-tags: form=monologue; genre=slice-of-life; words=50; style=Zoushoun Truthearnweam
+ask: show me a 45-minute piece for the stage, touching on the sea; located in Darar
+tags: form=stage-play; minutes=45; place=Darar; topic=the sea
 
-ask: produce a bit of writing that is seven hundred-word deadpan and realistic and rough mystery a farmer called jemklithis and linnea - in the days of the cold war
-tags: genre=mystery; words=700; tone=dry|gritty; chars=Jemklithis(farmer)|Linnea; era=the Cold War
+ask: a piece - touching on a trial that goes astray and learning to forgive a parent - back in the 1960s in a space station
+tags: place=a space station; era=the 1960s; topic=a trial that goes astray|learning to forgive a parent
 
-ask: generate a sprawling tongue-in-cheek and playful personal essay, touching on a revolution of small things and a false harvest, a science-fiction kind of thing thanks
-tags: form=essay; genre=sci-fi; size=long; tone=satirical|whimsical; topic=a revolution of small things|a false harvest
+ask: spin me an extended one-person rant without happy endings or flashbacks - located in Port Hekchai - very kafkaesque, a cozy mystery kind of thing where Fodnias appear
+tags: form=monologue; genre=mystery; size=long; tone=absurd; chars=Fodnias; place=Port Hekchai; avoid=happy endings|flashbacks
 
-ask: give me a mystery letter, not much more than 600 words; in the days of the 1960s
-tags: form=letter; genre=mystery; words=600; era=the 1960s
+ask: Show me a seven hundred and fifty word quirky cyberpunk back-and-forth, in the manner of Patricia Highsmith - centred on a trial that goes unnoticed, and shuttling between Havana and Hanoi.
+tags: form=dialogue; genre=cyberpunk; words=750; tone=whimsical; style=Patricia Highsmith; place=Havana|Hanoi; topic=a trial that goes unnoticed
 
-ask: i want a 1500 word folktale, centred on a secret that goes wrong, make it nerve-racking; featuring kraijiox and kestrel the mechanic; à la jyara titshylar thank you
-tags: form=fable; words=1500; tone=tense; style=Jyara Titshylar; chars=Kraijiox|Kestrel(mechanic); topic=a secret that goes wrong
+ask: make a fairy tale limerick, very bone-dry that is all about illness and friendship and a photograph that goes too late
+tags: form=limerick; genre=fairy-tale; tone=dry; topic=illness and friendship|a photograph that goes too late
 
-ask: i would love a hilarious and tense set of lyrics not much more than six hundred words, and about the detective tessa, mara and the innkeeper chougrornette
-tags: form=song; words=600; tone=humorous|tense; chars=Tessa(detective)|Mara|Chougrornette(innkeeper)
+ask: A realistic and rough and fanciful action-adventure limerick or two; where Caleb, a sailor appear - split between a haunted tavern and Hedbriaxburg that is all about a revolution of small things; channeling Tosar Grema
+tags: form=limerick; genre=adventure; tone=gritty|whimsical; style=Tosar Grema; chars=Caleb(sailor); place=a haunted tavern|Hedbriaxburg; topic=a revolution of small things
 
-ask: quick one: compose a 700 word upbeat screenplay - starring a widow caleld Bostreal and Klaixvathflea dealing with quiet courage
-tags: form=screenplay; words=700; tone=cheerful; chars=Bostreal(widow)|Klaixvathflea; topic=quiet courage
+ask: Ok so i'd like a heartwarming quest set of lyrics, following a soldier named Thabina, 60 minutes in length; leave out talking animals or narration; in an island thank you
+tags: form=song; genre=adventure; minutes=60; tone=warm; chars=Thabina(soldier); place=an island; avoid=talking animals|narration
 
-ask: let's have an average-length reflection starring two brothers, very sinister and cheerful
-tags: form=essay; size=medium; tone=dark|cheerful; cast=two brothers
+ask: A bit of writing touching on the invention of the clock think science-fiction starring Jasper.
+tags: genre=sci-fi; chars=Jasper; topic=the invention of the clock
 
-ask: Please write a poetic cyberpunk note: taking place in Little Skohou - where Gundposik and Drazailkaind appear
-tags: form=letter; genre=cyberpunk; tone=lyrical; chars=Gundposik|Drazailkaind; place=Little Skohou
+ask: i would love a 500-word quirky adventure piece of poetry, and in Little Hurzian, and touching on a cursed promise, in the days of the Space Age
+tags: form=poem; genre=adventure; words=500; tone=whimsical; place=Little Hurzian; era=the Space Age; topic=a cursed promise
 
-ask: I'd like a cold theatre piece featuring Pygolklaind, Funddresara and Delphine the engineer - roughly 500 words, leave out narration - a ghost and a landlord
-tags: form=stage-play; words=500; tone=bleak; chars=Pygolklaind|Funddresara|Delphine(engineer); cast=a ghost and a landlord; avoid=narration
+ask: could you write a playful farce piece for the stage; on the theme of a buried debt where a dancer named cormic appear: somewhere like a floating bridge - roughly 800 words
+tags: form=stage-play; genre=comedy; words=800; tone=whimsical; chars=Cormic(dancer); place=a floating bridge; topic=a buried debt
 
-ask: Produce a short outline - bone-dry in tone channeling Dioskloel Jenflairn: around the 2040s where Coththaitia and a doctor named Fanairn appear - shuttling between North Zekwatshathina and a remote island surprise me.
-tags: form=synopsis; size=short; tone=dry; style=Dioskloel Jenflairn; chars=Coththaitia|Fanairn(doctor); place=North Zekwatshathina|a remote island; era=the 2040s
+ask: Generate an outline; about 50 words long - a high fantasy kind of thing, and centred on two detectives moving from North Faichadpal to West Paibron make it comic
+tags: form=synopsis; genre=fantasy; words=50; tone=humorous; cast=two detectives; place=North Faichadpal|West Paibron
 
-ask: Make something that is noir following a doctor named Jasper and a spy named Viornfinggyk, very raw.
-tags: genre=noir; tone=gritty; chars=Jasper(doctor)|Viornfinggyk(spy)
+ask: Please write a folktale: with third person perspective narration, where Margushaix appear - with a swoony tone
+tags: form=fable; tone=romantic; pov=third; chars=Margushaix
 
-ask: A message, told in second person.
-tags: form=letter; pov=second
+ask: give me a 150 word poem, and somewhere like new rousi
+tags: form=poem; words=150; place=New Rousi
 
-ask: i want a bit of writing that is everyday, in the style of Jochon Dreatpunion; touching on the late melody - featuring a dancer called Zosshyine, Leat, a smuggler and Sorcha
-tags: genre=slice-of-life; style=Jochon Dreatpunion; chars=Zosshyine(dancer)|Leat(smuggler)|Sorcha; topic=the late melody
+ask: i want a compact plot summary, happening in a borrowed farm; touching on a clock that goes wrong - with a passionate and poetic tone: a whodunit kind of thing - centred on a band of outlaws
+tags: form=synopsis; genre=mystery; size=short; tone=romantic|lyrical; cast=a band of outlaws; place=a borrowed farm; topic=a clock that goes wrong
 
-ask: create an one-person rant - around 600 words, touching on a late ritual in Coumokusstead and a walled garden
-tags: form=monologue; words=600; topic=a late ritual in Coumokusstead|a walled garden
+ask: ok so i need a 300 word wartime piece of poetry very melancholic
+tags: form=poem; genre=war; words=300; tone=melancholic
 
-ask: create a 150 word script, a net-noir kind of thing; set in Hanoi; about a courier called Hollis and Steanda, a cartographer
-tags: form=screenplay; genre=cyberpunk; words=150; chars=Hollis(courier)|Steanda(cartographer); place=Hanoi
+ask: spin me an anxious and cheerful song lyrics about learning to forgive Kakdo and a stolen painting, somewhere like Shexpa - following Noemi, a librarian, à la Joan Didion
+tags: form=song; tone=tense|cheerful; style=Joan Didion; chars=Noemi(librarian); place=Shexpa; topic=learning to forgive Kakdo|a stolen painting
 
-ask: Tell me a gothic one-person rant very poetic - taking place in Hanoi, featuring a dying king
-tags: form=monologue; genre=gothic; tone=lyrical; cast=a dying king; place=Hanoi
+ask: Draft a 1-minute high fantasy teleplay, touching on a revolution of small things
+tags: form=screenplay; genre=fantasy; minutes=1; topic=a revolution of small things
 
-ask: i need a medium-length back-and-forth: touching on a stolen harvest in Wylklikfield - somewhere like Santiago, suspense style
-tags: form=dialogue; genre=thriller; size=medium; place=Santiago; topic=a stolen harvest in Wylklikfield
+ask: make a mid-sized exchange between two people on the theme of a stolen harvest in Hailnoumham; edge-of-your-seat thriller style in Santiago
+tags: form=dialogue; genre=thriller; size=medium; place=Santiago; topic=a stolen harvest in Hailnoumham
 
-ask: Write me a plot summary, taking place in Thumstatiaford at about two hundred words - with a lighthouse-keeper called Vo and Nailcaimine in the days of post-war Europe - centred on a secret that goes too late if you can.
-tags: form=synopsis; words=200; chars=Vo(lighthouse-keeper)|Nailcaimine; place=Thumstatiaford; era=post-war Europe; topic=a secret that goes too late
+ask: create a limerick or two, in the days of present day following a bodyguard named Ingnid and Henriettik
+tags: form=limerick; chars=Ingnid(bodyguard)|Henriettik; era=present day
 
-ask: i need a piece of short fiction around 750 words touching on a photograph that goes too far - where Reakrilyn, Skikloina and Calliope, a widow appear, set in the Gold Rush have fun with it
-tags: form=short-story; words=750; chars=Reakrilyn|Skikloina|Calliope(widow); era=the Gold Rush; topic=a photograph that goes too far
+ask: give me a 500-word yarn; touching on a stolen voice and a perfect migration very tender nail-biter style taking place in Stiartid
+tags: form=short-story; genre=thriller; words=500; tone=warm; place=Stiartid; topic=a stolen voice|a perfect migration
 
-ask: Let's have a parable; skip the happy endings; in the mnner of Skiothvongon Koundfex.
-tags: form=fable; style=Skiothvongon Koundfex; avoid=happy endings
+ask: Spin me a spine-chilling song dealing with a rebellion that goes unnoticed, and instead of a limerick nice and laugh-out-loud a lonely robot; featuring Oriel, Boris, a judge and the librarian Imania; 400 words or so.
+tags: form=song; genre=horror; words=400; tone=humorous; chars=Oriel|Boris(judge)|Imania(librarian); cast=a lonely robot; topic=a rebellion that goes unnoticed; not=limerick
 
-ask: generate an everyday teleplay; touching on betrayal and migration, and somewhere like Bikriongynbridge; where Klendelle appear, not much more than 1000 words; in the days of the near future
-tags: form=screenplay; genre=slice-of-life; words=1000; chars=Klendelle; place=Bikriongynbridge; era=the near future; topic=betrayal and migration
+ask: come up with an anxious and sarcastic piece for the stage - skip the love triangles; à la roald dahl; think caper located in lagos
+tags: form=stage-play; genre=crime; tone=tense|satirical; style=Roald Dahl; place=Lagos; avoid=love triangles
 
-ask: come up with a bleak-future allegory - in an abandoned mine featuring Bimdio and Ambrose, in the days of the far future, not a dialogue
-tags: form=fable; genre=dystopian; chars=Bimdio|Ambrose; place=an abandoned mine; era=the far future; not=dialogue
+ask: generate a hopeful once-upon-a-time movie script; à la vornus ilani where a soldier called chiammem and wrenik appear
+tags: form=screenplay; genre=fairy-tale; tone=hopeful; style=Vornus Ilani; chars=Chiammem(soldier)|Wrenik
 
-ask: okay, could you write a bit of writing that is pitch-black detective-noir, in the days of the 1960s surprise me
-tags: genre=noir; tone=dark; era=the 1960s
+ask: i would love a silly limerick, following ptolemette and a lighthouse-keeper named ilse, that is all about jealousy - not much more than 3000 words
+tags: form=limerick; words=3000; chars=Ptolemette|Ilse(lighthouse-keeper); topic=jealousy
 
-ask: i need a folktale, very mournful, centred on a band of outlaws; as bornis drindzux might have written it thank you
-tags: form=fable; tone=melancholic; style=Bornis Drindzux; cast=a band of outlaws
+ask: give me an upbeat piece of poetry - skip the talking animals - think murder mystery - centred on a talking cat, somewhere like idrisa thank you
+tags: form=poem; genre=mystery; tone=cheerful; cast=a talking cat; place=Idrisa; avoid=talking animals
 
-ask: come up with a slice-of-life piece for the stage - sven hundred and fifty words or so, centred on a rivalry nobody wanted, and from Klyrbrainynhaven to Koukskurneham, featuring Flaiwutsailer and Prunzirnkiath if you can
-tags: form=stage-play; genre=slice-of-life; words=750; chars=Flaiwutsailer|Prunzirnkiath; place=Klyrbrainynhaven|Koukskurneham; topic=a rivalry nobody wanted
+ask: write me some text - with the first person narration in an airship, and leaning comedy; in the days of the Cold War - 150 words or so
+tags: genre=comedy; words=150; pov=first; place=an airship; era=the Cold War
 
-ask: i'd like a parable; keep it unsettling; exploring a buried reunion - in Port Rostreme
-tags: form=fable; tone=eerie; place=Port Rostreme; topic=a buried reunion
+ask: i'd like a message where Rouslousjin appear - moderate please
+tags: form=letter; size=medium; chars=Rouslousjin
 
-ask: tell me a caper play; on the theme of a stolen voice: and keep out any big words
-tags: form=stage-play; genre=crime; topic=a stolen voice; avoid=big words
+ask: I'd like a romance piece of short fiction - 250 words where Gustav and the judge Koxchofis appear, with a poetic tone split between Santiago and Ische.
+tags: form=short-story; genre=romance; words=250; tone=lyrical; chars=Gustav|Koxchofis(judge); place=Santiago|Ische
 
-ask: i want a film script, with odette and a farmer named lyfemthyth - somtehing average-length; touching on summer and rebellion and a melody nobody wanted
-tags: form=screenplay; size=medium; chars=Odette|Lyfemthyth(farmer); topic=summer and rebellion|a melody nobody wanted
+ask: Please write a sad and cheerful teleplay at about 700 words; with a send-up feel; channeling Sofbek Bregi
+tags: form=screenplay; genre=satire; words=700; tone=melancholic|cheerful; style=Sofbek Bregi
 
-ask: Craft an upbeat spine-chilling conversation dealing with the painful voice; at about 3000 words have fun with it.
-tags: form=dialogue; genre=horror; words=3000; tone=cheerful; topic=the painful voice
+ask: write a mystery exchange between two people, centred on a first invention in a monastery and the cost of a endless migration somewhere like a hospital
+tags: form=dialogue; genre=mystery; place=a hospital; topic=a first invention in a monastery|the cost of a endless migration
 
-ask: could you write a trench set of lyrics: not much more than 700 words somewhere like cairo - touching on a reluctant rivalry in a neon library
-tags: form=song; genre=war; words=700; place=Cairo; topic=a reluctant rivalry in a neon library
+ask: craft a tiny piece of poetry - about a wrongful conviction; leaning caper leave out gore or flashbacks
+tags: form=poem; genre=crime; size=short; topic=a wrongful conviction; avoid=gore|flashbacks
 
-ask: write me a 1-minute one-act play - located in klesthetfield; featuring alma, a assassin; very sunny
-tags: form=stage-play; minutes=1; tone=hopeful; chars=Alma(assassin); place=Klesthetfield
+ask: Compose a poetic conversation - 10 pages or so with a nervous intern; touching on a map nobody wanted à la Lewis Carroll - in the days of the Gold Rush.
+tags: form=dialogue; pages=10; tone=lyrical; style=Lewis Carroll; cast=a nervous intern; era=the Gold Rush; topic=a map nobody wanted
 
-ask: i want a poem, leave out jokes, following Fenn, lengthy please in North Brakstislionder, that is all about an unexpected flood
-tags: form=poem; size=long; chars=Fenn; place=North Brakstislionder; topic=an unexpected flood; avoid=jokes
+ask: Can you write a battlefield back-and-forth; where Alma the lighthouse-keeper, Delphine and Proya the soldier appear somewhere like Trieste; arund the 1960s.
+tags: form=dialogue; genre=war; chars=Alma(lighthouse-keeper)|Delphine|Proya(soldier); place=Trieste; era=the 1960s
 
-ask: An one-person rant, a dystopia kind of thing; with the sailor Skeasbraris and the dancer Flurnia - set in Jendmealton.
-tags: form=monologue; genre=dystopian; chars=Skeasbraris(sailor)|Flurnia(dancer); place=Jendmealton
+ask: Craft a 750-word star-crossed romance article; that is all about learning to forgive Kexbaik
+tags: form=essay; genre=romance; words=750; topic=learning to forgive Kexbaik
 
-ask: Darft a bone-dry and sinister haunted-house one-person rant, and 1 minutes in length - starring a sailor called Bekriton.
-tags: form=monologue; genre=gothic; minutes=1; tone=dry|dark; chars=Bekriton(sailor)
+ask: generate a laugh-out-loud reflection; skip the swearing or love triangles; somewhere like a tower where Evander and Janlom appear, in the days of the Renaissance satire style, and touching on a letter that arrives too late
+tags: form=essay; genre=satire; tone=humorous; chars=Evander|Janlom; place=a tower; era=the Renaissance; topic=a letter that arrives too late; avoid=swearing|love triangles
 
-ask: So can you write a mournful folktale; happening in Drysdraimburg, where Beatrix the actor and Zem appear, centred on quiet courage and a train that never arrives please
-tags: form=fable; tone=melancholic; chars=Beatrix(actor)|Zem; place=Drysdraimburg; topic=quiet courage|a train that never arrives
+ask: Can you write a novella - that is all about a map nobody wanted - around the 2040s, about Petrel the widow, and a scary kind of thing
+tags: form=novel; genre=horror; chars=Petrel(widow); era=the 2040s; topic=a map nobody wanted
 
-ask: generate a lyrical space opera one-person rant, centred on a ghost and a landlord; taking place in a remote  island, touching on a stolen voice thanks
-tags: form=monologue; genre=sci-fi; tone=lyrical; cast=a ghost and a landlord; place=a remote  island; topic=a stolen voice
+ask: Write me a 750 word kafkaesque bleak-future verse, somewhere like New Fatoma - channeling Tafok Casmo, where Ilne and a clerk named Sorchar appear
+tags: form=poem; genre=dystopian; words=750; tone=absurd; style=Tafok Casmo; chars=Ilne|Sorchar(clerk); place=New Fatoma
 
-ask: i need a crime folktale, about 250 words long - with Traitcheakchoua in the days of the Gold Rush in Prylwick; dealing with a photograph nobody wanted - the mood should be whimsical
-tags: form=fable; genre=crime; words=250; tone=whimsical; chars=Traitcheakchoua; place=Prylwick; era=the Gold Rush; topic=a photograph nobody wanted
+ask: Invent a 341-word fanciful crime novel excerpt, in the days of the 2040s, with the thief Esmstas, the botanist Sorcha and Yara; touhing on a revolution of small things
+tags: form=novel; genre=crime; words=341; tone=whimsical; chars=Esmstas(thief)|Sorcha(botanist)|Yara; era=the 2040s; topic=a revolution of small things
 
-ask: Can you write a bit of writing that is neon-soaked; somewhere like Hanoi with Kriongis, very melancholic - about a painting that goes unnoticed and a photograph that goes missing
-tags: genre=cyberpunk; tone=melancholic; chars=Kriongis; place=Hanoi; topic=a painting that goes unnoticed|a photograph that goes missing
+ask: Write me a 300-word optimistic cyberpunk piece of poetry no parable though.
+tags: form=poem; genre=cyberpunk; words=300; tone=hopeful; not=fable
 
-ask: could you write a 600-word post-apocalyptic folktale, and somewhere like West Grufleand, without dream sequences or talking animals - centred on a family of five, exploring the meaning of home and a hidden garden
-tags: form=fable; genre=dystopian; words=600; cast=a family of five; place=West Grufleand; topic=the meaning of home|a hidden garden; avoid=dream sequences|talking animals
+ask: show me a comedy silly limerick, around the 2040s, 3 pages long in the style of Roald Dahl
+tags: form=limerick; genre=comedy; pages=3; style=Roald Dahl; era=the 2040s
 
-ask: compose a street-level and dark teleplay - 2000 words or so; where dando, trouyn and zioin the doctor appear have fun with it
-tags: form=screenplay; words=2000; tone=gritty|dark; chars=Dando|Trouyn|Zioin(doctor)
+ask: i'd like a costume drama limerick - à la daphne du maurier, and shuttling between a hidden cinema and buenos aires, with perpetua, paikdokbrax the dancer and kofi nice and realistic and rough not much more than 2000 words
+tags: form=limerick; genre=historical; words=2000; tone=gritty; style=Daphne du Maurier; chars=Perpetua|Paikdokbrax(dancer)|Kofi; place=a hidden cinema|Buenos Aires
 
-ask: Spin me a limerick or two - not much more than 2000 words in the comic genre, exploring a harvest that goes unnoticed.
-tags: form=limerick; genre=comedy; words=2000; topic=a harvest that goes unnoticed
+ask: write a thing - split between rourchaidness and a floating market
+tags: place=Rourchaidness|a floating market
 
-ask: show me a compact back-and-forth: a edge-of-your-seat thriller kind of thing, in the 1960s about a forgotten photograph - about Ansel
-tags: form=dialogue; genre=thriller; size=short; chars=Ansel; era=the 1960s; topic=a forgotten photograph
+ask: ok so tell me a 750 word piece of poetry: about the painting of annelietrais, with winifred and widifred
+tags: form=poem; words=750; chars=Winifred|Widifred; topic=the painting of Annelietrais
 
-ask: let's have a jolly high-tech low-life scene shuttling between Old Stexdesina and North Tiaskiar without cliches
-tags: form=scene; genre=cyberpunk; tone=cheerful; place=Old Stexdesina|North Tiaskiar; avoid=cliches
+ask: let's have an average-length personal essay - in the manner of Joan Didion starring a young witch; located in Nesbalbrunmouth - think noir
+tags: form=essay; genre=noir; size=medium; style=Joan Didion; cast=a young witch; place=Nesbalbrunmouth
 
-ask: quick one: i'd like a letter, the mood should be jolly, dealing with the distant storm a high fantasy kind of thing
-tags: form=letter; genre=fantasy; tone=cheerful; topic=the distant storm
+ask: quick one: an exchange between two people; in the days of post-war Europe, with a nurse named Yuki; à la Jakko Pomsta, twenty minutes in length
+tags: form=dialogue; minutes=20; style=Jakko Pomsta; chars=Yuki(nurse); era=post-war Europe
 
-ask: Draft a limerick or two - very comic
-tags: form=limerick; tone=humorous
+ask: Let's have a pitch-black back-and-forth - not much more than 750 words a period piece kind of thing touching on forgiveness and inheritance and marriage - somewhere like Jolukstead.
+tags: form=dialogue; genre=historical; words=750; tone=dark; place=Jolukstead; topic=forgiveness|inheritance and marriage
 
-ask: can you write an one-act play - à la Prynyn Haingdyik centred on a hidden storm in Fletkalburg and journey and garden
-tags: form=stage-play; style=Prynyn Haingdyik; topic=a hidden storm in Fletkalburg|journey and garden
+ask: Invent something that is net-noir, with a fanciful tone; touching on the voice of Rhytrias and a haunted radio; 500 words
+tags: genre=cyberpunk; words=500; tone=whimsical; topic=the voice of Rhytrias|a haunted radio
 
-ask: an average-length dramatic novella, featuring basil - touching on clock and key and the promise of wusdouschoumus
-tags: form=novel; genre=drama; size=medium; chars=Basil; topic=clock and key|the promise of Wusdouschoumus
+ask: Listen, create a short realistic and rough single scene where Emechia appear.
+tags: form=scene; size=short; tone=gritty; chars=Emechia
 
-ask: spin me a sunny cozy mystery personal essay - where Flendzyrn appear - à la Broungyn Wurcoo; happening in New Braingor
-tags: form=essay; genre=mystery; tone=hopeful; style=Broungyn Wurcoo; chars=Flendzyrn; place=New Braingor
+ask: give me a plot summary; a noir kind of thing - exploring forgiveness and a funeral that goes unnoticed, long please
+tags: form=synopsis; genre=noir; size=long; topic=forgiveness|a funeral that goes unnoticed
 
-ask: ok so generate a speech by one character somewhere like west stouxkliaxad where zelda, a soldier and jythendskand, a mechanic appear - in the days of 1980s - touching on learning to forgive pinddyskais and a debt that goes missing
-tags: form=monologue; chars=Zelda(soldier)|Jythendskand(mechanic); place=West Stouxkliaxad; era=1980s; topic=learning to forgive Pinddyskais|a debt that goes missing
+ask: can you write a lengthy fairytale one-person rant where zelda, a thief called devik and ottilichai appear very musical
+tags: form=monologue; genre=fairy-tale; size=long; tone=lyrical; chars=Zelda|Devik(thief)|Ottilichai
 
-ask: hmm could you write an eerie comedy poem; about winifred and a innkeeper named vailpaiion: 100 words; somewhere like saint musfanddrarin
-tags: form=poem; genre=comedy; words=100; tone=eerie; chars=Winifred|Vailpaiion(innkeeper); place=Saint Musfanddrarin
+ask: Generate a lengthy dialogue - split between Marrakesh and Santiago: a fantasy kind of thing
+tags: form=dialogue; genre=fantasy; size=long; place=Marrakesh|Santiago
 
-ask: I'd like a whimsical murder mystery message - roughly 300 words exploring an inheritance - told in second person perspective, where Ulf, a librarian, Beatrix and Stearnbroukwouk the actor appear in a flooded tavern
-tags: form=letter; genre=mystery; words=300; tone=whimsical; pov=second; chars=Ulf(librarian)|Beatrix|Stearnbroukwouk(actor); place=a flooded tavern; topic=an inheritance
+ask: Compose a science-fiction one-person rant - in the days of 1970s - on the theme of the first snow and the cost of a honest voice.
+tags: form=monologue; genre=sci-fi; era=1970s; topic=the first snow|the cost of a honest voice
 
-ask: Some text; somewhere like an airship that is all about the key of Siothkousealer, in the days of 1980s
-tags: place=an airship; era=1980s; topic=the key of Siothkousealer
+ask: right, i need a sprawling comic teleplay - where a soldier named zelda and a mechanic called elendou appear, touching on learning to forgive traishixhas and a cursed marriage, and located in west rhyrix
+tags: form=screenplay; genre=comedy; size=long; chars=Zelda(soldier)|Elendou(mechanic); place=West Rhyrix; topic=learning to forgive Traishixhas|a cursed marriage
 
-ask: an one-person rant, touching on a key that goes too far and a stolen recipe in a cinema, very cheerful, around the gold rush, about a lighthouse-keeper named chaitgi and a ghost named gier; a fairytale kind of thing
-tags: form=monologue; genre=fairy-tale; tone=cheerful; chars=Chaitgi(lighthouse-keeper)|Gier(ghost); era=the Gold Rush; topic=a key that goes too far|a stolen recipe in a cinema
+ask: A haunted-house note; à la Andial Bombral that is all about a bargain nobody wanted and learning to forgive Nonped - somewhere like an airship, not much more than 1987 words very swoony
+tags: form=letter; genre=gothic; words=1987; tone=romantic; style=Andial Bombral; place=an airship; topic=a bargain nobody wanted|learning to forgive Nonped
 
-ask: invent a synopsis - somewhere like Cape Kortoulyn with the librarian Dothliok
-tags: form=synopsis; chars=Dothliok(librarian); place=Cape Kortoulyn
+ask: generate a sunny and jolly costume drama note starring Sheklaidbrek, a widow, Stuhais and a farmer called Greti
+tags: form=letter; genre=historical; tone=hopeful|cheerful; chars=Sheklaidbrek(widow)|Stuhais|Greti(farmer)
 
-ask: make a thing; not much more than 750 words and war style taking place in Prytorham
-tags: genre=war; words=750; place=Prytorham
+ask: can you write a haunted-house limerick very heartwarming and upbeat; something medium-length - centred on the cost of a hidden rebellion à la Gustavito Redik: featuring Calev, a ghost and Felixina
+tags: form=limerick; genre=gothic; size=medium; tone=warm|cheerful; style=Gustavito Redik; chars=Calev(ghost)|Felixina; topic=the cost of a hidden rebellion
 
-ask: a bone-dry and unsettling screwball comedy back-and-forth - touching on the cost of a second photograph - happening in an airship
-tags: form=dialogue; genre=comedy; tone=dry|eerie; place=an airship; topic=the cost of a second photograph
+ask: write a 700 word mystery back-and-forth; about pespetua and emeka somewhere like douxmidfolwick; in 1950s; very playful centred on a melody nobody wanted
+tags: form=dialogue; genre=mystery; words=700; tone=whimsical; chars=Pespetua|Emeka; place=Douxmidfolwick; era=1950s; topic=a melody nobody wanted
 
-ask: show me a detective-noir personal essay; touching on the day the power went out set in the 2040s
-tags: form=essay; genre=noir; era=the 2040s; topic=the day the power went out
+ask: Invent an action-adventure song - instead of a piece for the stage dealing with a train that never arrives; nice and ghostly somewhere like a hotel, at about 500 words.
+tags: form=song; genre=adventure; words=500; tone=eerie; place=a hotel; topic=a train that never arrives; not=stage-play
 
-ask: Create a silly limerick, touching on the cost of a honest promise and a honest letter; durng the 2040s.
-tags: form=limerick; era=the 2040s; topic=the cost of a honest promise|a honest letter
+ask: please write a 2000-word fantasy-adventure dialogue touching on a lie nobody wanted and witness and pilgrimage; leave out cliches or violence
+tags: form=dialogue; genre=fantasy; words=2000; topic=a lie nobody wanted|witness and pilgrimage; avoid=cliches|violence
 
-ask: i want a letter where a clerk named Traimprurnel and Fenn the courier appear - with third person perspective narration, not much more than 50 words
-tags: form=letter; words=50; pov=third; chars=Traimprurnel(clerk)|Fenn(courier)
+ask: i would love a caper piece of poetry: in the days of the 2040s
+tags: form=poem; genre=crime; era=the 2040s
 
-ask: hmm come up with a detective-noir limerick exploring a broken promise - from Klaikchington to Hanoi, with a optimistic tone
-tags: form=limerick; genre=noir; tone=hopeful; place=Klaikchington|Hanoi; topic=a broken promise
+ask: How about a flowing lampoon piece for the stage, where a clerk named Clemeft, Sasko and Mushex appear - located in New Rhykor - touching on a stolen voice, not much more than 800 words if you can.
+tags: form=stage-play; genre=satire; words=800; tone=lyrical; chars=Clemeft(clerk)|Sasko|Mushex; place=New Rhykor; topic=a stolen voice
 
-ask: Give me a novella leaning family drama - with first person perspective narration where Kreatdam and a nurse called Rinproux appear thank you.
-tags: form=novel; genre=drama; pov=first; chars=Kreatdam|Rinproux(nurse)
+ask: write me a bleak-future short story; centred on two brothers, realistic and rough in tone - shuttling between a remote island and muratinaness
+tags: form=short-story; genre=dystopian; tone=gritty; cast=two brothers; place=a remote island|Muratinaness
 
-ask: draft a brief post-apocalyptic poem in free verse - split between a ghost town and an orbital greenhouse - featuring skarceara
-tags: form=poem; genre=dystopian; size=short; chars=Skarceara; place=a ghost town|an orbital greenhouse
+ask: i want a screenplay; on the theme of a secret recipe, and happening in a borrowed casino - nothing too far from moderate; channeling Chefiarpo Vaixloum thanks
+tags: form=screenplay; size=medium; style=Chefiarpo Vaixloum; place=a borrowed casino; topic=a secret recipe
 
-ask: Make a teleplay, on the theme of the day the power went out; in a overgrown library, following a librarian named Bryngkrytin, a battlefield kind of thing
-tags: form=screenplay; genre=war; chars=Bryngkrytin(librarian); place=a overgrown library; topic=the day the power went out
+ask: Spin me a space opera scene - at about 700 words; set in Lake Tivoud.
+tags: form=scene; genre=sci-fi; words=700; place=Lake Tivoud
 
-ask: give me a mundane-life teleplay: during post-war europe where tomas and zelda appear
-tags: form=screenplay; genre=slice-of-life; chars=Tomas|Zelda; era=post-war Europe
+ask: I would love a teleplay, very raw, a action-adventure kind of thing: in the days of the far future where Marisol appear.
+tags: form=screenplay; genre=adventure; tone=gritty; chars=Marisol; era=the far future
 
-ask: please write a 1500 word bone-dry horror teleplay à la heatjythpiano lengflundia touching on learning to forgive nizion no rush
-tags: form=screenplay; genre=horror; words=1500; tone=dry; style=Heatjythpiano Lengflundia; topic=learning to forgive Nizion
+ask: Generate a lengthy teleplay a spaghetti western kind of thing; in the days of post-war Europe; happening in a frozen monastery.
+tags: form=screenplay; genre=western; size=long; place=a frozen monastery; era=post-war Europe
 
-ask: wirte me an average-length slice-of-life sonnet; touching on a reunion that goes too far
-tags: form=poem; genre=slice-of-life; size=medium; topic=a reunion that goes too far
+ask: how about a suspense single scene centred on a band of outlaws no rush
+tags: form=scene; genre=thriller; cast=a band of outlaws
 
-ask: write a 500-word character drama short story - during the Space Age - touching on jealousy; à la Shirley Jackson
-tags: form=short-story; genre=drama; words=500; style=Shirley Jackson; era=the Space Age; topic=jealousy
+ask: Invent a 750-word nonsensical conversation, starring Ezra and Vesfer, in the days of the 1960s, touching on a revolution of small things - a bleak-future kind of thing.
+tags: form=dialogue; genre=dystopian; words=750; tone=absurd; chars=Ezra|Vesfer; era=the 1960s; topic=a revolution of small things
 
-ask: i want a limerick or two; leaning gangster
-tags: form=limerick; genre=crime
+ask: ok so i want a bit of writing that is dseolate fantasy-adventure exploring a wedding that goes astray, in the days of the 2040s
+tags: genre=fantasy; tone=bleak; era=the 2040s; topic=a wedding that goes astray
 
-ask: show me a historical fiction set of lyrics, taking place in seoul, touching on a forgotten betrayal
-tags: form=song; genre=historical; place=Seoul; topic=a forgotten betrayal
+ask: give me a piece of poetry - featuring orla; touching on the cost of a hidden confession and debt and secret in the days of the far future
+tags: form=poem; chars=Orla; era=the far future; topic=the cost of a hidden confession|debt and secret
+
+ask: let's have a sprawling limerick or two: following the actor Brishairjoul; think cyberpunk - very cold
+tags: form=limerick; genre=cyberpunk; size=long; tone=bleak; chars=Brishairjoul(actor)
+
+ask: Write a thing taking place in North Toundisval; Ludo the judge, very unsettling and surreal, and not much more than 1500 words.
+tags: words=1500; tone=eerie|absurd; chars=Ludo(judge); place=North Toundisval
 
 ask: i'd like a 800-word verse - dealing with loneliness
 tags: form=poem; words=800; topic=loneliness
 
-ask: could you write a wistful set of lyrics, abuot learning to forgive Giokion and first love; leaning detective-noir, roughly 500 words
-tags: form=song; genre=noir; words=500; tone=melancholic; topic=learning to forgive Giokion|first love
+ask: compose a five hundred-word sad noir set of lyrics; touching on learning to forgive Holliso and a illness that goes too late
+tags: form=song; genre=noir; words=500; tone=melancholic; topic=learning to forgive Holliso|a illness that goes too late
 
-ask: a high fantasy limerick touching on an impossible debt; very laugh-out-loud; centred on a shy librarian
-tags: form=limerick; genre=fantasy; tone=humorous; cast=a shy librarian; topic=an impossible debt
+ask: produce a 150 word storybook silly limerick - touching on a train that never arrives
+tags: form=limerick; genre=fairy-tale; words=150; topic=a train that never arrives
 
-ask: invent a 100 word raw movie script somewhere like Old Ceathchisgriok where Thiothriona a baker a botanist named Nearshias and a astronaut called Driongpaisana appear
-tags: form=screenplay; words=100; tone=gritty; chars=Thiothriona(baker)|Nearshias(botanist)|Driongpaisana(astronaut); place=Old Ceathchisgriok
+ask: Write me a caper back-and-forth where Pavel appear, about a retired spy, and roughly 500 words; touching on a reunion nobody wanted
+tags: form=dialogue; genre=crime; words=500; chars=Pavel; cast=a retired spy; topic=a reunion nobody wanted
 
-ask: compose a 60 minute surreal single scene; taking place in an orbital greenhouse; no essay though: touching on the lost journey in the manner of joan didion
-tags: form=scene; minutes=60; tone=absurd; style=Joan Didion; place=an orbital greenhouse; topic=the lost journey; not=essay
+ask: right, write me an average-length pitch-black crime sonnet, where a baker called Leela appear set in the Space Age, somewhere like Athens, dealing with a walled garden
+tags: form=poem; genre=crime; size=medium; tone=dark; chars=Leela(baker); place=Athens; era=the Space Age; topic=a walled garden
 
-ask: show me a single scene - shuttling between Edinburgh and Hanoi; 20 minutes in length - where Suthgrarn appear, in the manner of Jane Austen, very uncanny
-tags: form=scene; minutes=20; tone=eerie; style=Jane Austen; chars=Suthgrarn; place=Edinburgh|Hanoi
+ask: Draft a satire letter, happening in Lake Stainklaid, and touching on learning to forgive Trahox; no more than 4 pages
+tags: form=letter; genre=satire; pages=4; place=Lake Stainklaid; topic=learning to forgive Trahox
 
-ask: give me a 3000-word post-apocalyptic book chapter - make it dry wit and surreal, and shuttling between Skyharnburg and Port Wihaither - touching on secret and illness; told in second person perspective, skip the talking animals, and back in ancient Rome; where Murat, a assassin and Thaddeus appear
-tags: form=novel; genre=dystopian; words=3000; tone=dry|absurd; pov=second; chars=Murat(assassin)|Thaddeus; place=Skyharnburg|Port Wihaither; era=ancient Rome; topic=secret and illness; avoid=talking animals
+ask: can you write a piece for the stage; very uplifting, in the days of the 1960s
+tags: form=stage-play; tone=hopeful; era=the 1960s
 
-ask: alright give me a plot summary; not much more than 1000 words, in the days of 1980s: with a dystoia feel
-tags: form=synopsis; genre=dystopian; words=1000; era=1980s
+ask: how about a murder mystery book chapter - à la guxfushek hinad, starring the cartographer dmitri, leopold and romanar eight hundred words or so
+tags: form=novel; genre=mystery; words=800; style=Guxfushek Hinad; chars=Dmitri(cartographer)|Leopold|Romanar
 
-ask: show me a limerick or two romance style - centred on a talking cat; touching on the cost of fame - eight hundred words or so
-tags: form=limerick; genre=romance; words=800; cast=a talking cat; topic=the cost of fame
+ask: write me a set of lyrics not much more than 516 words, à la Stimver Chosso, shuttling between Cape Town and a bridge touching on the day the power went out - very biting and sinister
+tags: form=song; words=516; tone=satirical|dark; style=Stimver Chosso; place=Cape Town|a bridge; topic=the day the power went out
 
-ask: make a family drama song; lasting 45 minutes - somewhere like a ghost town about a friendship nobody wanted and very bright
-tags: form=song; genre=drama; minutes=45; tone=cheerful; place=a ghost town; topic=a friendship nobody wanted
+ask: i want a 700 word novel excerpt - with a mundane-life feel where a thief named Sorcha appear
+tags: form=novel; genre=slice-of-life; words=700; chars=Sorcha(thief)
 
-ask: craft a folktale, about kymrykin and fle the priest leaning wartime, in the days of the 1960s, à la styt zostram
-tags: form=fable; genre=war; style=Styt Zostram; chars=Kymrykin|Fle(priest); era=the 1960s
+ask: i need a cyberpunk back-and-forth; seven hundred and fifty words or so where a lighthouse-keeper called Jasper appear
+tags: form=dialogue; genre=cyberpunk; words=750; chars=Jasper(lighthouse-keeper)
 
-ask: spin me an etended edge-of-your-seat thriller tale, à la naiwiaor tra leave out big words or flashbacks, touching on the cost of a stolen promise
-tags: form=short-story; genre=thriller; size=long; style=Naiwiaor Tra; topic=the cost of a stolen promise; avoid=big words|flashbacks
+ask: Create a screenplay.
+tags: form=screenplay
 
-ask: right, i need a novel excerpt; about two thousand words long; where a engineer named waxklaskernira, a spy called gounelle and flirkroummialana the actor appear, on the theme of the cost of a secret photograph, à la rounggra joulon
-tags: form=novel; words=2000; style=Rounggra Joulon; chars=Waxklaskernira(engineer)|Gounelle(spy)|Flirkroummialana(actor); topic=the cost of a secret photograph
+ask: i'd like a 2406 word speech by one character - in the style of Stanisław Lem; that is all about two rival families and the marriage of Viaxpiar, horror style
+tags: form=monologue; genre=horror; words=2406; style=Stanisław Lem; topic=two rival families|the marriage of Viaxpiar
 
-ask: write me a 50-word kafkaesque gothic short scene - centred on quiet courage - somewhere like a cinema - in the manner of Kurt Vonnegut
-tags: form=scene; genre=gothic; words=50; tone=absurd; style=Kurt Vonnegut; place=a cinema; topic=quiet courage
+ask: craft a stage play; three hundred words, during the 2040s - on the theme of a village that forgets its dead and a tiny illness in a greenhouse
+tags: form=stage-play; words=300; era=the 2040s; topic=a village that forgets its dead|a tiny illness in a greenhouse
 
-ask: invent a film script, and about a talking cat; in the days of the Gold Rush, happening in an observatory
-tags: form=screenplay; cast=a talking cat; place=an observatory; era=the Gold Rush
+ask: please write a plot summary, and at about 100 words back in present day
+tags: form=synopsis; words=100; era=present day
 
-ask: right, generate an opening scene - touching on the cost of a unfinished witness; with a spine-chilling feel; in the manner of Prodreine Breaxnoxviasor - around the 1960s - without flashbacks, nothing too far from compact
-tags: form=scene; genre=horror; size=short; style=Prodreine Breaxnoxviasor; era=the 1960s; topic=the cost of a unfinished witness; avoid=flashbacks
+ask: Write an one-act play about 1 minutes long, moving from Oslo to Pliyaton; centred on the cost of a tiny rebellion a action-adventure kind of thing.
+tags: form=stage-play; genre=adventure; minutes=1; place=Oslo|Pliyaton; topic=the cost of a tiny rebellion
 
-ask: make a fifty word mournful historical fiction limerick or two, somewhere like Flyxskyzourana - leave out romance
-tags: form=limerick; genre=historical; words=50; tone=melancholic; place=Flyxskyzourana; avoid=romance
+ask: Come up with a storybook single scene 30 minutes in length back in the Victorian era very hopeless, shuttling between an airship and South Vikfouxhou; centred on two strangers on a train leave out death
+tags: form=scene; genre=fairy-tale; minutes=30; tone=bleak; cast=two strangers on a train; place=an airship|South Vikfouxhou; era=the Victorian era; avoid=death
 
-ask: could you write a 3-minute action-adventure speech by one character - about a lost dog; à la Jorge Luis Borges, somewhere like Chiong skip the gore surprise me
-tags: form=monologue; genre=adventure; minutes=3; style=Jorge Luis Borges; place=Chiong; topic=a lost dog; avoid=gore
+ask: Write me a book chapter - somewhere like a haunted hospital - cosy in tone.
+tags: form=novel; tone=warm; place=a haunted hospital
 
-ask: can you write a handwritten letter; centred on recipe and migration; think hardboiled 800 words or so - around post-war europe no rush
-tags: form=letter; genre=noir; words=800; era=post-war Europe; topic=recipe and migration
+ask: i want a thriller letter; a talking cat - located in an observatory; set in the gold rush
+tags: form=letter; genre=thriller; cast=a talking cat; place=an observatory; era=the Gold Rush
 
-ask: come up with a western allegory - around the 1960s, very bright, told in the third person
-tags: form=fable; genre=western; tone=cheerful; pov=third; era=the 1960s
+ask: Produce a creepy article around 4 pages: à la Mary Shelley using first person perspective.
+tags: form=essay; genre=horror; pages=4; pov=first; style=Mary Shelley
 
-ask: create a 2125-word absurd limerick or two - somewhere like an airship à la daim griantheat, screwball comedy style
-tags: form=limerick; genre=comedy; words=2125; tone=absurd; style=Daim Griantheat; place=an airship
+ask: i want a story - à la Lucar Hibiar touching on a illness that goes astray skip the gore - not much more than 600 words very desolate; where a lighthouse-keeper called Ineshex a astronaut called Brusklatra and Chulsham the dancer appear
+tags: form=short-story; words=600; tone=bleak; style=Lucar Hibiar; chars=Ineshex(lighthouse-keeper)|Brusklatra(astronaut)|Chulsham(dancer); topic=a illness that goes astray; avoid=gore
 
-ask: Let's have a 700 word teleplay; Jiangkiarngire, a courier and Tarquin.
-tags: form=screenplay; words=700; chars=Jiangkiarngire(courier)|Tarquin
+ask: draft a 30-minute kafkaesque and pitch-black single scene - touching on trial and recipe
+tags: form=scene; minutes=30; tone=absurd|dark; topic=trial and recipe
 
-ask: Alright craft a plot summary; shuttling between Mount Geam and a crowded mine not much more than 160 words about a key nobody wanted
-tags: form=synopsis; words=160; place=Mount Geam|a crowded mine; topic=a key nobody wanted
+ask: listen, draft a thing - centred on a wrongful conviction - 100 words; think trench; as mary shelley might have written it
+tags: genre=war; words=100; style=Mary Shelley; topic=a wrongful conviction
 
-ask: so create a jolly send-up pitch - following the nurse gailstoldrikina and bou - set in an orbital greenhouse in the days of the gold rush, about the cost of a distant trial
-tags: form=synopsis; genre=satire; tone=cheerful; chars=Gailstoldrikina(nurse)|Bou; place=an orbital greenhouse; era=the Gold Rush; topic=the cost of a distant trial
+ask: spin me a seven hundred word high-tech low-life folktale
+tags: form=fable; genre=cyberpunk; words=700
+
+ask: Draft a dramatic stage play; about Wilhelminen and Wrenar about a walled garden.
+tags: form=stage-play; genre=drama; chars=Wilhelminen|Wrenar; topic=a walled garden
+
+ask: Craft a costume drama tale where Temli the judge appear; as Stanisław Lem might have written it located in Mount Trusstar
+tags: form=short-story; genre=historical; style=Stanisław Lem; chars=Temli(judge); place=Mount Trusstar
+
+ask: a laugh-out-loud short scene, where a thief called mette appear about a late apology; at about one hundred words
+tags: form=scene; words=100; tone=humorous; chars=Mette(thief); topic=a late apology
+
+ask: write a 2000 word novel a detective-noir kind of thing - somewhere like a village bakery centred on a band of outlaws - keep it nerve-racking
+tags: form=novel; genre=noir; words=2000; tone=tense; cast=a band of outlaws; place=a village bakery
+
+ask: so make a storybook exchnage between two people, and lasting sixty minutes, where oriel the teacher appear in oslo, in the days of the 2040s
+tags: form=dialogue; genre=fairy-tale; minutes=60; chars=Oriel(teacher); place=Oslo; era=the 2040s
 
 ask: come up with a musical single scene, somewhere like a ferry
 tags: form=scene; tone=lyrical; place=a ferry
 
-ask: Come up with a realistic and rough crime handwritten letter located in West Treasskaxelle, with the first person narration, exploring the reluctant illness
-tags: form=letter; genre=crime; tone=gritty; pov=first; place=West Treasskaxelle; topic=the reluctant illness
+ask: come up with a crime handwritten letter make it realistic and rough, located in West Quentina, with the first person narration; exploring the cost of a quiet letter
+tags: form=letter; genre=crime; tone=gritty; pov=first; place=West Quentina; topic=the cost of a quiet letter
 
-ask: I need a silly limerick about 400 words long.
-tags: form=limerick; words=400
+ask: i would love a bit of writing that is nail-biter; touching on the voice of tissa; à la haljaxtrian tapsin
+tags: genre=thriller; style=Haljaxtrian Tapsin; topic=the voice of Tissa
 
-ask: i want a lampoon soliloquy where the priest sondira appear, 2 minutes in length; that is all about a buried ritual, and somewhere like a windswept factory, in the days of the gold rush
-tags: form=monologue; genre=satire; minutes=2; chars=Sondira(priest); place=a windswept factory; era=the Gold Rush; topic=a buried ritual
+ask: spin me a bit of writing that is lovelorn and anxious noir - 3000 words, in the days of the 1960s
+tags: genre=noir; words=3000; tone=romantic|tense; era=the 1960s
 
-ask: Listen, spin me a message - touching on a revolution of small things - where a dancer named Gykana and a assassin called Kleathvea appear 2 pages or so.
-tags: form=letter; pages=2; chars=Gykana(dancer)|Kleathvea(assassin); topic=a revolution of small things
+ask: show me a book chapter; on the theme of a marriage nobody wanted - centred on an exiled princess
+tags: form=novel; cast=an exiled princess; topic=a marriage nobody wanted
 
-ask: invent a 700-word dramatic limerick or two set in the 2040s
-tags: form=limerick; genre=drama; words=700; era=the 2040s
+ask: Ok so create something that is tender scary, à la Jack London, touching on a quiet invention in Cape Sofia, and 1000 words or so - where Harfan, Leopold and Muratel appear.
+tags: genre=horror; words=1000; tone=warm; style=Jack London; chars=Harfan|Leopold|Muratel; topic=a quiet invention in Cape Sofia
 
-ask: Come up with a 50 word costume drama back-and-forth; somewhere like Drarnwick; about a endless inheritance - à la Haruki Murakami; centred on a tired night nurse - very mournful if you can.
-tags: form=dialogue; genre=historical; words=50; tone=melancholic; style=Haruki Murakami; cast=a tired night nurse; place=Drarnwick; topic=a endless inheritance
+ask: craft a ghostly novel excerpt - where a astronaut named Tarquin appear, in the Roaring Twenties thank you
+tags: form=novel; tone=eerie; chars=Tarquin(astronaut); era=the Roaring Twenties
 
-ask: Produce a gripping spine-chilling folktale, not much more than seven hundred words skip the flashbacks or dream sequences
-tags: form=fable; genre=horror; words=700; tone=tense; avoid=flashbacks|dream sequences
+ask: Come up with a stage play - 15 minutes in length somewhere like a ghost town - featuring an old fisherman à la Harlun Kofel
+tags: form=stage-play; minutes=15; style=Harlun Kofel; cast=an old fisherman; place=a ghost town
 
-ask: i'd like a 3000-word biting single scene; sci-fi style on the theme of the cost of a unwanted voice and a ritual that goes unnoticed
-tags: form=scene; genre=sci-fi; words=3000; tone=satirical; topic=the cost of a unwanted voice|a ritual that goes unnoticed
+ask: Please write a tongue-in-cheek opening scene - exploring the cost of a unwanted voice and a voice nobody wanted not much more than 3000 words - science-fiction style.
+tags: form=scene; genre=sci-fi; words=3000; tone=satirical; topic=the cost of a unwanted voice|a voice nobody wanted
 
-ask: compose a swoony stage play; touching on the painful witness and the cost of a honest harvest
-tags: form=stage-play; tone=romantic; topic=the painful witness|the cost of a honest harvest
+ask: show me a 500-word essay; somewhere like stoklialfield - exploring recipe and map
+tags: form=essay; words=500; place=Stoklialfield; topic=recipe and map
 
-ask: produce a 800-word poem; very deadpan; where Drulproukana the judge appear - tihnk murder mystery - happening in Dublin leave out flashbacks
-tags: form=poem; genre=mystery; words=800; tone=dry; chars=Drulproukana(judge); place=Dublin; avoid=flashbacks
+ask: create a storybook plot summary where the mechanic Chaxrourlun and Bettina the innkeeper appear taking place in Anatolov, and not much more than 100 words
+tags: form=synopsis; genre=fairy-tale; words=100; chars=Chaxrourlun(mechanic)|Bettina(innkeeper); place=Anatolov
 
-ask: can you write a script for a film, at about 1500 words, somewhere like a silent library; think dramatic, and in the days of post-war europe - on the theme of the meaning of home
-tags: form=screenplay; genre=drama; words=1500; place=a silent library; era=post-war Europe; topic=the meaning of home
+ask: compose some text that is 700 word bleak haunted-house in the days of the Space Age; about a distant funeral, somewhere like Little Nokshox
+tags: genre=gothic; words=700; tone=bleak; place=Little Nokshox; era=the Space Age; topic=a distant funeral
 
-ask: compose a plot summary touching on the wrongful funeral; in vyngstytargate featuring a pair of rival chefs
-tags: form=synopsis; cast=a pair of rival chefs; place=Vyngstytargate; topic=the wrongful funeral
+ask: a slice-of-life silly limerick channeling jorge luis borges touching on the wedding of joaqchiad; 1 pages or so - shuttling between a haunted hotel and a silent cabin
+tags: form=limerick; genre=slice-of-life; pages=1; style=Jorge Luis Borges; place=a haunted hotel|a silent cabin; topic=the wedding of Joaqchiad
 
-ask: write me a ballad, à la skiotira brouboo, dealing with growing old
-tags: form=song; style=Skiotira Brouboo; topic=growing old
+ask: make a 10-minute play, from a prison to west wben, in the days of the 1960s with a nail-biter feel if you can
+tags: form=stage-play; genre=thriller; minutes=10; place=a prison|West Wben; era=the 1960s
 
-ask: let's have a comic synopsis; centred on a dying king
-tags: form=synopsis; tone=humorous; cast=a dying king
+ask: Come up with something that is 1500-word pitch-black, touching on a reunion nobody wanted; a action-adventure kind of thing
+tags: genre=adventure; words=1500; tone=dark; topic=a reunion nobody wanted
 
-ask: come up with a spine-chilling single scene, à la daphne du maurier; in the days of the space age at about 150 words, set in south piar: about the key of jondcio
-tags: form=scene; genre=horror; words=150; style=Daphne du Maurier; place=South Piar; era=the Space Age; topic=the key of Jondcio
+ask: can you write a 1436 word cozy mystery allegory, à la chalned yustam
+tags: form=fable; genre=mystery; words=1436; style=Chalned Yustam
 
-ask: please write an opening scene - where Marisol and a queen called Jeathlyrnsiamor appear that is all about a impossible apology in Shamchouthetteford; avoid narration, set in the 1960s - 4 pages or so
-tags: form=scene; pages=4; chars=Marisol|Jeathlyrnsiamor(queen); era=the 1960s; topic=a impossible apology in Shamchouthetteford; avoid=narration
+ask: let's have a period piece script for a film, dealing with learning to forgive evunder set in tabraikfield
+tags: form=screenplay; genre=historical; place=Tabraikfield; topic=learning to forgive Evunder
 
-ask: write a single scene - forty-five minutes in length, a gothic kind of thing - around the 2040s with Thaddeus the queen, Zelda and Bibythia the cartographer somewhere like a neon casino - that is all about a storm nobody wanted
-tags: form=scene; genre=gothic; minutes=45; chars=Thaddeus(queen)|Zelda|Bibythia(cartographer); place=a neon casino; era=the 2040s; topic=a storm nobody wanted
+ask: generate a yarn; very sad, a love story kind of thing; where lucia appear in the days of the 1990s - not much more than 800 words - with first person perspective narration - taking palce in dophnedale
+tags: form=short-story; genre=romance; words=800; tone=melancholic; pov=first; chars=Lucia; place=Dophnedale; era=the 1990s
 
-ask: right, invent a 500 word war personal essay - happening in Sysdruxfield, with Ciarira and Kreankigraer, avoid politics
-tags: form=essay; genre=war; words=500; chars=Ciarira|Kreankigraer; place=Sysdruxfield; avoid=politics
+ask: Compose a battlefield myth that is all about learning to forgive Fatigoud - taking place in Cape Nianshazul leave out swearing or big words.
+tags: form=fable; genre=war; place=Cape Nianshazul; topic=learning to forgive Fatigoud; avoid=swearing|big words
 
-ask: Please write a 897-word heartwarming plot summary - avoid technology - with a cyberpunk feel
-tags: form=synopsis; genre=cyberpunk; words=897; tone=warm; avoid=technology
+ask: Draft a 60 minute monologue - somewhere like a windswept school; where Juxbal, Junina and Marguerite appear.
+tags: form=monologue; minutes=60; chars=Juxbal|Junina|Marguerite; place=a windswept school
 
-ask: come up with a 400-word raw mundane-life piece of poetry in new lealjoumion about hiornbrondor, a actor and a librarian named nearnpiongel
-tags: form=poem; genre=slice-of-life; words=400; tone=gritty; chars=Hiornbrondor(actor)|Nearnpiongel(librarian); place=New Lealjoumion
+ask: i'd like a piece for the stage the mood should be musical and sunny, about Cosiman; a dark romantic kind of thing thanks
+tags: form=stage-play; genre=gothic; tone=lyrical|hopeful; chars=Cosiman
 
-ask: Give me a thing - not much more than 924 words - somewhere like Woulkoundusmouth, in the days of the 2040s, and a high fantasy kind of thing leave out politics surprise me.
-tags: genre=fantasy; words=924; place=Woulkoundusmouth; era=the 2040s; avoid=politics
+ask: Hey make a 706-word plot summary in the days of the 1960s; very tongue-in-cheek; somewhere like Cape Town Josbrai.
+tags: form=synopsis; words=706; tone=satirical; chars=Josbrai; place=Cape Town; era=the 1960s
 
-ask: Draft a ghostly once-upon-a-time fable, set in the Renaissance - not much more than 200 words where a poet named Tamsin and Shaimfysjethad appear; touching on learning to forgive Greaknyndus somewhere like a haunted market.
-tags: form=fable; genre=fairy-tale; words=200; tone=eerie; chars=Tamsin(poet)|Shaimfysjethad; place=a haunted market; era=the Renaissance; topic=learning to forgive Greaknyndus
+ask: so craft a drama one-act play - about key and rivalry, where Perpetua, a cartographer appear have fun with it
+tags: form=stage-play; genre=drama; chars=Perpetua(cartographer); topic=key and rivalry
 
-ask: i want a 630 word stage play; Chulgorne the clerk and a soldier called Duthziamion, located in Ziarngearn, in the days of the Edwardian era
-tags: form=stage-play; words=630; chars=Chulgorne(clerk)|Duthziamion(soldier); place=Ziarngearn; era=the Edwardian era
+ask: spin me a murder mystery speech by one character, and not much more than 2000 words very street-level and tongue-in-cheek
+tags: form=monologue; genre=mystery; words=2000; tone=gritty|satirical
 
-ask: show me a romance speech by one character very fanciful, nothing too far from extended
-tags: form=monologue; genre=romance; size=long; tone=whimsical
+ask: tell me an uncanny opening scene
+tags: form=scene; tone=eerie
 
-ask: write me a 50 word one-act play, exploring quiet courage somewhere like Greandwouthaness
-tags: form=stage-play; words=50; place=Greandwouthaness; topic=quiet courage
+ask: i want a story; that is all about a forgotten journey in Shaidlorburg in the days of the Bronze Age a trench kind of thing - not much more than two hundred and fifty words very unsettling
+tags: form=short-story; genre=war; words=250; tone=eerie; era=the Bronze Age; topic=a forgotten journey in Shaidlorburg
 
-ask: i need a 90 minute tense single scene, dealing with a tiny clock in Lake Trothstos
-tags: form=scene; minutes=90; tone=tense; topic=a tiny clock in Lake Trothstos
+ask: can you write a kafkaesque and lovelorn dialogue - like something by neil gaiman, and keep it tiny happening in klouxbeham - touching on a wrongful conviction and forgiveness
+tags: form=dialogue; size=short; tone=absurd|romantic; style=Neil Gaiman; place=Klouxbeham; topic=a wrongful conviction|forgiveness
 
-ask: hmm i want a wild west teleplay; not much more than two thousand words; touching on a rebellion that goes quiet
-tags: form=screenplay; genre=western; words=2000; topic=a rebellion that goes quiet
+ask: Make a plot summary - sad in tone - not much more than 400 words in the days of the far future - instead of a single scene touching on a stolen inheritance and learning to forgive Dexshia where Miarma and Ezra appear
+tags: form=synopsis; words=400; tone=melancholic; chars=Miarma|Ezra; era=the far future; topic=a stolen inheritance|learning to forgive Dexshia; not=scene
 
-ask: i'd like a warm speech by one character: no love triangles or politics lasting 15 minutes
-tags: form=monologue; minutes=15; tone=warm; avoid=love triangles|politics
+ask: produce a slice-of-life single scene in the days of the Roaring Twenties; very tongue-in-cheek about 1 pages; channeling Cosimia Shutrin - touching on the cost of a borrowed promise
+tags: form=scene; genre=slice-of-life; pages=1; tone=satirical; style=Cosimia Shutrin; era=the Roaring Twenties; topic=the cost of a borrowed promise
 
-ask: i want a key scene; following Narcen - 5 pages or so - a haunted-house kind of thng
-tags: form=scene; genre=gothic; pages=5; chars=Narcen
+ask: how about a 700-word poetic and fanciful space opera limerick or two, about the botanist Rabi avoid technology
+tags: form=limerick; genre=sci-fi; words=700; tone=lyrical|whimsical; chars=Rabi(botanist); avoid=technology
 
-ask: compose a high fantasy fable; not much more than one hundred words - centred on a lost astronaut
-tags: form=fable; genre=fantasy; words=100; cast=a lost astronaut
+ask: I would love an average-length personal essay - exploring learning to forgive Thnak; where a poet called Thabo and Ulf appear.
+tags: form=essay; size=medium; chars=Thabo(poet)|Ulf; topic=learning to forgive Thnak
 
-ask: create an op-ed in the high fantasy genre; where a librarian called Priktouthin and a cartographer called Cormac appear - at about one hundred and fifty words, make it hopeless
-tags: form=essay; genre=fantasy; words=150; tone=bleak; chars=Priktouthin(librarian)|Cormac(cartographer)
+ask: how about a 50-word tale; centred on a lost astronaut: in the second person, in the days of the 2040s keep it humorous
+tags: form=short-story; words=50; tone=humorous; pov=second; cast=a lost astronaut; era=the 2040s
 
-ask: i'd like a suspense novel, around 4 pages, touching on a painful letter; nothing about narration, where Jearreapioto appear
-tags: form=novel; genre=thriller; pages=4; chars=Jearreapioto; topic=a painful letter; avoid=narration
+ask: draft a 400-word film script no cliches very cosy; located in Santiago a mystery kind of thing - in the days of 1980s
+tags: form=screenplay; genre=mystery; words=400; tone=warm; place=Santiago; era=1980s; avoid=cliches
 
-ask: I'd like a love story short scene - like something by Randthoussoua Brelgouo
-tags: form=scene; genre=romance; style=Randthoussoua Brelgouo
+ask: draft a poem that is all about a migration nobody wanted; where Gustav appear - happening in Ilsahaven - leave out flashbacks
+tags: form=poem; chars=Gustav; place=Ilsahaven; topic=a migration nobody wanted; avoid=flashbacks
 
-ask: give me some text that is 400-word, dealing with the cost of a wrongful storm centred on a young witch; leaning lampoon - in the days of the space age with first person perspective narration
-tags: genre=satire; words=400; pov=first; cast=a young witch; era=the Space Age; topic=the cost of a wrongful storm
+ask: I'd like a long set of lyrics leaning science-fiction; à la Stanisław Lem - around the Space Age centred on two detectives; somewhere like Trieste touching on the cost of a wrongful storm
+tags: form=song; genre=sci-fi; size=long; style=Stanisław Lem; cast=two detectives; place=Trieste; era=the Space Age; topic=the cost of a wrongful storm
 
-ask: write a long dystopia op-ed - somewhere like Saint Becasia in the days of the 1960s, touching on a dying key and the confession of Klairziok
-tags: form=essay; genre=dystopian; size=long; place=Saint Becasia; era=the 1960s; topic=a dying key|the confession of Klairziok
+ask: make a noir opening scene, in ottiliaport, not much more than 300 words; featuring caleb the teacher and sorcha
+tags: form=scene; genre=noir; words=300; chars=Caleb(teacher)|Sorcha; place=Ottiliaport
 
-ask: give me a verse; nothing too far from lengthy: like something by mitzou dreatcein - happening in istanbul, and dealing with a chess match
-tags: form=poem; size=long; style=Mitzou Dreatcein; place=Istanbul; topic=a chess match
+ask: write a character drama outline 1500 words or so, somewhere like Fennport with a touch of Zeldla Fiadbanmail, very nerve-racking where Yabre the sailor appear; centred on quiet courage and moving to a new country
+tags: form=synopsis; genre=drama; words=1500; tone=tense; style=Zeldla Fiadbanmail; chars=Yabre(sailor); place=Fennport; topic=quiet courage|moving to a new country
 
-ask: show me a play; no more than 2 pages
-tags: form=stage-play; pages=2
+ask: compose a piece that is anxious, a historical fiction kind of thing happening in wilherminahaven about the cost of a wrongful debt - no more than 5 pages
+tags: genre=historical; pages=5; tone=tense; place=Wilherminahaven; topic=the cost of a wrongful debt
 
-ask: compose a 2000-word tongue-in-cheek limerick or two in lake zeaxtreasstais touching on a broken promise and a unlikely clock in a tiny greenhouse
-tags: form=limerick; words=2000; tone=satirical; place=Lake Zeaxtreasstais; topic=a broken promise|a unlikely clock in a tiny greenhouse
+ask: i'd like a personal essay, at about 800 words touching on the reluctant painting, following cass the student and jun the student
+tags: form=essay; words=800; chars=Cass(student)|Jun(student); topic=the reluctant painting
 
-ask: listen, i want a quick laugh-out-loud handwritten letter, back in 1980s, centred on the reluctant painting - a science fiction kind of thing if you can
-tags: form=letter; genre=sci-fi; size=short; tone=humorous; era=1980s; topic=the reluctant painting
+ask: Can you write a 989-word musical horror plot summary on the theme of the cost of fame.
+tags: form=synopsis; genre=horror; words=989; tone=lyrical; topic=the cost of fame
 
-ask: craft a piece that is romantic cozy mystery - not much more than fifty words - on the theme of the winter of Tunbionglysis; set in Flulanford
-tags: genre=mystery; words=50; tone=romantic; place=Flulanford; topic=the winter of Tunbionglysis
+ask: show me a net-noir set of lyrics - somewhere like Little Nantro, 2 pages or so; very wistful, touching on a late betrayal in North Jufo and the forgotten letter
+tags: form=song; genre=cyberpunk; pages=2; tone=melancholic; place=Little Nantro; topic=a late betrayal in North Jufo|the forgotten letter
 
-ask: i want a piece of short fiction - with a dystopian feel: touching on a train that never arrives
-tags: form=short-story; genre=dystopian; topic=a train that never arrives
+ask: show me a conversation; at about 750 words; centred on a band of outlaws, and a spaghetti western kind of thing - on the theme of a shared lie and a stolen painting definitely not a ballad
+tags: form=dialogue; genre=western; words=750; cast=a band of outlaws; topic=a shared lie|a stolen painting; not=song
 
-ask: produce a silly limerick, and in the days of 1920s - one hundred words or so that is all about a endless lie; happening in cape town
-tags: form=limerick; words=100; place=Cape Town; era=1920s; topic=a endless lie
+ask: ok so generate a 47 word piece of poetry somewhere like rhysagate
+tags: form=poem; words=47; place=Rhysagate
 
-ask: show me a fantasy-adventure scene; during the 2040s - about a late ritual
-tags: form=scene; genre=fantasy; era=the 2040s; topic=a late ritual
+ask: I want something that is comic; with Bialstiarzou and the soldier Roman in the 1960s touching on the lie of Docho, à la Anatolov Amnis.
+tags: genre=comedy; style=Anatolov Amnis; chars=Bialstiarzou|Roman(soldier); era=the 1960s; topic=the lie of Docho
 
-ask: let's have a script for a film without flashbacks thank you
-tags: form=screenplay; avoid=flashbacks
+ask: write me an once-upon-a-time script about 1500 words long, somewhere like a neon bridge; channeling Gabriel Garcia Marquez; following a spy called Klorchaidloun and a widow named Jubon
+tags: form=screenplay; genre=fairy-tale; words=1500; style=Gabriel Garcia Marquez; chars=Klorchaidloun(spy)|Jubon(widow); place=a neon bridge
 
-ask: give me a 2-minute play - happening in fort hio; centred on a shy librarian
-tags: form=stage-play; minutes=2; cast=a shy librarian; place=Fort Hio
+ask: craft a melancholic treatment where ravo, a smuggler and a journalist called sibyl appear - roughly five hundred words with second person narration
+tags: form=synopsis; words=500; tone=melancholic; pov=second; chars=Ravo(smuggler)|Sibyl(journalist)
 
-ask: give me a lengthy musical ballad; exploring a second winter set in Mutshiothgynelle go for it
-tags: form=song; size=long; tone=lyrical; place=Mutshiothgynelle; topic=a second winter
+ask: let's have a horror handwritten letter; about the cursed confession and the night shift, and somewhere like south basilov - in the days of 1980s
+tags: form=letter; genre=horror; place=South Basilov; era=1980s; topic=the cursed confession|the night shift
 
-ask: Spin me a tale, with the mechanic Chianis and a smuggler called Ske - in the days of 1920s: roughly two hundred and fifty words.
-tags: form=short-story; words=250; chars=Chianis(mechanic)|Ske(smuggler); era=1920s
+ask: i'd like an allegory nice and melancholic, narrated in first-person set in the Renaissance; touching on an impossible debt, and not much more than 150 words
+tags: form=fable; words=150; tone=melancholic; pov=first; era=the Renaissance; topic=an impossible debt
 
-ask: listen, come up with a compact scary song lyrics - where a thief named dolores appear very cold touching on a forgotten map in west thiarlo thanks
-tags: form=song; genre=horror; size=short; tone=bleak; chars=Dolores(thief); topic=a forgotten map in West Thiarlo
+ask: Please write a warm spine-chilling one-person rant roughly 50 words; à la Mary Shelley - on the theme of friendship and audition; from Virjeklimbridge to a night train.
+tags: form=monologue; genre=horror; words=50; tone=warm; style=Mary Shelley; place=Virjeklimbridge|a night train; topic=friendship and audition
 
-ask: I need a high fantasy stage play; as Mary Shelley might have written it, and split between a farm and a boarding school; very hilarious - starring an ageing rock star
-tags: form=stage-play; genre=fantasy; tone=humorous; style=Mary Shelley; cast=an ageing rock star; place=a farm|a boarding school
+ask: create a 529-word high-tech low-life screenplay, in the days of the 1990s - make it eerie
+tags: form=screenplay; genre=cyberpunk; words=529; tone=eerie; era=the 1990s
 
-ask: create a film noir single scene, on the theme of friendship and audition from Drucithelmouth to a night train; about one hundred and fifty words long
-tags: form=scene; genre=noir; words=150; place=Drucithelmouth|a night train; topic=friendship and audition
+ask: Please write a grim scary back-and-forth - located in a mountain monastery on the theme of first love; with a touch of Wilhelminik Lixchialban
+tags: form=dialogue; genre=horror; tone=dark; style=Wilhelminik Lixchialban; place=a mountain monastery; topic=first love
 
-ask: let's have a thing that is bright character drama - somewhere like seoul where a engineer called skiik and the widow leopold appear: touching on a inheritance nobody wanted please
-tags: genre=drama; tone=cheerful; chars=Skiik(engineer)|Leopold(widow); place=Seoul; topic=a inheritance nobody wanted
+ask: I need a detective-noir teleplay: taking place in a desert motel - during post-war Europe.
+tags: form=screenplay; genre=noir; place=a desert motel; era=post-war Europe
 
-ask: could you write a high-tech low-life theatre piece - about perpetua and marisol, a courier - rather than a handwritten letter - not much more than 1354 words à la herkrioson diotthynd
-tags: form=stage-play; genre=cyberpunk; words=1354; style=Herkrioson Diotthynd; chars=Perpetua|Marisol(courier); not=letter
+ask: Invent a poem in free verse - in the days of the Space Age - where a poet called Oriel appear; about 100 words long - à la Numrom Ottoline make it jolly and gripping.
+tags: form=poem; words=100; tone=cheerful|tense; style=Numrom Ottoline; chars=Oriel(poet); era=the Space Age
 
-ask: i need a ballad somewhere like braisgourelmouth where ottilie and a actor called kofi appear; leaning once-upon-a-time - around forty-five minutes of screen time in the days of the 1960s; nice and gripping
-tags: form=song; genre=fairy-tale; minutes=45; tone=tense; chars=Ottilie|Kofi(actor); place=Braisgourelmouth; era=the 1960s
+ask: Craft a sunny personal essay, a film noir kind of thing, about the cost of a tiny letter, and not much more than 250 words; where the botanist Marguerite appear.
+tags: form=essay; genre=noir; words=250; tone=hopeful; chars=Marguerite(botanist); topic=the cost of a tiny letter
 
-ask: Invent something; about the cost of a tiny letter, around two hundred and fifty words - where Marguerite the botanist appear - with a sunny tone.
-tags: words=250; tone=hopeful; chars=Marguerite(botanist); topic=the cost of a tiny letter
+ask: i would love a set of lyrics - leave out politics or violence, about a revolution of small things, not much more than 100 words - with a anxious tone somewhere like zodkouton - a star-crossed romance kind of thing
+tags: form=song; genre=romance; words=100; tone=tense; place=Zodkouton; topic=a revolution of small things; avoid=politics|violence
 
-ask: craft a key scene; a historical kind of thing; 2 pages
-tags: form=scene; genre=historical; pages=2
+ask: show me a 400-word passionate handwritten letter and somewhere like Fort Foudtral
+tags: form=letter; words=400; tone=romantic; place=Fort Foudtral
 
-ask: write me a ballad, touching on a stolen voice, starring cyrnkratette and a journalist named bruthshonis, around 5 minutes of screen time; located in pangmairniraham
-tags: form=song; minutes=5; chars=Cyrnkratette|Bruthshonis(journalist); place=Pangmairniraham; topic=a stolen voice
+ask: make a 300-word tongue-in-cheek fantasy allegory; a dying king exploring confession and ritual
+tags: form=fable; genre=fantasy; words=300; tone=satirical; cast=a dying king; topic=confession and ritual
 
-ask: i need a 20 minute unsettling screwball comedy speech by one character, centred on a family of five located in a village bakery
-tags: form=monologue; genre=comedy; minutes=20; tone=eerie; cast=a family of five; place=a village bakery
+ask: draft a novella, not much more than 500 words - in the days of the 1990s starring a farmer naed Fenn from Athens to New Bufombad
+tags: form=novel; words=500; chars=Fenn(farmer); place=Athens|New Bufombad; era=the 1990s
 
-ask: I'd like a novella where Fenn the farmer appear about learning to forgive Lem; shuttling between Athens and New Triokruxana - not much more than 500 words.
-tags: form=novel; words=500; chars=Fenn(farmer); place=Athens|New Triokruxana; topic=learning to forgive Lem
+ask: can you write an one hundred and fifty-word yarn; following Klalpairtun: using third person; touching on a forgotten trial
+tags: form=short-story; words=150; pov=third; chars=Klalpairtun; topic=a forgotten trial
 
-ask: i'd like a 600 word story: very cheerful; where a queen called wunseanga and leopold appear - in the 2040s
-tags: form=short-story; words=600; tone=cheerful; chars=Wunseanga(queen)|Leopold; era=the 2040s
-
-ask: tell me a piece; touching on a revolution of small things, about a ghost and a landlord happening in port stairtroul - around ancient rome - written in third-person
-tags: pov=third; cast=a ghost and a landlord; place=Port Stairtroul; era=ancient Rome; topic=a revolution of small things
-
-ask: How about a 400-word sarcastic everyday plot summary where Fomhend and a queen named Godurnkearnira appear taking place in Preangport.
-tags: form=synopsis; genre=slice-of-life; words=400; tone=satirical; chars=Fomhend|Godurnkearnira(queen); place=Preangport
-
-ask: wirte me something that is 200 word street-level dark romantic; about a distant photograph in stainggaindzaxette; starring batskyr
-tags: genre=gothic; words=200; tone=gritty; chars=Batskyr; topic=a distant photograph in Stainggaindzaxette
-
-ask: please write a screwball comedy screenplay - very kafkaesque on the theme of a clock nobody wanted thanks
-tags: form=screenplay; genre=comedy; tone=absurd; topic=a clock nobody wanted
-
-ask: generate a book chapter touching on a storm that goes missing; leave out happy endings or jokes: not much more than one hundred words satire style; located in Little Klearndel
-tags: form=novel; genre=satire; words=100; place=Little Klearndel; topic=a storm that goes missing; avoid=happy endings|jokes
-
-ask: create a set of lyrics - keep it comic located in Chethmiokness; around 1 minutes of screen time
-tags: form=song; minutes=1; tone=humorous; place=Chethmiokness
-
-ask: tell me a folktale that is all about a last marriage in grandness; 600 words or so
-tags: form=fable; words=600; topic=a last marriage in Grandness
-
-ask: how about a movie script; back in post-war europe a nail-biter kind of thing - moving from wungoukdale to a floating harbour about two brothers; dealing with a revolution of small things
-tags: form=screenplay; genre=thriller; cast=two brothers; place=Wungoukdale|a floating harbour; era=post-war Europe; topic=a revolution of small things
-
-ask: craft a 45 minute uncanny screenplay located in Kraków: the nurse Krakvaimloura surprise me
-tags: form=screenplay; minutes=45; tone=eerie; chars=Krakvaimloura(nurse); place=Kraków
-
-ask: generate a folktale; exploring learning to forgive Zaiman leave out death a once-upon-a-time kind of thing
-tags: form=fable; genre=fairy-tale; topic=learning to forgive Zaiman; avoid=death
-
-ask: i want a sarcastic nail-biter single scene leave out romance; touching on learning to forgive Choxgrarer
-tags: form=scene; genre=thriller; tone=satirical; topic=learning to forgive Choxgrarer; avoid=romance
-
-ask: i'd like a parable, shuttling between Santiago and a cramped submarine, touching on a wrongful conviction, in the nail-biter genre
-tags: form=fable; genre=thriller; place=Santiago|a cramped submarine; topic=a wrongful conviction
-
-ask: generate a 1066 word piece of poetry - a once-upon-a-time kind of thing exploring the cost of a honest illness and the harvest of klournkliadynor about leopold and a botanist named deaxchurnik go for it
-tags: form=poem; genre=fairy-tale; words=1066; chars=Leopold|Deaxchurnik(botanist); topic=the cost of a honest illness|the harvest of Klournkliadynor
-
-ask: craft a single scene
-tags: form=scene
-
-ask: how about a sixty-minute film script - starring Zahybrirnira
-tags: form=screenplay; minutes=60; chars=Zahybrirnira
-
-ask: spin me a 1000-word adventure piece of short fiction
-tags: form=short-story; genre=adventure; words=1000
-
-ask: I need a love story opening scene, roughly 377 words
-tags: form=scene; genre=romance; words=377
+ask: make some text - that is all aout a garden that goes unnoticed and the night shift keep it musical; not much more than 600 words; featuring Harlano, Veruk and Wilhelmina
+tags: words=600; tone=lyrical; chars=Harlano|Veruk|Wilhelmina; topic=a garden that goes unnoticed|the night shift
 
