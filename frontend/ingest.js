@@ -129,6 +129,8 @@ function toMeta(raw) {
   const list = Array.isArray(tags) ? tags : typeof tags === 'string' ? tags.split(',') : [];
   const cleaned = list.map((t) => String(t).trim()).filter(Boolean);
   if (cleaned.length) meta.tags = cleaned;
+  const weight = Number(raw.weight);
+  if (raw.weight !== undefined && raw.weight !== '' && Number.isFinite(weight) && weight >= 0) meta.weight = weight;
   return meta;
 }
 
@@ -180,6 +182,7 @@ export function formatDocument(source) {
   for (const field of ['description', 'author', 'date', 'language']) {
     if (meta[field]) lines.push(`${field}: ${quote(meta[field])}`);
   }
+  if (typeof meta.weight === 'number') lines.push(`weight: ${meta.weight}`);
   if (Array.isArray(meta.tags) && meta.tags.length) {
     lines.push('tags:', ...meta.tags.map((t) => `  - ${quote(t)}`));
   }

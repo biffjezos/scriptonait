@@ -1187,7 +1187,7 @@ function applyInstructionShare() {
 function applyLiveSettings({
   batchSize, maxSteps, effort, peakLearningRate, autoLearningRate, scheduleMode, boundarySampleRate,
   autosaveFrequencySteps, metricsEvery, sampleEvery, samplePrompt, sampleMaxTokens, sampling,
-  warmupVariance, decayStartAdaptive, planLengthAdaptive, instructionShareStart, instructionShareEnd,
+  warmupVariance, decayStartAdaptive, planLengthAdaptive, instructionShareStart, instructionShareEnd, sourceBalance,
 } = {}) {
   if (typeof instructionShareStart === 'number') live.instructionShareStart = instructionShareStart;
   if (typeof instructionShareEnd === 'number') live.instructionShareEnd = instructionShareEnd;
@@ -1269,6 +1269,7 @@ function applyLiveSettings({
   if (typeof boundarySampleRate === 'number' && boundarySampleRate >= 0 && llm) {
     llm.set_boundary_sample_rate(boundarySampleRate);
   }
+  if (typeof sourceBalance === 'string' && llm) llm.set_source_balance(sourceBalance);
   if (typeof autosaveFrequencySteps === 'number') {
     live.autosaveEvery = autosaveFrequencySteps > 0 ? autosaveFrequencySteps : AUTOSAVE_EVERY_STEPS;
   }
@@ -1287,7 +1288,7 @@ function applyLiveSettings({
 async function train({
   batchSize, peakLearningRate, autoLearningRate, maxSteps, effort, scheduleMode, sampleEvery,
   samplePrompt, sampleMaxTokens, sampling, autosaveFrequencySteps, metricsEvery, boundarySampleRate,
-  warmupVariance, decayStartAdaptive, planLengthAdaptive, instructionShareStart, instructionShareEnd,
+  warmupVariance, decayStartAdaptive, planLengthAdaptive, instructionShareStart, instructionShareEnd, sourceBalance,
 }) {
   // The exact same call a mid-run settings change makes — see
   // `applyLiveSettings`'s own doc comment. Starting a run is that
@@ -1295,7 +1296,7 @@ async function train({
   applyLiveSettings({
     batchSize, maxSteps, effort, peakLearningRate, autoLearningRate, scheduleMode, boundarySampleRate,
     autosaveFrequencySteps, metricsEvery, sampleEvery, samplePrompt, sampleMaxTokens, sampling,
-    warmupVariance, decayStartAdaptive, planLengthAdaptive, instructionShareStart, instructionShareEnd,
+    warmupVariance, decayStartAdaptive, planLengthAdaptive, instructionShareStart, instructionShareEnd, sourceBalance,
   });
   stopRequested = false;
   training = true;
@@ -2148,6 +2149,7 @@ const handlers = {
       !!payload.isHtml,
     );
     llm.set_source_subject(payload.id, typeof payload.subject === 'string' ? payload.subject : '');
+    llm.set_source_weight(payload.id, typeof payload.weight === 'number' ? payload.weight : 1);
     return {
       charCount: stats.char_count,
       byteCount: stats.byte_count,

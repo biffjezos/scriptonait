@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use super::Corpus;
+use super::{Corpus, SourceBalance};
 use crate::rng::Rng;
 
 pub struct Batch {
@@ -212,10 +212,7 @@ impl Corpus {
         let mut targets = Vec::with_capacity(batch_size * context_len);
         self.last_batch_draws.clear();
         for _ in 0..batch_size {
-            if self.rotation.is_empty() {
-                self.refill_rotation(&usable, rng);
-            }
-            let Some(id) = self.rotation.pop_front() else { break };
+            let Some(id) = self.next_source(&usable, rng) else { break };
             let &(base, slots) = usable.get(&id).expect("just filtered to usable");
             let boundary = rng.next_f32() < self.boundary_sample_rate;
             let slot = if boundary {
@@ -279,6 +276,39 @@ impl Corpus {
             return body.to_vec();
         }
         window
+    }
+
+    /// The source the next window comes from: the shuffled rotation when
+    /// every source counts the same, otherwise a draw by weight.
+    fn next_source(&mut self, usable: &HashMap<String, (usize, u32)>, rng: &mut Rng) -> Option<String> {
+        if self.balance == SourceBalance::Even && self.weights.values().all(|w| *w == 1.0) {
+            if self.rotation.is_empty() {
+                self.refill_rotation(usable, rng);
+            }
+            return self.rotation.pop_front();
+        }
+        let mut ids: Vec<&String> = usable.keys().collect();
+        ids.sort_unstable();
+        let share = |id: &String| -> f64 {
+            let weight = f64::from(self.weights.get(id).copied().unwrap_or(1.0)).max(0.0);
+            match self.balance {
+                SourceBalance::Even => weight,
+                SourceBalance::Size => weight * f64::from(usable[id].1),
+            }
+        };
+        let total: f64 = ids.iter().map(|id| share(id)).sum();
+        if total <= 0.0 {
+            return None;
+        }
+        let mut at = f64::from(rng.next_f32()) * total;
+        for id in &ids {
+            let s = share(id);
+            if at < s {
+                return Some((*id).clone());
+            }
+            at -= s;
+        }
+        ids.last().map(|id| (*id).clone())
     }
 
     /// Refill `rotation` with one entry per usable source, shuffled.
@@ -362,6 +392,24 @@ impl Corpus {
     /// example instead of plain text.
     pub fn set_instruction_share(&mut self, share: f32) {
         self.instruction_share = share.clamp(0.0, 1.0);
+    }
+
+    /// How often this source is drawn relative to the others; 1 is the
+    /// default, 0 keeps it out of training windows.
+    pub fn set_weight(&mut self, id: &str, weight: f32) {
+        if weight.is_finite() && weight >= 0.0 && weight != 1.0 {
+            self.weights.insert(id.to_string(), weight);
+        } else {
+            self.weights.remove(id);
+        }
+    }
+
+    pub fn balance(&self) -> SourceBalance {
+        self.balance
+    }
+
+    pub fn set_balance(&mut self, balance: SourceBalance) {
+        self.balance = balance;
     }
 
     /// The subject of this source's instruction lines; empty clears it.
@@ -468,6 +516,34 @@ mod tests {
         off.set_instruction_share(0.0);
         let c = off.sample_batch(1, ctx, &mut Rng::seed_from_u64(7)).unwrap();
         assert_eq!(a.inputs, c.inputs);
+    }
+
+    #[test]
+    fn weights_and_size_balance_shift_who_is_drawn() {
+        let short = "the quick brown fox jumps over the lazy dog ".repeat(8);
+        let long = "a wizard's job is to vex chumps quickly in fog ".repeat(80);
+        let drawn = |balance: SourceBalance, w_short: f32| {
+            let mut c = Corpus::new();
+            c.upsert("short", &short, false);
+            c.upsert("long", &long, false);
+            c.set_balance(balance);
+            c.set_weight("short", w_short);
+            let mut rng = Rng::seed_from_u64(3);
+            for _ in 0..200 {
+                c.sample_batch(4, 16, &mut rng).unwrap();
+            }
+            let stats = c.per_source_stats();
+            let count = |id: &str| stats.iter().find(|s| s.id == id).unwrap().sampled as f64;
+            count("short") / (count("short") + count("long"))
+        };
+        let even = drawn(SourceBalance::Even, 1.0);
+        let by_size = drawn(SourceBalance::Size, 1.0);
+        let boosted = drawn(SourceBalance::Even, 3.0);
+        let silenced = drawn(SourceBalance::Even, 0.0);
+        assert!((even - 0.5).abs() < 0.05, "{even}");
+        assert!(by_size < 0.2, "{by_size}");
+        assert!(boosted > 0.7, "{boosted}");
+        assert_eq!(silenced, 0.0);
     }
 
     #[test]

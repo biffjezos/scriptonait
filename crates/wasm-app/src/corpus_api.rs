@@ -80,6 +80,16 @@ impl WasmLLM {
         self.0.borrow_mut().corpus.set_subject(&id, &subject);
     }
 
+    /// How often one source is drawn relative to the others.
+    pub fn set_source_weight(&self, id: String, weight: f32) {
+        self.0.borrow_mut().corpus.set_weight(&id, weight);
+    }
+
+    /// "even" (every source the same) or "size" (by length).
+    pub fn set_source_balance(&self, name: String) {
+        self.0.borrow_mut().corpus.set_balance(llm_core::corpus::SourceBalance::from_name(&name));
+    }
+
     pub fn set_boundary_sample_rate(&self, rate: f32) {
         self.0.borrow_mut().corpus.set_boundary_sample_rate(rate);
     }

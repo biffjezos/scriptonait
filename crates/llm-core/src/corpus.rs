@@ -44,6 +44,24 @@ use sampling::WindowCursor;
 /// turning this down for.
 const DEFAULT_BOUNDARY_SAMPLE_RATE: f32 = 0.4;
 
+/// How training windows are shared out among sources.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SourceBalance {
+    /// Every source gets the same number of windows, whatever its length
+    /// (a short story is drawn as often as a novel).
+    #[default]
+    Even,
+    /// A source's share follows its length, so every token of the corpus
+    /// is drawn about equally often.
+    Size,
+}
+
+impl SourceBalance {
+    pub fn from_name(name: &str) -> SourceBalance {
+        if name == "size" { SourceBalance::Size } else { SourceBalance::Even }
+    }
+}
+
 pub struct Corpus {
     sources: HashMap<String, Vec<u32>>,
     cleaned_text: HashMap<String, String>,
@@ -121,6 +139,10 @@ pub struct Corpus {
     /// Per-source subject for the instruction line (title and
     /// description), by id; sources without one use their own frequent words.
     subjects: HashMap<String, String>,
+    /// Per-source sampling weight, by id; a source with none counts 1.
+    weights: HashMap<String, f32>,
+    /// How sources are shared out among training windows.
+    balance: SourceBalance,
     /// Every distinct word the sources use, built once and thrown away
     /// whenever a source changes. Generated text is measured against it
     /// (see `eval::text_stats`), and rebuilding it per measurement would
@@ -171,6 +193,8 @@ impl Corpus {
             boundary_sample_rate: DEFAULT_BOUNDARY_SAMPLE_RATE,
             instruction_share: 0.0,
             subjects: HashMap::new(),
+            weights: HashMap::new(),
+            balance: SourceBalance::Even,
             word_vocab: None,
             dirty: true,
             tokenizer: Tokenizer::byte_level(),
@@ -315,6 +339,7 @@ impl Corpus {
             self.order.retain(|existing| existing != id);
             self.cleaned_text.remove(id);
             self.subjects.remove(id);
+            self.weights.remove(id);
             self.sample_counts.remove(id);
             self.window_cursors.remove(id);
             self.dirty = true;

@@ -508,6 +508,7 @@ async function syncAllSources() {
       boundarySampleRate: openingRate / 100,
       instructionShareStart: Number($('instruction-share-start').value) / 100,
       instructionShareEnd: Number($('instruction-share-end').value) / 100,
+      sourceBalance: $('source-balance').value,
     }).catch(() => {});
   }
   // Counted, because syncSource swallows its failures — it has to, since
@@ -1415,6 +1416,7 @@ async function syncSource(source) {
       text: trainingText(source),
       isHtml: source.kind === 'url',
       subject: instructionSubject(source),
+      weight: sourceWeight(source),
     });
     if (result && result.model) renderModel(result.model);
     // The corpus this source just joined is a fresh one — its own count
@@ -1545,6 +1547,11 @@ function readImportOptions() {
 /// The Document Import panel's metadata grid: which fields go into a
 /// source's text header, and which into its instruction line's subject.
 const META_FIELDS = ['title', 'description', 'author', 'date', 'language', 'tags'];
+/// A source's sampling weight, from its list entry; 1 when it has none.
+function sourceWeight(source) {
+  const weight = Number(source.meta && source.meta.weight);
+  return Number.isFinite(weight) && weight >= 0 ? weight : 1;
+}
 function readMetaUse() {
   const read = (column) => Object.fromEntries(META_FIELDS.map((f) => [f, $(`meta-${column}-${f}`).checked]));
   return { header: read('header'), subject: read('subject') };
@@ -2893,6 +2900,7 @@ async function persistTrainingPlanSettings() {
     boundarySampleRate: Number($('opening-rate').value) / 100,
     instructionShareStart: Number($('instruction-share-start').value) / 100,
     instructionShareEnd: Number($('instruction-share-end').value) / 100,
+    sourceBalance: $('source-balance').value,
     metricsEvery: Number($('metrics-every').value) || 0,
     showTrainingWindow: $('show-training-window').value !== 'off',
     trainingWindowChars: Number($('training-window-chars').value) || 0,
@@ -2910,7 +2918,7 @@ async function persistTrainingPlanSettings() {
 }
 for (const id of [
   'train-mode', 'train-steps', 'train-effort', 'train-batch', 'train-lr', 'sample-toggle',
-  'sample-every', 'opening-rate', 'instruction-share-start', 'instruction-share-end', 'metrics-every', 'show-training-window', 'training-window-chars',
+  'sample-every', 'opening-rate', 'instruction-share-start', 'instruction-share-end', 'source-balance', 'metrics-every', 'show-training-window', 'training-window-chars',
   'scheduler-mode', 'warmup-strategy', 'stable-phase', 'cooldown-shape', 'decay-start', 'plan-length',
 ]) {
   $(id).addEventListener('change', () =>
@@ -2977,6 +2985,7 @@ function readTrainingSettings() {
     boundarySampleRate: Number($('opening-rate').value) / 100,
     instructionShareStart: Number($('instruction-share-start').value) / 100,
     instructionShareEnd: Number($('instruction-share-end').value) / 100,
+    sourceBalance: $('source-balance').value,
     autosaveFrequencySteps: Math.max(1, Number($('autosave-frequency').value) || 1000),
     remoteIdleTimeoutSeconds: remoteIdleTimeoutSeconds(),
     metricsEvery: Number($('metrics-every').value) || 0,
@@ -3012,7 +3021,7 @@ function pushLiveTrainingSettings() {
 }
 for (const id of [
   'train-mode', 'train-steps', 'train-effort', 'train-batch', 'train-lr', 'opening-rate',
-  'instruction-share-start', 'instruction-share-end',
+  'instruction-share-start', 'instruction-share-end', 'source-balance',
   'sample-toggle', 'sample-every', 'metrics-every', 'autosave-frequency', 'remote-idle-timeout', 'prompt-input',
   'scheduler-mode', 'warmup-strategy', 'stable-phase', 'cooldown-shape', 'decay-start', 'plan-length',
   'opt-temperature', 'opt-top-k', 'opt-top-p', 'opt-min-p', 'opt-repetition', 'opt-length-mode',
@@ -4739,6 +4748,9 @@ async function applyLoadedSettings() {
       }
       for (const [key, id] of [['instructionShareStart', 'instruction-share-start'], ['instructionShareEnd', 'instruction-share-end']]) {
         if (typeof planSettings[key] === 'number') $(id).value = String(Math.round(planSettings[key] * 100));
+      }
+      if (planSettings.sourceBalance === 'even' || planSettings.sourceBalance === 'size') {
+        $('source-balance').value = planSettings.sourceBalance;
       }
       if (planSettings.metricsEvery > 0) $('metrics-every').value = String(planSettings.metricsEvery);
       if (typeof planSettings.showTrainingWindow === 'boolean') {
