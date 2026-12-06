@@ -190,10 +190,11 @@ impl WasmLLM {
             return;
         }
         let steps = steps as u64;
-        if inner.train.total_steps == steps && inner.train.start_step == 0 {
+        if inner.train.total_steps == steps {
             return;
         }
-        inner.train.start_step = 0;
+        // Inside a stage (see `begin_stage`) the plan is the stage's
+        // length and the stage keeps its own starting step.
         inner.train.total_steps = steps;
         // Recomputed only when the plan actually changes (a fresh model,
         // or the plan deliberately extended/shortened) — not on every
@@ -209,6 +210,34 @@ impl WasmLLM {
         // must not move an already-pinned decay start. See
         // `set_decay_start`/`wsd_decay_start`.
         inner.train.decay_start_override = None;
+    }
+
+    /// Begin a new stage of `steps` steps at the model's current step:
+    /// warm-up, the held rate and the cool-down all start over, so a
+    /// trained model can be continued on new text with a fresh schedule.
+    /// Weights and optimizer state are kept.
+    pub fn begin_stage(&self, steps: u32) {
+        let inner = &mut *self.0.borrow_mut();
+        if steps == 0 {
+            return;
+        }
+        let steps = steps as u64;
+        let warmup = if inner.warmup_variance {
+            TrainConfig::warmup_for_variance(steps)
+        } else {
+            TrainConfig::warmup_for(steps)
+        };
+        let step = inner.step;
+        inner.train.begin_stage(step, steps, warmup);
+    }
+
+    /// Put the current stage's starting step back after a checkpoint was
+    /// loaded (the file carries the plan, not where the stage began).
+    pub fn set_stage_start(&self, step: u32) {
+        let inner = &mut *self.0.borrow_mut();
+        if step > 0 && (step as u64) <= inner.step {
+            inner.train.start_step = step as u64;
+        }
     }
 
     /// For the Settings tab's "Decay start" control set to Adaptive:

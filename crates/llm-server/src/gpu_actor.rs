@@ -216,6 +216,8 @@ pub struct TrainSettings {
     pub batch_size: u32,
     pub peak_learning_rate: f32,
     pub max_steps: u32,
+    /// The lifetime step a new stage began at; 0 when the plan is the whole run.
+    pub start_step: u64,
     pub weight_decay: f32,
     pub grad_clip: f32,
     pub progress_interval_ms: u64,
@@ -824,7 +826,7 @@ fn run_training(
         lr: settings.peak_learning_rate,
         total_steps: settings.max_steps as u64,
         warmup_steps: TrainConfig::warmup_for(settings.max_steps.max(1) as u64),
-        start_step: session.step,
+        start_step: settings.start_step,
         weight_decay: settings.weight_decay,
         grad_clip: settings.grad_clip,
         ..TrainConfig::default()
@@ -838,7 +840,7 @@ fn run_training(
     let mut idle = false;
 
     loop {
-        if settings.max_steps > 0 && session.step >= settings.max_steps as u64 {
+        if settings.max_steps > 0 && session.step >= settings.start_step + settings.max_steps as u64 {
             break;
         }
 
@@ -879,7 +881,7 @@ fn run_training(
             break;
         }
 
-        let progress = if settings.max_steps > 0 { (session.step as f32 / settings.max_steps as f32).min(1.0) } else { 0.0 };
+        let progress = if settings.max_steps > 0 { (session.step.saturating_sub(settings.start_step) as f32 / settings.max_steps as f32).min(1.0) } else { 0.0 };
         session.corpus.set_instruction_share(
             settings.instruction_share_start + (settings.instruction_share_end - settings.instruction_share_start) * progress,
         );

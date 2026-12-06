@@ -559,7 +559,9 @@ function heldOutTrend(heldOut, tokensSeen) {
 /// later. Saying which is which is the difference between waiting and
 /// wasting an afternoon.
 function trainingPhase(plan, { heldOut, trainingLoss }) {
-  const { step, plannedSteps, warmupSteps, peakLr, lrNow, minLrRatio } = plan;
+  const { plannedSteps, warmupSteps, peakLr, lrNow, minLrRatio } = plan;
+  // Steps into the current stage (the whole run when there is no stage).
+  const step = plan.step - (plan.startStep || 0);
   if (step < warmupSteps) {
     return {
       key: 'warm-up',
@@ -1188,6 +1190,7 @@ function applyLiveSettings({
   batchSize, maxSteps, effort, peakLearningRate, autoLearningRate, scheduleMode, boundarySampleRate,
   autosaveFrequencySteps, metricsEvery, sampleEvery, samplePrompt, sampleMaxTokens, sampling,
   warmupVariance, decayStartAdaptive, planLengthAdaptive, instructionShareStart, instructionShareEnd, sourceBalance,
+  stageStartStep,
 } = {}) {
   if (typeof instructionShareStart === 'number') live.instructionShareStart = instructionShareStart;
   if (typeof instructionShareEnd === 'number') live.instructionShareEnd = instructionShareEnd;
@@ -1206,6 +1209,7 @@ function applyLiveSettings({
     // settings push, not just the first.
     if (llm) llm.set_project_plan(maxSteps);
   }
+  if (typeof stageStartStep === 'number' && stageStartStep > 0 && llm) llm.set_stage_start(stageStartStep);
   if (typeof effort === 'number') {
     live.effort = effort;
     live.pauseMs = Math.max(0, Math.round(SLICE_MS * (1 - effort) / Math.max(effort, 0.05)));
@@ -1289,6 +1293,7 @@ async function train({
   batchSize, peakLearningRate, autoLearningRate, maxSteps, effort, scheduleMode, sampleEvery,
   samplePrompt, sampleMaxTokens, sampling, autosaveFrequencySteps, metricsEvery, boundarySampleRate,
   warmupVariance, decayStartAdaptive, planLengthAdaptive, instructionShareStart, instructionShareEnd, sourceBalance,
+  stageStartStep,
 }) {
   // The exact same call a mid-run settings change makes — see
   // `applyLiveSettings`'s own doc comment. Starting a run is that
@@ -1297,6 +1302,7 @@ async function train({
     batchSize, maxSteps, effort, peakLearningRate, autoLearningRate, scheduleMode, boundarySampleRate,
     autosaveFrequencySteps, metricsEvery, sampleEvery, samplePrompt, sampleMaxTokens, sampling,
     warmupVariance, decayStartAdaptive, planLengthAdaptive, instructionShareStart, instructionShareEnd, sourceBalance,
+    stageStartStep,
   });
   stopRequested = false;
   training = true;
@@ -1701,7 +1707,7 @@ async function train({
             // run, so a run still earning its keep gets more room
             // instead of idling at the floor.
             if (
-              live.planLengthAdaptive && plan.plannedSteps > 0 && plan.step >= plan.plannedSteps &&
+              live.planLengthAdaptive && plan.plannedSteps > 0 && plan.step - plan.startStep >= plan.plannedSteps &&
               planExtensions < PLAN_EXTEND_MAX_TIMES
             ) {
               const { trend, noise } = heldOutTrend(heldOut, plan.tokensSeen);
@@ -1978,6 +1984,20 @@ const handlers = {
   /// download, so the same measurements a local run takes — held-out
   /// loss, the matching training windows, bits per byte, the plan and the
   /// history row — are taken on that copy instead.
+  /// Start the schedule over from the current step, for continuing a
+  /// trained model on new text: warm-up, held rate and cool-down again,
+  /// over `steps` steps. Weights and optimizer state stay as they are.
+  async 'begin-stage'({ steps }) {
+    if (!(steps > 0)) throw new Error('set the planned steps first');
+    llm.begin_stage(steps);
+    live.maxSteps = steps;
+    const plan = JSON.parse(llm.training_plan());
+    recordEvent(plan.step, 'stage-started',
+      `new stage of ${steps.toLocaleString()} steps from step ${plan.step.toLocaleString()}: ` +
+      `warm-up ${plan.warmupSteps}, peak rate ${plan.peakLr.toExponential(2)}`);
+    return { startStep: plan.step, plannedSteps: plan.plannedSteps };
+  },
+
   async 'remote-run-start'({ id, maxSteps, peakLr, batchSize }) {
     remoteRun = { id, heldOut: [], lastPhase: null, bpb: 0, startedAt: performance.now() };
     runId = id;

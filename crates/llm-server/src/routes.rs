@@ -281,6 +281,7 @@ async fn start_training(
         batch_size: req.batch_size,
         peak_learning_rate: req.peak_learning_rate,
         max_steps: req.max_steps,
+        start_step: req.start_step,
         weight_decay: req.weight_decay,
         grad_clip: req.grad_clip,
         progress_interval_ms: req.progress_interval_ms,

@@ -239,6 +239,7 @@ export class RemoteBackend extends Backend {
       checkpointBase64, sources = [], batchSize, peakLearningRate, maxSteps, autosaveFrequencySteps,
       learnVocabulary = false, vocabSize = 0, idleTimeoutSeconds = 0, reuseFrom = null,
       instructionShareStart = 0, instructionShareEnd = 0, sourceBalance = 'even', boundarySampleRate = null,
+      stageStartStep = 0,
     } = payload;
     this.idleTimeoutSeconds = Math.max(0, Math.floor(Number(idleTimeoutSeconds) || 0));
     this.syncEveryStep = Math.max(1, Number(autosaveFrequencySteps) || 1000);
@@ -301,6 +302,7 @@ export class RemoteBackend extends Backend {
         batch_size: batch,
         peak_learning_rate: peakLearningRate,
         max_steps: maxSteps,
+        start_step: stageStartStep,
         idle_timeout_seconds: this.idleTimeoutSeconds,
         instruction_share_start: instructionShareStart,
         instruction_share_end: instructionShareEnd,

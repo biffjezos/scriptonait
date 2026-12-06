@@ -203,6 +203,7 @@ async function startRemoteTraining(settings, { learnVocabulary = false } = {}) {
     vocabSize: chosenVocabSize(),
     peakLearningRate,
     maxSteps: settings.maxSteps,
+    stageStartStep: settings.stageStartStep,
     autosaveFrequencySteps: settings.autosaveFrequencySteps,
     idleTimeoutSeconds: settings.remoteIdleTimeoutSeconds,
     instructionShareStart: settings.instructionShareStart,
@@ -469,6 +470,8 @@ function setTitleProgress(label, fraction) {
 let model = null;
 let generating = false;
 let training = false;
+/// The lifetime step the current schedule stage began at; 0 when there is no stage.
+let stageStartStep = 0;
 /// The promise a local run's own `#train-btn` handler is awaiting —
 /// exposed so another action (Branch) can wait for a stop to genuinely
 /// finish. `trainCall('stop', ...)` only flips a flag in the worker and
@@ -2969,6 +2972,7 @@ async function persistTrainingPlanSettings() {
     instructionShareStart: Number($('instruction-share-start').value) / 100,
     instructionShareEnd: Number($('instruction-share-end').value) / 100,
     sourceBalance: $('source-balance').value,
+    stageStartStep,
     metricsEvery: Number($('metrics-every').value) || 0,
     showTrainingWindow: $('show-training-window').value !== 'off',
     trainingWindowChars: Number($('training-window-chars').value) || 0,
@@ -3054,6 +3058,7 @@ function readTrainingSettings() {
     instructionShareStart: Number($('instruction-share-start').value) / 100,
     instructionShareEnd: Number($('instruction-share-end').value) / 100,
     sourceBalance: $('source-balance').value,
+    stageStartStep,
     autosaveFrequencySteps: Math.max(1, Number($('autosave-frequency').value) || 1000),
     remoteIdleTimeoutSeconds: remoteIdleTimeoutSeconds(),
     metricsEvery: Number($('metrics-every').value) || 0,
@@ -3811,6 +3816,32 @@ $('export-project-btn').addEventListener('click', async () => {
 /// keep training the original unaffected. Unlike Export Project, this
 /// deliberately never calls establishProjectFile — a branch's file must
 /// never become the running project's own auto-save target.
+$('stage-btn').addEventListener('click', async () => {
+  clearError();
+  if (!model) {
+    showError('No model to continue yet.');
+    return;
+  }
+  if (training) {
+    showError('Stop training first.');
+    return;
+  }
+  const steps = Number($('train-steps').value) || 0;
+  if (steps <= 0) {
+    showError('Set the planned steps for the new stage first.');
+    return;
+  }
+  try {
+    const result = await call('begin-stage', { steps });
+    stageStartStep = result.startStep;
+    await persistTrainingPlanSettings();
+    await refreshPlan();
+    notice(`New stage of ${steps.toLocaleString()} steps from step ${result.startStep.toLocaleString()}.`, 'success');
+  } catch (error) {
+    showError(error);
+  }
+});
+
 $('branch-btn').addEventListener('click', async () => {
   clearError();
   if (!model) {
@@ -4857,6 +4888,7 @@ async function applyLoadedSettings() {
       if (planSettings.sourceBalance === 'even' || planSettings.sourceBalance === 'size') {
         $('source-balance').value = planSettings.sourceBalance;
       }
+      stageStartStep = planSettings.stageStartStep > 0 ? planSettings.stageStartStep : 0;
       if (planSettings.metricsEvery > 0) $('metrics-every').value = String(planSettings.metricsEvery);
       if (typeof planSettings.showTrainingWindow === 'boolean') {
         $('show-training-window').value = planSettings.showTrainingWindow ? 'on' : 'off';

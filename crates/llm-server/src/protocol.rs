@@ -151,6 +151,10 @@ pub struct TrainStartRequest {
     pub batch_size: u32,
     pub peak_learning_rate: f32,
     pub max_steps: u32,
+    /// The lifetime step the schedule's stage began at; `max_steps` then
+    /// counts from here.
+    #[serde(default)]
+    pub start_step: u64,
     #[serde(default)]
     pub weight_decay: f32,
     #[serde(default = "default_grad_clip")]

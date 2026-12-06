@@ -195,6 +195,19 @@ impl TrainConfig {
         }
     }
 
+    /// Begin a new stage of `steps` steps at lifetime step `step`: warm-up,
+    /// the held rate and the cool-down all start over from here, and any
+    /// plateau cut or pinned decay start from the earlier stage is dropped.
+    /// The weights and the optimizer's moments are not touched; this is
+    /// the schedule only, for continuing a trained model on new text.
+    pub fn begin_stage(&mut self, step: u64, steps: u64, warmup_steps: u64) {
+        self.start_step = step;
+        self.total_steps = steps;
+        self.warmup_steps = warmup_steps;
+        self.decay_start_override = None;
+        self.plateau_scale = 1.0;
+    }
+
     /// Where a `Wsd` run's decay window begins: `decay_start_override`
     /// if the adaptive cool-down has pinned one, else the fixed
     /// `WSD_DECAY_FRACTION` point — never before `warmup_steps` ends,
@@ -656,6 +669,20 @@ mod tests {
         let (a, b) = (as_floats(&single_weights), as_floats(&multi_weights));
         let worst = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
         assert!(worst < 1e-5, "threaded step moved the weights somewhere else: worst diff {worst}");
+    }
+
+    #[test]
+    fn a_new_stage_warms_up_again_from_the_current_step() {
+        let mut cfg = TrainConfig { lr: 1.0, warmup_steps: 10, total_steps: 1000, min_lr_ratio: 0.1, ..TrainConfig::default() };
+        // Long after the first run's plan: parked at the floor.
+        assert!((cfg.lr_at(5000) - 0.1).abs() < 1e-6);
+        cfg.plateau_scale = 0.5;
+        cfg.begin_stage(5000, 400, 8);
+        assert_eq!(cfg.plateau_scale, 1.0);
+        assert!(cfg.lr_at(5000) < 0.2, "warm-up starts low");
+        assert!((cfg.lr_at(5008) - 1.0).abs() < 1e-6 || cfg.lr_at(5008) > 0.9);
+        assert!(cfg.lr_at(5200) > 0.1 && cfg.lr_at(5200) <= 1.0);
+        assert!((cfg.lr_at(5400) - 0.1).abs() < 1e-6, "cooled by the end of the stage");
     }
 
     #[cfg(feature = "native-trainer")]
