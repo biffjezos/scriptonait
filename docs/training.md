@@ -67,6 +67,7 @@ See [architecture.md](architecture.md).
 | Planned steps | Total steps this run's schedule is shaped against |
 | Metrics every | Steps between held-out loss measurements |
 | Source-opening windows | % of training windows drawn from a source's opening (default 40%) rather than a random offset, so the model sees openings often enough to learn them |
+| Source balance | *Even per source* (each source drawn equally often) or *By size* (drawn in proportion to length); per-source weights multiply it. Sent to the server for remote runs |
 | Instruction share, start / end | % of training windows served as instruction examples (`TASK form=…; words=…; about: … STORY <text>`), moving linearly from start to end over the planned steps. Equal values are a constant mix; 0 and 0 is plain text only. The subject comes from the source's title and description when it has them, otherwise from the window's most frequent content words. Loss covers the instruction tokens as well |
 | Show training window | Whether the actual text of the current training batch is displayed live |
 | Max characters | Truncation length for the displayed training window |

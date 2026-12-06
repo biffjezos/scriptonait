@@ -3385,6 +3385,43 @@ $('cfg-vocab-mode').addEventListener('change', () => {
   refreshShapeEstimate();
 });
 $('cfg-vocab-size').addEventListener('input', () => refreshShapeEstimate());
+
+/// Shape and corpus settings for story, novel and script training on one
+/// 24 GB card. Batch size, learning rate and the schedule stay on their
+/// own automatic settings.
+const SHAPE_PRESETS = {
+  'stories-25m': {
+    fields: { 'cfg-layers': 8, 'cfg-hidden': 512, 'cfg-heads': 8, 'cfg-kv-heads': 2, 'cfg-context': 512, 'cfg-window': 512 },
+  },
+  'stories-80m': {
+    fields: { 'cfg-layers': 12, 'cfg-hidden': 768, 'cfg-heads': 12, 'cfg-kv-heads': 4, 'cfg-context': 512, 'cfg-window': 512 },
+  },
+};
+const STORY_TRAINING = {
+  'source-balance': 'size',
+  'opening-rate': 40,
+  'instruction-share-start': 30,
+  'instruction-share-end': 30,
+};
+function setField(id, value) {
+  const field = $(id);
+  field.value = String(value);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+}
+$('shape-preset').addEventListener('change', () => {
+  const preset = SHAPE_PRESETS[$('shape-preset').value];
+  if (!preset) return;
+  $('cfg-layer-sharing').value = 'off';
+  $('cfg-layer-sharing').dispatchEvent(new Event('change', { bubbles: true }));
+  $('cfg-vocab-mode').value = 'auto';
+  $('cfg-vocab-mode').dispatchEvent(new Event('change', { bubbles: true }));
+  for (const [id, value] of Object.entries(preset.fields)) setField(id, value);
+  for (const [id, value] of Object.entries(STORY_TRAINING)) setField(id, value);
+  for (const field of ['title', 'description', 'tags']) $(`meta-subject-${field}`).checked = true;
+  for (const field of ['title', 'author']) $(`meta-header-${field}`).checked = true;
+  $('meta-use').dispatchEvent(new Event('change', { bubbles: true }));
+});
 $('cfg-layer-sharing').addEventListener('change', () => {
   const mode = $('cfg-layer-sharing').value;
   const layers = Number($('cfg-layers').value) || 1;

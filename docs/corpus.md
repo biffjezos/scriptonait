@@ -11,6 +11,24 @@
 - Re-adding a file with the same title updates that source in place
   (preserving its sampling counters) rather than creating a duplicate.
 
+## Source lists (URL-list files)
+
+- A `type: url-list` YAML file downloads many documents at once. Each
+  entry may carry `title`, `description`, `author`, `date`, `language`,
+  `tags` and `weight`. Curated lists are in `tools/sources`.
+- `weight` is how often a source is drawn for training windows relative
+  to the others (1 by default; 0 keeps it out). It works together with
+  **Source balance** (Settings → Training): *Even per source* draws every
+  source equally often whatever its length; *By size* draws in proportion
+  to length. The weight multiplies either.
+- **Download through server** (Settings → Document Import) makes the
+  downloads from the llm-server instead of the browser, which reaches
+  sites that refuse cross-origin reads. **Keep documents on server** also
+  stores each document on the server's volume (`library` folder). The
+  server refuses addresses on private networks.
+- Project Gutenberg's licence text before and after a book is cut when
+  the text is prepared.
+
 ## Source list
 
 - One row per source: title, kind (`file`/`paste`), character count.
