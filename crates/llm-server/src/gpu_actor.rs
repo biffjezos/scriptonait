@@ -1035,13 +1035,7 @@ fn run_training(
         let (tx, _rx) = broadcast::channel::<TrainEvent>(EVENT_CHANNEL_CAPACITY);
         events.lock().unwrap().insert(
             session_id.clone(),
-            RunEvents {
-                tx: tx.clone(),
-                finished: None,
-                settings: settings.clone(),
-                history: Vec::new(),
-                latest: None,
-            },
+            RunEvents { tx: tx.clone(), finished: None, settings: settings.clone(), history: Vec::new(), latest: None },
         );
         tx
     };
