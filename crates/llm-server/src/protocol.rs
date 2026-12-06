@@ -22,6 +22,15 @@ pub struct SourceUpload {
     /// How often the source is drawn relative to the others.
     #[serde(default = "default_weight")]
     pub weight: f32,
+    /// A document already on the server's volume (its `/library` id) to use
+    /// instead of `text`, prepared as plain text at `max_line_chars`.
+    #[serde(default)]
+    pub library: Option<String>,
+    /// Lines put in front of a library document's text (the page's metadata header).
+    #[serde(default)]
+    pub header: String,
+    #[serde(default)]
+    pub max_line_chars: usize,
 }
 
 fn default_weight() -> f32 {
@@ -104,6 +113,14 @@ pub struct BenchmarkResponse {
 #[derive(Serialize)]
 pub struct AddSourcesResponse {
     pub sources: usize,
+    /// The length, in UTF-16 units, of every source built from the library.
+    pub built: Vec<BuiltSource>,
+}
+
+#[derive(Serialize)]
+pub struct BuiltSource {
+    pub id: String,
+    pub chars: usize,
 }
 
 #[derive(Serialize)]

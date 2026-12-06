@@ -81,9 +81,9 @@ function bytesToBase64(bytes) {
 
 /// What the model reads for a source: its metadata as a short header,
 /// when the Document Import setting says so, then its text.
-function trainingText(source) {
+function metaHeader(source) {
   const meta = source.meta;
-  if (!meta) return source.rawText;
+  if (!meta) return '';
   const use = readMetaUse().header;
   const lines = [];
   if (use.title && meta.title) lines.push(`Title: ${meta.title}`);
@@ -92,22 +92,64 @@ function trainingText(source) {
   if (use.language && meta.language) lines.push(`Language: ${meta.language}`);
   if (use.tags && meta.tags) lines.push(`Tags: ${meta.tags.join(', ')}`);
   if (use.description && meta.description) lines.push(`Description: ${meta.description}`);
-  return lines.length ? `${lines.join('\n')}\n\n${source.rawText}` : source.rawText;
+  return lines.join('\n');
+}
+
+function trainingText(source) {
+  const header = metaHeader(source);
+  return header ? `${header}\n\n${source.rawText}` : source.rawText;
+}
+
+/// The id the server files a downloaded document under: FNV-1a over the
+/// address, the same function as `id_for` in llm-server's library.rs.
+function libraryId(url) {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(url)) {
+    hash = ((hash ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash.toString(16).padStart(16, '0');
+}
+
+/// The plain-text documents the server already holds, by id; empty when
+/// there is no server or it cannot say.
+async function serverLibrary() {
+  const { url, token } = await currentRemoteServerConfig();
+  if (!url) return new Map();
+  try {
+    const response = await fetch(`${url.replace(/\/+$/, '')}/library`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) return new Map();
+    return new Map((await response.json()).filter((d) => d.plain).map((d) => [d.id, d]));
+  } catch (_) {
+    return new Map();
+  }
 }
 
 /// The corpus snapshot a remote training session starts from — see the
 /// "snapshot at start, edits wait" design: this is read once, when Train
 /// is pressed, not kept in sync afterward.
-function remoteSourcesPayload() {
+function remoteSourcesPayload(library = new Map()) {
+  const width = readImportOptions().maxLineChars;
   return sources
     .filter((s) => s.id && typeof s.rawText === 'string' && s.rawText.length > 0)
-    .map((s) => ({
-      id: s.id,
-      text: trainingText(s),
-      isHtml: s.kind === 'url',
-      subject: instructionSubject(s),
-      weight: sourceWeight(s),
-    }));
+    .map((s) => {
+      const full = trainingText(s);
+      const kept = s.sourceUrl && s.kind !== 'url' ? library.get(libraryId(s.sourceUrl)) : null;
+      const entry = {
+        id: s.id,
+        text: kept ? '' : full,
+        isHtml: s.kind === 'url',
+        subject: instructionSubject(s),
+        weight: sourceWeight(s),
+      };
+      if (kept) {
+        Object.assign(entry, {
+          library: kept.id, header: metaHeader(s), max_line_chars: width, expectedChars: full.length, fullText: full,
+        });
+      }
+      return entry;
+    });
 }
 
 // Mirrors worker.js's own constants of the same name and values —
@@ -155,7 +197,7 @@ async function startRemoteTraining(settings, { learnVocabulary = false } = {}) {
   await trainCall('train', {
     reuseFrom: (remoteConfig && remoteConfig.lastSessionId) || null,
     checkpointBase64,
-    sources: remoteSourcesPayload(),
+    sources: remoteSourcesPayload(await serverLibrary()),
     batchSize: typedBatch ? settings.batchSize : 0,
     learnVocabulary,
     vocabSize: chosenVocabSize(),

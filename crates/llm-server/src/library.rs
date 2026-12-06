@@ -34,6 +34,83 @@ pub struct Stored {
     pub url: String,
     pub bytes: usize,
     pub content_type: String,
+    /// Plain UTF-8 text the server can prepare itself (see `plain_text`).
+    #[serde(default)]
+    pub plain: bool,
+}
+
+/// Length in UTF-16 units, the unit the page's `string.length` counts.
+fn units(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// Break `line` at spaces so no piece is longer than `width`; a single word
+/// longer than that stays whole. Mirrors `wrapLine` in `frontend/ingest.js`.
+fn wrap_line(line: &str, width: usize) -> Vec<String> {
+    if width == 0 || units(line) <= width {
+        return vec![line.to_string()];
+    }
+    let mut pieces = Vec::new();
+    let mut current = String::new();
+    for word in line.split(' ') {
+        if !current.is_empty() && units(&current) + 1 + units(word) > width {
+            pieces.push(std::mem::take(&mut current));
+            current = word.to_string();
+        } else if current.is_empty() {
+            current = word.to_string();
+        } else {
+            current.push(' ');
+            current.push_str(word);
+        }
+    }
+    if !current.is_empty() {
+        pieces.push(current);
+    }
+    pieces
+}
+
+/// The page's plain-text preparation (`bytesToPlainText` in
+/// `frontend/ingest.js`) for a document that is plain UTF-8 text: line
+/// endings unified, trailing spaces and tabs dropped, lines longer than
+/// `width` broken. `None` for anything else (HTML, PDF, other encodings),
+/// which only the page can read.
+pub fn plain_text(bytes: &[u8], content_type: &str, width: usize) -> Option<String> {
+    let declared = content_type.to_ascii_lowercase();
+    if !declared.starts_with("text/plain") {
+        return None;
+    }
+    if let Some(at) = declared.find("charset=") {
+        let name = declared[at + 8..].split(';').next().unwrap_or("").trim().trim_matches(|c| c == '"' || c == '\'');
+        if name != "utf-8" && name != "utf8" {
+            return None;
+        }
+    }
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let first = bytes.iter().find(|b| !b.is_ascii_whitespace());
+    if first == Some(&b'<') || bytes.starts_with(b"%PDF") {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<String> = text
+        .split('\n')
+        .flat_map(|line| wrap_line(line.trim_end_matches([' ', '\t']), width))
+        .collect();
+    let out = lines.join("\n");
+    if out.trim().is_empty() { None } else { Some(out) }
+}
+
+/// A kept document, prepared as plain text for `width`.
+pub fn load_plain(dir: &Path, id: &str, width: usize) -> Result<String, String> {
+    if !valid_id(id) {
+        return Err(format!("{id} is not a document id"));
+    }
+    let library = dir.join("library");
+    let stored: Stored = std::fs::read(library.join(format!("{id}.json")))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .ok_or_else(|| format!("document {id} is not on the server"))?;
+    let bytes = std::fs::read(library.join(format!("{id}.bin"))).map_err(|_| format!("document {id} is not on the server"))?;
+    plain_text(&bytes, &stored.content_type, width).ok_or_else(|| format!("document {id} is not plain text"))
 }
 
 fn library_dir(state: &AppState) -> Option<PathBuf> {
@@ -161,7 +238,7 @@ pub async fn fetch(State(state): State<AppState>, Json(request): Json<FetchReque
     }
     if request.keep {
         if let Some(dir) = &dir {
-            let stored = Stored { id: id_for(&request.url), url: request.url.clone(), bytes: bytes.len(), content_type: content_type.clone() };
+            let stored = Stored { id: id_for(&request.url), url: request.url.clone(), bytes: bytes.len(), content_type: content_type.clone(), plain: plain_text(&bytes, &content_type, 0).is_some() };
             if let Err(e) = write_document(dir, &stored, &bytes) {
                 return fail(StatusCode::INTERNAL_SERVER_ERROR, e);
             }
@@ -250,5 +327,36 @@ mod tests {
         assert!(valid_id(&id));
         assert_eq!(id, id_for("https://example.org/a.txt"));
         assert!(!valid_id("../etc/passwd"));
+    }
+}
+
+#[cfg(test)]
+mod parity {
+    use super::plain_text;
+
+    /// Expected outputs produced by the page's own `bytesToPlainText`
+    /// (`frontend/ingest.js`) for the same bytes and line width.
+    #[test]
+    fn plain_text_matches_the_pages_preparation() {
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../tests-data/plain-text-parity.json")).unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let text = case["text"].as_str().unwrap();
+            let width = case["width"].as_u64().unwrap() as usize;
+            let expected = case["expected"].as_str().unwrap();
+            let got = plain_text(text.as_bytes(), "text/plain; charset=utf-8", width).unwrap();
+            assert_eq!(got, expected, "width {width} for {text:?}");
+        }
+    }
+
+    #[test]
+    fn only_plain_utf8_text_is_taken() {
+        assert!(plain_text(b"hello", "text/html", 0).is_none());
+        assert!(plain_text(b"<html>x</html>", "text/plain", 0).is_none());
+        assert!(plain_text(b"%PDF-1.4", "text/plain", 0).is_none());
+        assert!(plain_text(b"hello", "text/plain; charset=iso-8859-1", 0).is_none());
+        assert!(plain_text(b"   \n ", "text/plain", 0).is_none());
+        assert!(plain_text(b"hello", "text/plain", 0).is_some());
     }
 }

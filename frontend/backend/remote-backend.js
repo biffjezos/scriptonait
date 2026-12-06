@@ -44,6 +44,18 @@ function splitSources(sources, limit) {
   return groups;
 }
 
+/// What the server is sent for one source: a document it already holds is
+/// named, not carried, and the page's own copy of the text stays here.
+function wire(source) {
+  const { fullText, expectedChars, ...rest } = source;
+  return rest;
+}
+
+/// The length the server should end up holding for `source`.
+function expectedLength(source) {
+  return source.library ? source.expectedChars : source.text.length;
+}
+
 export class RemoteBackend extends Backend {
   constructor({ baseUrl, token, onFatalError } = {}) {
     super();
@@ -248,14 +260,24 @@ export class RemoteBackend extends Backend {
       await this.applyIdleTimeout();
       const missing = sources.filter((s) => {
         const there = have.get(s.id);
-        return !there || there.chars !== s.text.length
+        return !there || there.chars !== expectedLength(s)
           || there.subject !== (s.subject || '') || there.weight !== Math.fround(s.weight ?? 1);
       });
       const pieces = splitSources(missing, SOURCE_UPLOAD_CHARS);
       if (!pieces.length) this.emit('remote-phase', { text: 'The corpus is already on the server' });
       for (let i = 0; i < pieces.length; i++) {
         this.emit('remote-phase', { text: `Uploading the corpus — batch ${i + 1} of ${pieces.length}…` });
-        await this.postJson(`/session/${this.sessionId}/sources`, { sources: pieces[i] });
+        const reply = await this.postJson(`/session/${this.sessionId}/sources`, { sources: pieces[i].map(wire) });
+        // A document the server built from its own copy must come out the
+        // same length as the page's text; if not, the page sends the text.
+        const built = new Map(((reply && reply.built) || []).map((b) => [b.id, b.chars]));
+        const wrong = pieces[i].filter((s) => s.library && built.get(s.id) !== s.expectedChars);
+        if (wrong.length) {
+          console.info(`[scriptonait] ${wrong.length} documents differ from the server's copy; uploading them`);
+          for (const group of splitSources(wrong.map((s) => ({ ...s, library: undefined, text: s.fullText })), SOURCE_UPLOAD_CHARS)) {
+            await this.postJson(`/session/${this.sessionId}/sources`, { sources: group.map(wire) });
+          }
+        }
       }
       // A new model has only the byte-level vocabulary. The server learns a
       // real one from the corpus it was just sent, rebuilds the model, and

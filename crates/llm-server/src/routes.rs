@@ -156,11 +156,10 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
         );
     };
 
-    let sources = req
-        .sources
-        .into_iter()
-        .map(|s| gpu_actor::SourceSpec { id: s.id, text: s.text, is_html: s.is_html, subject: s.subject, weight: s.weight })
-        .collect();
+    let (sources, _) = match resolve_sources(&state, req.sources) {
+        Ok(resolved) => resolved,
+        Err(err) => return error_response(StatusCode::BAD_REQUEST, err),
+    };
     let reuse = req
         .reuse_from
         .filter(|from| valid_id(from))
@@ -197,18 +196,41 @@ async fn delete_session(
     }
 }
 
+/// Turn uploaded sources into the corpus's own, reading any that name a
+/// document already on the volume instead of carrying its text.
+fn resolve_sources(
+    state: &AppState,
+    uploads: Vec<crate::protocol::SourceUpload>,
+) -> Result<(Vec<gpu_actor::SourceSpec>, Vec<crate::protocol::BuiltSource>), String> {
+    let mut sources = Vec::with_capacity(uploads.len());
+    let mut built = Vec::new();
+    for s in uploads {
+        let text = match &s.library {
+            Some(document) if s.text.is_empty() => {
+                let dir = state.data_dir.as_ref().ok_or("this server has no volume")?;
+                let body = crate::library::load_plain(dir, document, s.max_line_chars)?;
+                let text = if s.header.is_empty() { body } else { format!("{}\n\n{body}", s.header) };
+                built.push(crate::protocol::BuiltSource { id: s.id.clone(), chars: text.encode_utf16().count() });
+                text
+            }
+            _ => s.text,
+        };
+        sources.push(gpu_actor::SourceSpec { id: s.id, text, is_html: s.is_html, subject: s.subject, weight: s.weight });
+    }
+    Ok((sources, built))
+}
+
 async fn add_sources(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(req): Json<AddSourcesRequest>,
 ) -> Response {
-    let sources = req
-        .sources
-        .into_iter()
-        .map(|s| gpu_actor::SourceSpec { id: s.id, text: s.text, is_html: s.is_html, subject: s.subject, weight: s.weight })
-        .collect();
+    let (sources, built) = match resolve_sources(&state, req.sources) {
+        Ok(resolved) => resolved,
+        Err(err) => return error_response(StatusCode::BAD_REQUEST, err),
+    };
     match state.gpu.add_sources(id, sources).await {
-        Ok(count) => Json(AddSourcesResponse { sources: count }).into_response(),
+        Ok(count) => Json(AddSourcesResponse { sources: count, built }).into_response(),
         Err(err) => error_response(StatusCode::CONFLICT, err),
     }
 }
