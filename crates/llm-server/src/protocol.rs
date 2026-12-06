@@ -16,6 +16,16 @@ pub struct SourceUpload {
     pub text: String,
     #[serde(rename = "isHtml", default)]
     pub is_html: bool,
+    /// What the source's instruction lines say it is about.
+    #[serde(default)]
+    pub subject: String,
+    /// How often the source is drawn relative to the others.
+    #[serde(default = "default_weight")]
+    pub weight: f32,
+}
+
+fn default_weight() -> f32 {
+    1.0
 }
 
 #[derive(Deserialize)]
@@ -111,6 +121,8 @@ pub struct CreateSessionResponse {
 pub struct SourceHave {
     pub id: String,
     pub chars: usize,
+    pub subject: String,
+    pub weight: f32,
 }
 
 /// Mirrors `readTrainingSettings()`'s own fields (`frontend/app.js`) as
@@ -134,6 +146,18 @@ pub struct TrainStartRequest {
     /// saved; the page's own setting, sent again whenever it changes.
     #[serde(default)]
     pub idle_timeout_seconds: Option<u64>,
+    /// Share of training windows served as instruction examples, moving
+    /// linearly from start to end over `max_steps`.
+    #[serde(default)]
+    pub instruction_share_start: f32,
+    #[serde(default)]
+    pub instruction_share_end: f32,
+    /// "even" or "size", as the page's Source balance setting.
+    #[serde(default)]
+    pub source_balance: String,
+    /// Share of windows that start at a source's opening.
+    #[serde(default)]
+    pub boundary_sample_rate: Option<f32>,
 }
 
 #[derive(Deserialize)]

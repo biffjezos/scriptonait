@@ -226,6 +226,7 @@ export class RemoteBackend extends Backend {
     const {
       checkpointBase64, sources = [], batchSize, peakLearningRate, maxSteps, autosaveFrequencySteps,
       learnVocabulary = false, vocabSize = 0, idleTimeoutSeconds = 0, reuseFrom = null,
+      instructionShareStart = 0, instructionShareEnd = 0, sourceBalance = 'even', boundarySampleRate = null,
     } = payload;
     this.idleTimeoutSeconds = Math.max(0, Math.floor(Number(idleTimeoutSeconds) || 0));
     this.syncEveryStep = Math.max(1, Number(autosaveFrequencySteps) || 1000);
@@ -241,11 +242,15 @@ export class RemoteBackend extends Backend {
       reuse_from: reuseFrom,
       keep_ids: sources.map((s) => s.id),
     });
-    const have = new Map((created.have || []).map((h) => [h.id, h.chars]));
+    const have = new Map((created.have || []).map((h) => [h.id, h]));
     this.setSession(created.sessionId);
     try {
       await this.applyIdleTimeout();
-      const missing = sources.filter((s) => have.get(s.id) !== s.text.length);
+      const missing = sources.filter((s) => {
+        const there = have.get(s.id);
+        return !there || there.chars !== s.text.length
+          || there.subject !== (s.subject || '') || there.weight !== Math.fround(s.weight ?? 1);
+      });
       const pieces = splitSources(missing, SOURCE_UPLOAD_CHARS);
       if (!pieces.length) this.emit('remote-phase', { text: 'The corpus is already on the server' });
       for (let i = 0; i < pieces.length; i++) {
@@ -275,6 +280,10 @@ export class RemoteBackend extends Backend {
         peak_learning_rate: peakLearningRate,
         max_steps: maxSteps,
         idle_timeout_seconds: this.idleTimeoutSeconds,
+        instruction_share_start: instructionShareStart,
+        instruction_share_end: instructionShareEnd,
+        source_balance: sourceBalance,
+        boundary_sample_rate: boundarySampleRate,
       });
     } catch (error) {
       await this.deleteSession(this.sessionId).catch(() => {});

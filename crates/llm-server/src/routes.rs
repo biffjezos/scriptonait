@@ -156,7 +156,7 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
     let sources = req
         .sources
         .into_iter()
-        .map(|s| gpu_actor::SourceSpec { id: s.id, text: s.text, is_html: s.is_html })
+        .map(|s| gpu_actor::SourceSpec { id: s.id, text: s.text, is_html: s.is_html, subject: s.subject, weight: s.weight })
         .collect();
     let reuse = req
         .reuse_from
@@ -169,7 +169,7 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
             session_id: created.session_id,
             vocab_size: created.vocab_size,
             params: created.params,
-            have: created.have.into_iter().map(|(id, chars)| SourceHave { id, chars }).collect(),
+            have: created.have.into_iter().map(|(id, chars, subject, weight)| SourceHave { id, chars, subject, weight }).collect(),
         })
         .into_response(),
         Err(err) => error_response(StatusCode::SERVICE_UNAVAILABLE, err),
@@ -202,7 +202,7 @@ async fn add_sources(
     let sources = req
         .sources
         .into_iter()
-        .map(|s| gpu_actor::SourceSpec { id: s.id, text: s.text, is_html: s.is_html })
+        .map(|s| gpu_actor::SourceSpec { id: s.id, text: s.text, is_html: s.is_html, subject: s.subject, weight: s.weight })
         .collect();
     match state.gpu.add_sources(id, sources).await {
         Ok(count) => Json(AddSourcesResponse { sources: count }).into_response(),
@@ -259,6 +259,10 @@ async fn start_training(
         weight_decay: req.weight_decay,
         grad_clip: req.grad_clip,
         progress_interval_ms: req.progress_interval_ms,
+        instruction_share_start: req.instruction_share_start,
+        instruction_share_end: req.instruction_share_end,
+        source_balance: req.source_balance,
+        boundary_sample_rate: req.boundary_sample_rate,
     };
     if let Some(seconds) = req.idle_timeout_seconds {
         state.activity.set_timeout(seconds);

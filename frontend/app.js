@@ -101,7 +101,13 @@ function trainingText(source) {
 function remoteSourcesPayload() {
   return sources
     .filter((s) => s.id && typeof s.rawText === 'string' && s.rawText.length > 0)
-    .map((s) => ({ id: s.id, text: trainingText(s), isHtml: s.kind === 'url' }));
+    .map((s) => ({
+      id: s.id,
+      text: trainingText(s),
+      isHtml: s.kind === 'url',
+      subject: instructionSubject(s),
+      weight: sourceWeight(s),
+    }));
 }
 
 // Mirrors worker.js's own constants of the same name and values —
@@ -157,6 +163,10 @@ async function startRemoteTraining(settings, { learnVocabulary = false } = {}) {
     maxSteps: settings.maxSteps,
     autosaveFrequencySteps: settings.autosaveFrequencySteps,
     idleTimeoutSeconds: settings.remoteIdleTimeoutSeconds,
+    instructionShareStart: settings.instructionShareStart,
+    instructionShareEnd: settings.instructionShareEnd,
+    sourceBalance: settings.sourceBalance,
+    boundarySampleRate: settings.boundarySampleRate,
   });
   return peakLearningRate;
 }

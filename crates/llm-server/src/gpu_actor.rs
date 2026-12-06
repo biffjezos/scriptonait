@@ -78,6 +78,21 @@ struct StoredSource {
     id: String,
     text: String,
     is_html: bool,
+    #[serde(default)]
+    subject: String,
+    #[serde(default = "one")]
+    weight: f32,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+/// Hand one source, with its instruction subject and sampling weight, to a corpus.
+fn upsert(corpus: &mut Corpus, id: &str, text: &str, is_html: bool, subject: &str, weight: f32) {
+    corpus.upsert(id, text, is_html);
+    corpus.set_subject(id, subject);
+    corpus.set_weight(id, weight);
 }
 
 pub fn sources_path(dir: &Path, id: &str) -> PathBuf {
@@ -87,7 +102,13 @@ pub fn sources_path(dir: &Path, id: &str) -> PathBuf {
 fn store_sources(dir: &Path, id: &str, chunk: u32, sources: &[SourceSpec]) -> Result<(), String> {
     let stored: Vec<StoredSource> = sources
         .iter()
-        .map(|s| StoredSource { id: s.id.clone(), text: s.text.clone(), is_html: s.is_html })
+        .map(|s| StoredSource {
+            id: s.id.clone(),
+            text: s.text.clone(),
+            is_html: s.is_html,
+            subject: s.subject.clone(),
+            weight: s.weight,
+        })
         .collect();
     write_stored(dir, id, chunk, &stored)
 }
@@ -116,9 +137,9 @@ fn chunk_files(folder: &Path) -> Vec<PathBuf> {
 /// later chunk wins over an earlier one for the same id, as when loading.
 /// Returns what is now stored (id, length in UTF-16 units) and how many
 /// chunks were written.
-fn reuse_sources(dir: &Path, from: &str, to: &str, keep: &[String]) -> Result<(Vec<(String, usize)>, u32), String> {
+fn reuse_sources(dir: &Path, from: &str, to: &str, keep: &[String]) -> Result<(Vec<(String, usize, String, f32)>, u32), String> {
     let keep: std::collections::HashSet<&str> = keep.iter().map(String::as_str).collect();
-    let mut have: HashMap<String, usize> = HashMap::new();
+    let mut have: HashMap<String, (usize, String, f32)> = HashMap::new();
     let mut written = 0;
     for file in chunk_files(&sources_path(dir, from)) {
         let bytes = std::fs::read(&file).map_err(|e| format!("could not read {}: {e}", file.display()))?;
@@ -126,14 +147,14 @@ fn reuse_sources(dir: &Path, from: &str, to: &str, keep: &[String]) -> Result<(V
             serde_json::from_slice(&bytes).map_err(|e| format!("could not parse {}: {e}", file.display()))?;
         let kept: Vec<StoredSource> = stored.into_iter().filter(|s| keep.contains(s.id.as_str())).collect();
         for source in &kept {
-            have.insert(source.id.clone(), source.text.encode_utf16().count());
+            have.insert(source.id.clone(), (source.text.encode_utf16().count(), source.subject.clone(), source.weight));
         }
         if !kept.is_empty() {
             write_stored(dir, to, written, &kept)?;
             written += 1;
         }
     }
-    Ok((have.into_iter().collect(), written))
+    Ok((have.into_iter().map(|(id, (chars, subject, weight))| (id, chars, subject, weight)).collect(), written))
 }
 
 /// Keep the newest session left on the volume that is not in memory and
@@ -174,7 +195,7 @@ fn ensure_loaded(session: &mut Session, id: &str, persist: &Persist) -> Result<(
         let stored: Vec<StoredSource> =
             serde_json::from_slice(&bytes).map_err(|e| format!("could not parse {}: {e}", file.display()))?;
         for source in stored {
-            session.corpus.upsert(&source.id, &source.text, source.is_html);
+            upsert(&mut session.corpus, &source.id, &source.text, source.is_html, &source.subject, source.weight);
         }
     }
     session.loaded = true;
@@ -198,6 +219,10 @@ pub struct TrainSettings {
     pub weight_decay: f32,
     pub grad_clip: f32,
     pub progress_interval_ms: u64,
+    pub instruction_share_start: f32,
+    pub instruction_share_end: f32,
+    pub source_balance: String,
+    pub boundary_sample_rate: Option<f32>,
 }
 
 pub struct HealthInfo {
@@ -214,6 +239,8 @@ pub struct SourceSpec {
     pub id: String,
     pub text: String,
     pub is_html: bool,
+    pub subject: String,
+    pub weight: f32,
 }
 
 /// Either shape a session can start from: a fresh model at some config,
@@ -320,7 +347,7 @@ pub struct SessionCreated {
     pub session_id: SessionId,
     pub vocab_size: u32,
     pub params: f64,
-    pub have: Vec<(String, usize)>,
+    pub have: Vec<(String, usize, String, f32)>,
 }
 
 enum Command {
@@ -584,11 +611,11 @@ fn handle(
             *next_id += 1;
             let mut chunks = 0;
             let mut source_ids: std::collections::HashSet<String> = spec.sources.iter().map(|s| s.id.clone()).collect();
-            let mut have: Vec<(String, usize)> = Vec::new();
+            let mut have: Vec<(String, usize, String, f32)> = Vec::new();
             if let (Some(dir), Some((from, keep))) = (&persist.data_dir, &spec.reuse) {
                 match reuse_sources(dir, from, &id, keep) {
                     Ok((found, written)) => {
-                        source_ids.extend(found.iter().map(|(id, _)| id.clone()));
+                        source_ids.extend(found.iter().map(|(id, ..)| id.clone()));
                         have = found;
                         chunks = written;
                     }
@@ -656,7 +683,7 @@ fn handle(
             }
             if session.loaded {
                 for source in &sources {
-                    session.corpus.upsert(&source.id, &source.text, source.is_html);
+                    upsert(&mut session.corpus, &source.id, &source.text, source.is_html, &source.subject, source.weight);
                 }
             }
             let count = if persist.data_dir.is_some() { session.source_ids.len() } else { session.corpus.num_sources() };
@@ -767,6 +794,10 @@ fn run_training(
         return;
     }
     let t_len = session.config.context_len;
+    session.corpus.set_balance(llm_core::corpus::SourceBalance::from_name(&settings.source_balance));
+    if let Some(rate) = settings.boundary_sample_rate {
+        session.corpus.set_boundary_sample_rate(rate);
+    }
     if session.trainer.is_none() {
         match GpuTrainer::new(ctx, &session.config, &session.weights, t_len) {
             Ok(trainer) => session.trainer = Some(trainer),
@@ -848,6 +879,10 @@ fn run_training(
             break;
         }
 
+        let progress = if settings.max_steps > 0 { (session.step as f32 / settings.max_steps as f32).min(1.0) } else { 0.0 };
+        session.corpus.set_instruction_share(
+            settings.instruction_share_start + (settings.instruction_share_end - settings.instruction_share_start) * progress,
+        );
         let Some(batch) = session.corpus.sample_batch(settings.batch_size as usize, t_len, &mut session.rng)
         else {
             stop_reason = Some("not enough text to sample a batch".to_string());
@@ -1019,7 +1054,7 @@ fn build_session(spec: SessionSpec) -> Result<BuiltSession, String> {
         }
     };
     for source in &spec.sources {
-        built.corpus.upsert(&source.id, &source.text, source.is_html);
+        upsert(&mut built.corpus, &source.id, &source.text, source.is_html, &source.subject, source.weight);
     }
     Ok(built)
 }
