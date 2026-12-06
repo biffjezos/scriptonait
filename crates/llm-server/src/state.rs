@@ -1,3 +1,7 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use crate::activity::Activity;
 use crate::gpu_actor::GpuActorHandle;
 
 /// Shared across every request. `Clone` is cheap: `GpuActorHandle` is
@@ -10,4 +14,6 @@ pub struct AppState {
     /// private network; the owner's own choice to make, not this
     /// server's to second-guess by refusing to start without one.
     pub token: Option<String>,
+    pub data_dir: Option<PathBuf>,
+    pub activity: Arc<Activity>,
 }

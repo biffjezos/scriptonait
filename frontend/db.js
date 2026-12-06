@@ -367,7 +367,10 @@ export async function getDevicePreference() {
 /// its own to keep a secret from, and the token only ever gets sent
 /// onward to the one remote-training URL the user typed in themselves.
 export async function putRemoteServerConfig(config) {
-  const record = { ...config, id: REMOTE_SERVER_CONFIG, savedAt: Date.now() };
+  // Merged into what is stored: the URL and token, the idle timeout and the
+  // running session's id are saved by different handlers.
+  const existing = (await getRemoteServerConfig()) || {};
+  const record = { ...existing, ...config, id: REMOTE_SERVER_CONFIG, savedAt: Date.now() };
   await withStore(SETTINGS_STORE, 'readwrite', (store) => store.put(record));
   return record;
 }

@@ -14,6 +14,7 @@
 //! forget to check.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::sync::mpsc as std_mpsc;
 use std::thread;
@@ -30,6 +31,7 @@ use llm_core::tokenizer::Tokenizer;
 use llm_core::train::TrainConfig;
 use llm_gpu::{GpuContext, GpuTrainer};
 
+use crate::activity::Activity;
 use crate::protocol::TrainEvent;
 
 pub type SessionId = String;
@@ -122,6 +124,65 @@ pub struct BenchmarkResult {
     pub rows: Vec<BenchmarkRow>,
 }
 
+pub struct SessionStatus {
+    pub step: u64,
+    pub training: bool,
+}
+
+/// Where sessions go when the page has been silent too long, and how to
+/// tell. `data_dir` is the server's volume; without one a timed-out run
+/// is stopped but its session stays in memory.
+pub struct Persist {
+    pub data_dir: Option<PathBuf>,
+    pub activity: Arc<Activity>,
+}
+
+pub fn snapshot_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.ckpt"))
+}
+
+fn checkpoint_bytes(session: &Session) -> Vec<u8> {
+    llm_core::checkpoint::write_checkpoint(
+        &session.config,
+        &session.weights,
+        session.corpus.tokenizer(),
+        session.step,
+        session.tokens_seen,
+        0,
+        1.0,
+        WeightDtype::Bf16,
+    )
+}
+
+/// Copy the trained weights from the device into the session's own copy.
+/// Mid-run they live only on the GPU.
+fn pull_weights(ctx: &GpuContext, session: &mut Session) {
+    if let Some(trainer) = &session.trainer {
+        if let Ok(weights) = pollster::block_on(trainer.download_weights(ctx)) {
+            session.weights = weights;
+        }
+    }
+}
+
+/// Written beside its final name and renamed, so a crash mid-write never
+/// leaves half a snapshot where a good one was.
+fn save_snapshot(dir: &Path, id: &str, session: &Session) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    let path = snapshot_path(dir, id);
+    let tmp = path.with_extension("ckpt.tmp");
+    std::fs::write(&tmp, checkpoint_bytes(session)).map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("could not move {}: {e}", path.display()))
+}
+
+fn health_info(ctx: &GpuContext) -> HealthInfo {
+    HealthInfo {
+        adapter: ctx.adapter_name.clone(),
+        backend: ctx.backend.clone(),
+        device_type: ctx.device_type.clone(),
+        is_software: ctx.is_software,
+    }
+}
+
 pub struct SessionCreated {
     pub session_id: SessionId,
     pub vocab_size: u32,
@@ -172,6 +233,10 @@ enum Command {
         session_id: SessionId,
         reply: oneshot::Sender<Result<(), String>>,
     },
+    Status {
+        session_id: SessionId,
+        reply: oneshot::Sender<Result<SessionStatus, String>>,
+    },
 }
 
 /// Answer a command that arrived while the actor was mid-training-loop
@@ -213,6 +278,9 @@ fn reject_busy(cmd: Command) {
             let _ = reply.send(Err(busy));
         }
         Command::DeleteSession { reply, .. } => {
+            let _ = reply.send(Err(busy));
+        }
+        Command::Status { reply, .. } => {
             let _ = reply.send(Err(busy));
         }
     }
@@ -267,6 +335,10 @@ impl GpuActorHandle {
         self.call(|reply| Command::GetCheckpoint { session_id, reply }).await?
     }
 
+    pub async fn status(&self, session_id: SessionId) -> Result<SessionStatus, String> {
+        self.call(|reply| Command::Status { session_id, reply }).await?
+    }
+
     pub async fn delete_session(&self, session_id: SessionId) -> Result<(), String> {
         self.call(|reply| Command::DeleteSession { session_id, reply }).await?
     }
@@ -284,7 +356,7 @@ impl GpuActorHandle {
 /// returning — a server with no GPU has nothing to serve, and finding
 /// that out on the first request instead of at startup would be a worse
 /// failure mode than refusing to start at all.
-pub fn spawn() -> Result<GpuActorHandle, String> {
+pub fn spawn(persist: Persist) -> Result<GpuActorHandle, String> {
     let (tx, rx) = std_mpsc::channel::<Command>();
     let (ready_tx, ready_rx) = std_mpsc::channel::<Result<(), String>>();
     let events: EventRegistry = Arc::new(Mutex::new(HashMap::new()));
@@ -300,18 +372,44 @@ pub fn spawn() -> Result<GpuActorHandle, String> {
                 }
             };
             let _ = ready_tx.send(Ok(()));
-            run(ctx, rx, events_for_actor);
+            run(ctx, rx, events_for_actor, persist);
         })
         .map_err(|err| format!("could not start the GPU thread: {err}"))?;
     ready_rx.recv().map_err(|_| "the GPU thread exited before it was ready".to_string())??;
     Ok(GpuActorHandle { tx, events })
 }
 
-fn run(ctx: GpuContext, rx: std_mpsc::Receiver<Command>, events: EventRegistry) {
+fn run(ctx: GpuContext, rx: std_mpsc::Receiver<Command>, events: EventRegistry, persist: Persist) {
     let mut sessions: HashMap<SessionId, Session> = HashMap::new();
     let mut next_id: u64 = 1;
-    while let Ok(cmd) = rx.recv() {
-        handle(&ctx, &mut sessions, &mut next_id, &rx, &events, cmd);
+    loop {
+        match rx.recv_timeout(std::time::Duration::from_secs(1)) {
+            Ok(cmd) => handle(&ctx, &mut sessions, &mut next_id, &rx, &events, &persist, cmd),
+            Err(std_mpsc::RecvTimeoutError::Timeout) => evict_idle(&mut sessions, &events, &persist),
+            Err(std_mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
+/// The page has been silent past its timeout and nothing is training: put
+/// every session on the volume and free its memory.
+fn evict_idle(sessions: &mut HashMap<SessionId, Session>, events: &EventRegistry, persist: &Persist) {
+    if sessions.is_empty() || !persist.activity.idle_exceeded() {
+        return;
+    }
+    let Some(dir) = &persist.data_dir else { return };
+    let ids: Vec<SessionId> = sessions.keys().cloned().collect();
+    for id in ids {
+        let saved = sessions.get(&id).map(|s| save_snapshot(dir, &id, s));
+        match saved {
+            Some(Ok(())) => {
+                println!("session {id} idle: saved a snapshot and freed its memory");
+                sessions.remove(&id);
+                events.lock().unwrap().remove(&id);
+            }
+            Some(Err(err)) => eprintln!("session {id} idle but could not be saved: {err}"),
+            None => {}
+        }
     }
 }
 
@@ -321,15 +419,18 @@ fn handle(
     next_id: &mut u64,
     rx: &std_mpsc::Receiver<Command>,
     events: &EventRegistry,
+    persist: &Persist,
     cmd: Command,
 ) {
     match cmd {
         Command::Health { reply } => {
-            let _ = reply.send(HealthInfo {
-                adapter: ctx.adapter_name.clone(),
-                backend: ctx.backend.clone(),
-                device_type: ctx.device_type.clone(),
-                is_software: ctx.is_software,
+            let _ = reply.send(health_info(ctx));
+        }
+
+        Command::Status { session_id, reply } => {
+            let _ = reply.send(match sessions.get(&session_id) {
+                Some(s) => Ok(SessionStatus { step: s.step, training: false }),
+                None => Err(format!("no such session {session_id}")),
             });
         }
 
@@ -341,7 +442,13 @@ fn handle(
                     return;
                 }
             };
-            let id = format!("s{}", *next_id);
+            // The time makes ids unique across restarts, so a snapshot on the
+            // volume is never overwritten by a later process's session.
+            let started = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let id = format!("{started:x}-{}", *next_id);
             *next_id += 1;
             let vocab_size = built.config.vocab_size as u32;
             let params = built.config.param_count() as f64;
@@ -421,17 +528,7 @@ fn handle(
                 let _ = reply.send(Err(format!("no such session {session_id}")));
                 return;
             };
-            let bytes = llm_core::checkpoint::write_checkpoint(
-                &session.config,
-                &session.weights,
-                session.corpus.tokenizer(),
-                session.step,
-                session.tokens_seen,
-                0,
-                1.0,
-                WeightDtype::Bf16,
-            );
-            let _ = reply.send(Ok(bytes));
+            let _ = reply.send(Ok(checkpoint_bytes(session)));
         }
 
         Command::DeleteSession { session_id, reply } => {
@@ -447,7 +544,7 @@ fn handle(
         }
 
         Command::StartTraining { session_id, settings, reply } => {
-            run_training(ctx, sessions, rx, events, session_id, settings, reply);
+            run_training(ctx, sessions, rx, events, persist, session_id, settings, reply);
         }
     }
 }
@@ -463,6 +560,7 @@ fn run_training(
     sessions: &mut HashMap<SessionId, Session>,
     rx: &std_mpsc::Receiver<Command>,
     events: &EventRegistry,
+    persist: &Persist,
     session_id: SessionId,
     settings: TrainSettings,
     reply: oneshot::Sender<Result<(), String>>,
@@ -510,6 +608,7 @@ fn run_training(
     let mut last_emit = Instant::now() - progress_every;
     let mut tokens_total: u64 = 0;
     let mut stop_reason: Option<String> = None;
+    let mut idle = false;
 
     loop {
         if settings.max_steps > 0 && session.step >= settings.max_steps as u64 {
@@ -523,6 +622,18 @@ fn run_training(
                 Ok(Command::StopTraining { session_id: id }) if id == session_id => {
                     stop_reason = Some("stopped".to_string());
                 }
+                // These two have to work mid-run: the page pings health, and
+                // pulls the weights for its autosave while the run goes on.
+                Ok(Command::Health { reply }) => {
+                    let _ = reply.send(health_info(ctx));
+                }
+                Ok(Command::GetCheckpoint { session_id: id, reply }) if id == session_id => {
+                    pull_weights(ctx, session);
+                    let _ = reply.send(Ok(checkpoint_bytes(session)));
+                }
+                Ok(Command::Status { session_id: id, reply }) if id == session_id => {
+                    let _ = reply.send(Ok(SessionStatus { step: session.step, training: true }));
+                }
                 Ok(other) => reject_busy(other),
                 Err(std_mpsc::TryRecvError::Empty) => break,
                 Err(std_mpsc::TryRecvError::Disconnected) => {
@@ -532,6 +643,10 @@ fn run_training(
             if stop_reason.is_some() {
                 break;
             }
+        }
+        if stop_reason.is_none() && persist.activity.idle_exceeded() {
+            stop_reason = Some("the page stopped answering".to_string());
+            idle = true;
         }
         if stop_reason.is_some() {
             break;
@@ -587,9 +702,17 @@ fn run_training(
     // this run ends, the same reason `sync_from_gpu` exists client-side:
     // a checkpoint download or a later resumed run needs them here, not
     // still sitting on the device.
-    if let Some(trainer) = &session.trainer {
-        if let Ok(weights) = pollster::block_on(trainer.download_weights(ctx)) {
-            session.weights = weights;
+    pull_weights(ctx, session);
+
+    // A run stopped for silence is saved to the volume and dropped from
+    // memory; the page fetches the snapshot when it comes back.
+    let mut saved = false;
+    if idle {
+        if let Some(dir) = &persist.data_dir {
+            match save_snapshot(dir, &session_id, session) {
+                Ok(()) => saved = true,
+                Err(err) => eprintln!("session {session_id} stopped for silence but could not be saved: {err}"),
+            }
         }
     }
 
@@ -597,6 +720,11 @@ fn run_training(
         step: session.step,
         reason: stop_reason.unwrap_or_else(|| "finished".to_string()),
     });
+    if saved {
+        println!("session {session_id} stopped for silence: saved a snapshot and freed its memory");
+        sessions.remove(&session_id);
+        events.lock().unwrap().remove(&session_id);
+    }
 }
 
 /// Time training steps at growing batch sizes on this device, with the

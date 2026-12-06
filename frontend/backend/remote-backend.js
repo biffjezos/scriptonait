@@ -56,6 +56,8 @@ export class RemoteBackend extends Backend {
     this.smoothedLoss = null;
     this.lastSyncStep = 0;
     this.syncEveryStep = 1000;
+    this.idleTimeoutSeconds = 0;
+    this.pingTimer = null;
   }
 
   call(type, payload = {}) {
@@ -66,11 +68,21 @@ export class RemoteBackend extends Backend {
         return this.stopTraining();
       case 'health':
         return this.health();
+      case 'reattach':
+        return this.reattach(payload.sessionId);
       case 'update-training-settings':
-        // The server's job is fixed once started; the one setting that
-        // lives on this side is how often its weights are fetched.
+        // The server's job is fixed once started. What lives on this side:
+        // how often its weights are fetched, and how long it may go
+        // without hearing from this page.
         if (Number(payload.autosaveFrequencySteps) > 0) {
           this.syncEveryStep = Math.floor(Number(payload.autosaveFrequencySteps));
+        }
+        if (Number(payload.remoteIdleTimeoutSeconds) >= 0 && payload.remoteIdleTimeoutSeconds !== undefined) {
+          this.idleTimeoutSeconds = Math.floor(Number(payload.remoteIdleTimeoutSeconds));
+          if (this.sessionId) {
+            this.applyIdleTimeout().catch(() => {});
+            this.startPing();
+          }
         }
         return Promise.resolve({});
       default:
@@ -133,6 +145,67 @@ export class RemoteBackend extends Backend {
     return json;
   }
 
+  /// Tells the server how long it may go without hearing from this page
+  /// before it stops and saves. Sent again whenever the setting changes.
+  async applyIdleTimeout() {
+    await this.postJson('/settings', { idle_timeout_seconds: this.idleTimeoutSeconds });
+  }
+
+  /// The pings that keep the server's idle timer from running out. Several
+  /// per timeout, so one lost ping is not a stop.
+  startPing() {
+    this.stopPing();
+    if (!(this.idleTimeoutSeconds > 0)) return;
+    const every = Math.max(1000, (this.idleTimeoutSeconds * 1000) / 4);
+    this.pingTimer = setInterval(() => {
+      fetch(`${this.baseUrl}/health`, { headers: this.authHeaders() }).catch(() => {});
+    }, every);
+  }
+
+  stopPing() {
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    this.pingTimer = null;
+  }
+
+  /// The session this page is attached to, remembered by the project so a
+  /// reload can find the run again.
+  setSession(sessionId) {
+    this.sessionId = sessionId;
+    if (sessionId) this.startPing();
+    else this.stopPing();
+    this.emit('remote-session', { sessionId, url: this.baseUrl });
+  }
+
+  /// A page that was closed during a run comes back here. The snapshot is
+  /// fetched first, whatever state the session is in: the server's memory
+  /// if it is still training, its volume if it stopped for silence. A run
+  /// still going is then followed again; anything else is released.
+  async reattach(sessionId) {
+    this.ensureConfigured();
+    let res;
+    try {
+      res = await fetch(`${this.baseUrl}/session/${sessionId}`, { headers: this.authHeaders() });
+    } catch (error) {
+      throw new Error(`could not reach the remote server: ${(error && error.message) || error}`);
+    }
+    if (res.status === 404) {
+      this.emit('remote-session', { sessionId: null, url: this.baseUrl });
+      return { state: 'gone' };
+    }
+    const status = await this.readJsonResponse(res);
+    await this.syncCheckpoint(sessionId, status.step ?? 0);
+    if (status.state === 'training') {
+      this.lastSyncStep = status.step ?? 0;
+      this.setSession(sessionId);
+      await this.applyIdleTimeout().catch(() => {});
+      this.connectEvents(sessionId);
+      return { state: 'training', step: status.step };
+    }
+    await this.deleteSession(sessionId).catch(() => {});
+    this.emit('remote-session', { sessionId: null, url: this.baseUrl });
+    return { state: status.state, step: status.step };
+  }
+
   async health() {
     this.ensureConfigured();
     let res;
@@ -152,8 +225,9 @@ export class RemoteBackend extends Backend {
   async startTraining(payload) {
     const {
       checkpointBase64, sources = [], batchSize, peakLearningRate, maxSteps, autosaveFrequencySteps,
-      learnVocabulary = false, vocabSize = 0,
+      learnVocabulary = false, vocabSize = 0, idleTimeoutSeconds = 0,
     } = payload;
+    this.idleTimeoutSeconds = Math.max(0, Math.floor(Number(idleTimeoutSeconds) || 0));
     this.syncEveryStep = Math.max(1, Number(autosaveFrequencySteps) || 1000);
     this.lastSyncStep = 0;
     this.smoothedLoss = null;
@@ -163,8 +237,9 @@ export class RemoteBackend extends Backend {
       checkpoint_base64: checkpointBase64,
       sources: [],
     });
-    this.sessionId = created.sessionId;
+    this.setSession(created.sessionId);
     try {
+      await this.applyIdleTimeout();
       const pieces = splitSources(sources, SOURCE_UPLOAD_CHARS);
       for (let i = 0; i < pieces.length; i++) {
         this.emit('remote-phase', { text: `Uploading the corpus — batch ${i + 1} of ${pieces.length}…` });
@@ -192,10 +267,11 @@ export class RemoteBackend extends Backend {
         batch_size: batch,
         peak_learning_rate: peakLearningRate,
         max_steps: maxSteps,
+        idle_timeout_seconds: this.idleTimeoutSeconds,
       });
     } catch (error) {
       await this.deleteSession(this.sessionId).catch(() => {});
-      this.sessionId = null;
+      this.setSession(null);
       throw error;
     }
     this.connectEvents(this.sessionId);
@@ -312,6 +388,6 @@ export class RemoteBackend extends Backend {
     this.emit('train-stopped', { step: event.step, reason: event.reason });
     if (this.abortController) this.abortController.abort();
     await this.deleteSession(sessionId).catch(() => {});
-    if (this.sessionId === sessionId) this.sessionId = null;
+    if (this.sessionId === sessionId) this.setSession(null);
   }
 }

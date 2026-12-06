@@ -8,7 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 
 use base64::Engine;
@@ -21,14 +21,15 @@ use llm_core::tokenizer::Tokenizer;
 use crate::auth;
 use crate::gpu_actor::{self, TrainSettings};
 use crate::protocol::{
-    AddSourcesRequest, AddSourcesResponse, LearnVocabularyRequest, LearnVocabularyResponse, BenchmarkResponse, BenchmarkRowOut, CreateSessionRequest, CreateSessionResponse, ErrorResponse, HealthResponse, TrainStartRequest,
+    AddSourcesRequest, AddSourcesResponse, LearnVocabularyRequest, LearnVocabularyResponse, BenchmarkResponse, BenchmarkRowOut, SettingsRequest, StatusResponse, CreateSessionRequest, CreateSessionResponse, ErrorResponse, HealthResponse, TrainStartRequest,
 };
 use crate::state::AppState;
 
 pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/session", post(create_session))
-        .route("/session/:id", delete(delete_session))
+        .route("/settings", post(update_settings))
+        .route("/session/:id", get(session_status).delete(delete_session))
         .route("/session/:id/sources", post(add_sources))
         .route("/session/:id/vocabulary", post(learn_vocabulary))
         .route("/session/:id/benchmark", post(benchmark))
@@ -36,6 +37,7 @@ pub fn router(state: AppState) -> Router {
         .route("/session/:id/train/stop", post(stop_training))
         .route("/session/:id/train/events", get(train_events))
         .route("/session/:id/checkpoint", get(get_checkpoint))
+        .route_layer(axum::middleware::from_fn_with_state(state.clone(), touch))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), auth::require_token));
 
     Router::new().route("/health", get(health)).merge(protected).with_state(state)
@@ -45,7 +47,55 @@ fn error_response(status: StatusCode, message: String) -> Response {
     (status, Json(ErrorResponse { error: message })).into_response()
 }
 
+/// Any authenticated request counts as the page being there.
+async fn touch(State(state): State<AppState>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    state.activity.touch();
+    next.run(req).await
+}
+
+/// Ids come from the URL and name files on the volume.
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+fn read_snapshot(state: &AppState, id: &str) -> Option<Vec<u8>> {
+    let dir = state.data_dir.as_ref()?;
+    if !valid_id(id) {
+        return None;
+    }
+    std::fs::read(gpu_actor::snapshot_path(dir, id)).ok()
+}
+
+async fn update_settings(State(state): State<AppState>, Json(req): Json<SettingsRequest>) -> Response {
+    state.activity.set_timeout(req.idle_timeout_seconds);
+    StatusCode::OK.into_response()
+}
+
+async fn session_status(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match state.gpu.status(id.clone()).await {
+        Ok(status) => Json(StatusResponse {
+            state: if status.training { "training" } else { "ready" },
+            step: Some(status.step),
+        })
+        .into_response(),
+        Err(err) => {
+            let on_disk = state
+                .data_dir
+                .as_ref()
+                .filter(|_| valid_id(&id))
+                .map(|dir| gpu_actor::snapshot_path(dir, &id).is_file())
+                .unwrap_or(false);
+            if on_disk {
+                Json(StatusResponse { state: "snapshot", step: None }).into_response()
+            } else {
+                error_response(StatusCode::NOT_FOUND, err)
+            }
+        }
+    }
+}
+
 async fn health(State(state): State<AppState>) -> Response {
+    state.activity.touch();
     match state.gpu.health().await {
         Ok(info) => Json(HealthResponse {
             ok: true,
@@ -122,6 +172,9 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
 }
 
 async fn delete_session(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    if let Some(dir) = state.data_dir.as_ref().filter(|_| valid_id(&id)) {
+        let _ = std::fs::remove_file(gpu_actor::snapshot_path(dir, &id));
+    }
     match state.gpu.delete_session(id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => error_response(StatusCode::SERVICE_UNAVAILABLE, err),
@@ -194,6 +247,9 @@ async fn start_training(
         grad_clip: req.grad_clip,
         progress_interval_ms: req.progress_interval_ms,
     };
+    if let Some(seconds) = req.idle_timeout_seconds {
+        state.activity.set_timeout(seconds);
+    }
     match state.gpu.start_training(id, settings).await {
         Ok(()) => StatusCode::OK.into_response(),
         Err(err) => error_response(StatusCode::CONFLICT, err),
@@ -235,7 +291,12 @@ async fn train_events(State(state): State<AppState>, Path(id): Path<String>) -> 
 }
 
 async fn get_checkpoint(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    match state.gpu.get_checkpoint(id).await {
+    let result = match state.gpu.get_checkpoint(id.clone()).await {
+        Ok(bytes) => Ok(bytes),
+        // Not in memory: a session that timed out lives on the volume.
+        Err(err) => read_snapshot(&state, &id).ok_or(err),
+    };
+    match result {
         Ok(bytes) => (
             StatusCode::OK,
             [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],

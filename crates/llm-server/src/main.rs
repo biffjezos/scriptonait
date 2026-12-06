@@ -26,6 +26,7 @@
 //! asked for; inference staying local is also what keeps this box's
 //! GPU time billed only for training).
 
+mod activity;
 mod auth;
 mod gpu_actor;
 mod protocol;
@@ -59,8 +60,14 @@ fn main() {
         );
     }
 
+    let data_dir = arg_value(&args, "--data-dir")
+        .or_else(|| std::env::var("LLM_SERVER_DATA_DIR").ok())
+        .map(std::path::PathBuf::from);
+    let activity = std::sync::Arc::new(activity::Activity::new());
+    activity.touch();
+
     println!("Opening a GPU device (native wgpu — Vulkan/Metal/DX12, not a browser)...");
-    let gpu = match gpu_actor::spawn() {
+    let gpu = match gpu_actor::spawn(gpu_actor::Persist { data_dir: data_dir.clone(), activity: activity.clone() }) {
         Ok(gpu) => gpu,
         Err(err) => {
             eprintln!("could not open a GPU device: {err}");
@@ -73,11 +80,18 @@ fn main() {
         .enable_all()
         .build()
         .expect("failed to build the tokio runtime");
-    runtime.block_on(serve(bind, port, token, gpu));
+    runtime.block_on(serve(bind, port, token, gpu, data_dir, activity));
 }
 
-async fn serve(bind: String, port: u16, token: Option<String>, gpu: gpu_actor::GpuActorHandle) {
-    let state = AppState { gpu, token };
+async fn serve(
+    bind: String,
+    port: u16,
+    token: Option<String>,
+    gpu: gpu_actor::GpuActorHandle,
+    data_dir: Option<std::path::PathBuf>,
+    activity: std::sync::Arc<activity::Activity>,
+) {
+    let state = AppState { gpu, token, data_dir, activity };
     let app = routes::router(state)
         .layer(CorsLayer::permissive())
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES));

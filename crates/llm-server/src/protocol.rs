@@ -115,6 +115,23 @@ pub struct TrainStartRequest {
     /// same idea as `worker.js`'s `PROGRESS_INTERVAL_MS`.
     #[serde(default = "default_progress_interval_ms")]
     pub progress_interval_ms: u64,
+    /// Seconds the page may stay silent before the run is stopped and
+    /// saved; the page's own setting, sent again whenever it changes.
+    #[serde(default)]
+    pub idle_timeout_seconds: Option<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct SettingsRequest {
+    pub idle_timeout_seconds: u64,
+}
+
+#[derive(Serialize)]
+pub struct StatusResponse {
+    /// "training", "ready" (in memory, not training) or "snapshot" (on the
+    /// server's volume only).
+    pub state: &'static str,
+    pub step: Option<u64>,
 }
 
 fn default_grad_clip() -> f32 {

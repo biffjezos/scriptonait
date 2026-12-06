@@ -154,6 +154,7 @@ async function startRemoteTraining(settings, { learnVocabulary = false } = {}) {
     peakLearningRate,
     maxSteps: settings.maxSteps,
     autosaveFrequencySteps: settings.autosaveFrequencySteps,
+    idleTimeoutSeconds: settings.remoteIdleTimeoutSeconds,
   });
 }
 
@@ -2926,6 +2927,7 @@ function readTrainingSettings() {
     instructionShareStart: Number($('instruction-share-start').value) / 100,
     instructionShareEnd: Number($('instruction-share-end').value) / 100,
     autosaveFrequencySteps: Math.max(1, Number($('autosave-frequency').value) || 1000),
+    remoteIdleTimeoutSeconds: remoteIdleTimeoutSeconds(),
     metricsEvery: Number($('metrics-every').value) || 0,
     // 0 turns sampling off; anything else is a step interval.
     sampleEvery: $('sample-toggle').checked ? Number($('sample-every').value) : 0,
@@ -2960,7 +2962,7 @@ function pushLiveTrainingSettings() {
 for (const id of [
   'train-mode', 'train-steps', 'train-effort', 'train-batch', 'train-lr', 'opening-rate',
   'instruction-share-start', 'instruction-share-end',
-  'sample-toggle', 'sample-every', 'metrics-every', 'autosave-frequency', 'prompt-input',
+  'sample-toggle', 'sample-every', 'metrics-every', 'autosave-frequency', 'remote-idle-timeout', 'prompt-input',
   'scheduler-mode', 'warmup-strategy', 'stable-phase', 'cooldown-shape', 'decay-start', 'plan-length',
   'opt-temperature', 'opt-top-k', 'opt-top-p', 'opt-min-p', 'opt-repetition', 'opt-length-mode',
   'opt-max-tokens',
@@ -3012,6 +3014,10 @@ $('training-device').addEventListener('change', async (event) => {
   );
 });
 
+function remoteIdleTimeoutSeconds() {
+  return Math.round(Math.max(1, Number($('remote-idle-timeout').value) || 0) * 60);
+}
+
 async function currentRemoteServerConfig() {
   return {
     url: $('remote-server-url').value.trim(),
@@ -3052,9 +3058,17 @@ $('remote-server-url').addEventListener('change', async (event) => {
       throw new Error('a remote training run is going — press Stop first');
     }
     const { token } = await currentRemoteServerConfig();
-    await db.putRemoteServerConfig({ url, token });
+    await db.putRemoteServerConfig({ url, token, sessionId: null });
     if (trainingBackendPref === 'remote') await applyTrainingBackendPref('remote');
   });
+});
+
+$('remote-idle-timeout').addEventListener('change', async () => {
+  await db.putRemoteServerConfig({ idleTimeoutMinutes: remoteIdleTimeoutSeconds() / 60 });
+});
+
+onStream('remote-session', ({ sessionId, url }) => {
+  db.putRemoteServerConfig(sessionId ? { sessionId, sessionUrl: url } : { sessionId: null }).catch(() => {});
 });
 
 $('remote-server-token').addEventListener('change', async (event) => {
@@ -3093,6 +3107,31 @@ $('inference-device').addEventListener('change', async (event) => {
     await call('set-inference-device', { device: inferenceDevicePref });
   });
 });
+
+/// The page was closed or reloaded while a remote run was going. The
+/// server's last snapshot comes down first (so the local model is current
+/// before anything else), then, if the run is still going, the page
+/// follows it again as if it had just started it.
+async function reattachRemoteRun(sessionId) {
+  await trainCall('update-training-settings', readTrainingSettings());
+  $('train-stats').textContent = 'Reconnecting to the remote run…';
+  const result = await trainCall('reattach', { sessionId });
+  if (result.state === 'training') {
+    training = true;
+    $('live-controls').hidden = false;
+    $('train-btn').disabled = true;
+    $('import-input').disabled = true;
+    $('train-stop-btn').hidden = false;
+    $('train-stop-btn').disabled = false;
+    $('train-status').hidden = false;
+    $('loss-chart').hidden = false;
+    $('train-stats').textContent = `Following the remote run from step ${Number(result.step).toLocaleString()}…`;
+  } else if (result.state === 'gone') {
+    $('train-stats').textContent = 'The remote run is gone from the server.';
+  } else {
+    $('train-stats').textContent = 'Restored the remote snapshot — press Train to continue.';
+  }
+}
 
 $('train-btn').addEventListener('click', async () => {
   if (training) return;
@@ -4595,10 +4634,16 @@ async function applyLoadedSettings() {
     const remoteConfig = await db.getRemoteServerConfig();
     $('remote-server-url').value = (remoteConfig && remoteConfig.url) || '';
     $('remote-server-token').value = (remoteConfig && remoteConfig.token) || '';
+    if (remoteConfig && remoteConfig.idleTimeoutMinutes > 0) {
+      $('remote-idle-timeout').value = remoteConfig.idleTimeoutMinutes;
+    }
     const devicePref = await db.getDevicePreference();
     const pref = devicePref && devicePref.trainingDevice === 'remote' ? 'remote' : 'gpu';
     $('training-device').value = pref;
     await applyTrainingBackendPref(pref);
+    if (pref === 'remote' && remoteConfig && remoteConfig.sessionId && remoteConfig.sessionUrl === remoteConfig.url) {
+      reattachRemoteRun(remoteConfig.sessionId).catch((error) => showError(error));
+    }
   } catch (error) {
     console.warn('[scriptonait] could not read the remote training backend settings', error);
   }

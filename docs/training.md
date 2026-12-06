@@ -122,6 +122,15 @@ See [architecture.md](architecture.md).
   stay client-side concerns; the browser still periodically pulls a
   checkpoint back to keep a local copy current. Branching a remote run
   is not supported.
+- **Idle timeout (minutes)**: while a remote run is going the page pings
+  the server's `/health` and sends its settings; either counts as
+  contact. After this long without contact the server stops training,
+  writes a snapshot to its data directory (`--data-dir`, or
+  `LLM_SERVER_DATA_DIR`) and frees the session's memory. The session id
+  is saved in the project's remote-server settings; when the page is
+  opened again it downloads the last snapshot first, then follows the run
+  if it is still going. The snapshot is removed when the page releases
+  the session.
 
 ## Console
 
