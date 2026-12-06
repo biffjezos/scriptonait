@@ -1103,6 +1103,9 @@ function reportPlan(state) {
 /// of a number six hours old.
 let runId = null;
 
+/// The remote run being measured here, if any: see 'remote-measure'.
+let remoteRun = null;
+
 /// Something worth remembering that is not a measurement: a run
 /// starting, a rate being cut, a piece of advice. Recorded on the same
 /// timeline as the numbers so the two can be read together — a loss
@@ -1978,6 +1981,96 @@ const handlers = {
 
   async 'model-info'() {
     return describeModel();
+  },
+
+  /// A run on the remote server has no measuring of its own. This page's
+  /// copy of the model is replaced by the server's weights at every
+  /// download, so the same measurements a local run takes — held-out
+  /// loss, the matching training windows, bits per byte, the plan and the
+  /// history row — are taken on that copy instead.
+  async 'remote-run-start'({ id, maxSteps, peakLr, batchSize }) {
+    remoteRun = { id, heldOut: [], lastPhase: null, bpb: 0, startedAt: performance.now() };
+    runId = id;
+    llm.set_project_plan(maxSteps);
+    if (peakLr > 0) llm.set_learning_rate(peakLr);
+    const plan = JSON.parse(llm.training_plan());
+    const info = llm.info();
+    recordEvent(llm.step(), 'run-started',
+      `run started on the remote server: ${plan.plannedSteps.toLocaleString()} steps, batch ${batchSize}, ` +
+      `peak rate ${plan.peakLr.toExponential(2)}, warm-up ${plan.warmupSteps}`,
+      {
+        settings: {
+          plannedSteps: plan.plannedSteps, batchSize, peakLr: plan.peakLr, warmupSteps: plan.warmupSteps,
+          minLrRatio: plan.minLrRatio, weightDecay: plan.weightDecay, gradClip: plan.gradClip,
+          plateauScale: plan.plateauScale,
+        },
+        model: {
+          layers: info.layers, hidden: info.hidden, heads: info.heads, kvHeads: info.kv_heads,
+          contextLen: info.context_len, window: info.window, vocabSize: info.vocab_size, params: info.params,
+        },
+        corpus: {
+          sources: plan.sources, chars: plan.corpusChars,
+          trainingTokens: plan.trainingTokens, validationTokens: plan.validationTokens,
+        },
+        device: 'remote server',
+      });
+    return {};
+  },
+
+  async 'remote-measure'({ smoothedLoss, gradNorm, tokensPerSecond, elapsedSeconds, batchSize, lr, quality }) {
+    if (!remoteRun) return {};
+    const measured = await llm.validation_loss(VALIDATION_WINDOWS);
+    if (!(measured >= 0)) return {};
+    const probe = await llm.training_probe_loss(VALIDATION_WINDOWS);
+    remoteRun.heldOut.push(measured);
+    const gap = probe >= 0 ? measured - probe : null;
+    const bpb = JSON.parse(llm.evaluate('', measured)).bitsPerByte;
+    remoteRun.bpb = bpb;
+    const planNow = JSON.parse(llm.training_plan());
+    const tokensPerStep = batchSize * llm.info().context_len;
+    const msPerStep = tokensPerSecond > 0 ? (tokensPerStep / tokensPerSecond) * 1000 : 0;
+    remoteRun.lastPhase = reportPlan({
+      heldOut: remoteRun.heldOut,
+      trainingLoss: probe >= 0 ? probe : null,
+      stepsDone: Math.max(0, planNow.step - planNow.startStep),
+      tokensPerStep,
+      msPerStep,
+      lastPhase: remoteRun.lastPhase,
+      quality: quality || null,
+      bitsPerByte: bpb,
+    });
+    log(
+      `step ${llm.step().toLocaleString()}: held-out ${measured.toFixed(4)}` +
+        (probe >= 0 ? `, same-shaped training windows ${probe.toFixed(4)}` : '') +
+        (gap === null ? '' : `, gap ${gap.toFixed(4)}`) +
+        (bpb > 0 ? `, ${bpb.toFixed(3)} bits per byte` : ''),
+    );
+    post('train-record', {
+      runId: remoteRun.id,
+      kind: 'measurement',
+      at: Date.now(),
+      step: planNow.step,
+      runStep: Math.max(0, planNow.step - planNow.startStep),
+      tokensSeen: planNow.tokensSeen,
+      epochs: planNow.trainingTokens > 0 ? planNow.tokensSeen / planNow.trainingTokens : 0,
+      loss: smoothedLoss,
+      probe: probe >= 0 ? probe : null,
+      heldOut: measured,
+      gap,
+      bitsPerByte: bpb,
+      lr: typeof lr === 'number' ? lr : planNow.lrNow,
+      plateauScale: planNow.plateauScale,
+      gradNorm,
+      tokensPerSecond,
+      msPerStep,
+      elapsedSeconds,
+      batchSize,
+      tokensPerStep,
+      phase: remoteRun.lastPhase,
+      quality: quality || null,
+      scheduleMode: 'wsd',
+    });
+    return { validationLoss: measured, trainingProbe: probe };
   },
 
   async 'parse-prompt'({ prompt }) {

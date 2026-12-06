@@ -146,7 +146,7 @@ async function startRemoteTraining(settings, { learnVocabulary = false } = {}) {
     ? 'Uploading the corpus, then learning the vocabulary on the server…'
     : 'Uploading the corpus…';
   const remoteConfig = await db.getRemoteServerConfig();
-  return trainCall('train', {
+  await trainCall('train', {
     reuseFrom: (remoteConfig && remoteConfig.lastSessionId) || null,
     checkpointBase64,
     sources: remoteSourcesPayload(),
@@ -158,6 +158,7 @@ async function startRemoteTraining(settings, { learnVocabulary = false } = {}) {
     autosaveFrequencySteps: settings.autosaveFrequencySteps,
     idleTimeoutSeconds: settings.remoteIdleTimeoutSeconds,
   });
+  return peakLearningRate;
 }
 
 /// Matches worker.js. A stored profile from an older benchmark measured
@@ -1883,6 +1884,13 @@ function describeBatchSources(draws, maxChars) {
 }
 
 onStream('train-progress', (progress) => {
+  if (trainingBackendPref === 'remote') {
+    lastRemoteProgress = progress;
+    if (remoteMeasured) {
+      progress.validationLoss = remoteMeasured.validationLoss;
+      if (remoteMeasured.trainingProbe >= 0) progress.trainingProbe = remoteMeasured.trainingProbe;
+    }
+  }
   // Kept live so the model's own step count never lags behind what the
   // worker is reporting — a stale step here is what made every history
   // row look orphaned mid-run (row.step compared against a step frozen
@@ -2427,6 +2435,29 @@ onStream('remote-phase', ({ text }) => {
 /// checkpoint just downloaded: the local model generates from it with the
 /// Settings the training samples use, at the sample interval.
 let lastRemoteSampleStep = 0;
+let lastRemoteMeasureStep = 0;
+let lastRemoteProgress = null;
+let remoteMeasured = null;
+let lastRemoteQuality = null;
+
+/// Held-out loss and the rest, measured on the downloaded copy at the
+/// metrics interval — the same numbers, records and chart a local run has.
+async function remoteMeasure(step) {
+  const every = Number($('metrics-every').value) || 0;
+  if (every <= 0 || !(step > 0) || step - lastRemoteMeasureStep < every || !lastRemoteProgress) return;
+  lastRemoteMeasureStep = step;
+  const p = lastRemoteProgress;
+  const result = await call('remote-measure', {
+    smoothedLoss: p.smoothedLoss,
+    gradNorm: p.gradNorm,
+    tokensPerSecond: p.tokensPerSecond,
+    elapsedSeconds: p.elapsedSeconds,
+    batchSize: readTrainingSettings().batchSize,
+    lr: p.lr,
+    quality: lastRemoteQuality,
+  }, [], 0);
+  if (result && typeof result.validationLoss === 'number') remoteMeasured = result;
+}
 async function remoteSample(step) {
   const every = Number($('sample-every').value) || 0;
   if (!$('sample-toggle').checked || !(step > 0) || every <= 0 || step - lastRemoteSampleStep < every) return;
@@ -2445,25 +2476,53 @@ async function remoteSample(step) {
   }, [], 5 * 60 * 1000);
   if (!result || result.error || typeof result.text !== 'string') return;
   const quality = await call('evaluate', { text: result.text, loss: -1 }).catch(() => null);
+  if (quality && quality.words > 0) lastRemoteQuality = quality;
   await storeTrainRecord({
     kind: 'sample', at: Date.now(), step, text: result.text, prompt: s.samplePrompt,
     ...(quality && quality.words > 0 ? { quality } : {}),
   });
 }
 
-onStream('remote-checkpoint', async ({ step, bytes }) => {
+async function handleRemoteCheckpoint({ step, bytes }) {
   try {
     notice(`Downloaded the model from the server at step ${step.toLocaleString()} (${(bytes.byteLength / 1048576).toFixed(1)} MB)`, 'info');
     const info = await call('import-checkpoint', { bytes });
     if (info && !info.error) renderModel(info);
+    // Saved before the slower measuring and sampling, so a crash there
+    // never costs the download.
+    autosave(step, { bytes });
+    await remoteMeasure(step).catch((error) => console.warn('[scriptonait] remote measurement failed', error));
     await remoteSample(step).catch((error) => console.warn('[scriptonait] remote sample failed', error));
     // The model just took the vocabulary the server learned, which is the
     // first this page's corpus can be tokenized with.
     if (step === 0 && sources.length) syncAllSources().catch(() => {});
   } catch (error) {
     console.warn('[scriptonait] could not load a synced remote checkpoint locally', error);
+    autosave(step, { bytes });
   }
-  autosave(step, { bytes });
+}
+
+/// Downloads can arrive faster than this page can load, measure and sample
+/// one. The worker refuses to load a model while it is busy, so they are
+/// taken one at a time, and a newer download replaces one still waiting.
+let remoteCheckpointRunning = false;
+let remoteCheckpointWaiting = null;
+onStream('remote-checkpoint', async (checkpoint) => {
+  if (remoteCheckpointRunning) {
+    remoteCheckpointWaiting = checkpoint;
+    return;
+  }
+  remoteCheckpointRunning = true;
+  try {
+    let next = checkpoint;
+    while (next) {
+      remoteCheckpointWaiting = null;
+      await handleRemoteCheckpoint(next);
+      next = remoteCheckpointWaiting;
+    }
+  } finally {
+    remoteCheckpointRunning = false;
+  }
 });
 
 async function storeTrainRecord(record) {
@@ -3101,7 +3160,13 @@ $('remote-idle-timeout').addEventListener('change', async () => {
 });
 
 onStream('remote-session', ({ sessionId, url, lastSessionId }) => {
-  if (sessionId) lastRemoteSampleStep = 0;
+  if (sessionId) {
+    lastRemoteSampleStep = 0;
+    lastRemoteMeasureStep = 0;
+    lastRemoteProgress = null;
+    remoteMeasured = null;
+    lastRemoteQuality = null;
+  }
   const change = sessionId
     ? { sessionId, sessionUrl: url }
     : { sessionId: null, ...(lastSessionId ? { lastSessionId } : {}) };
@@ -3251,8 +3316,15 @@ $('train-btn').addEventListener('click', async () => {
         showError('Distillation trains on this machine only. Set Teacher to None or train locally.');
         return;
       }
-      await startRemoteTraining(readTrainingSettings(), { learnVocabulary: learnRemoteVocabulary });
+      const remoteSettings = readTrainingSettings();
+      const remotePeakLr = await startRemoteTraining(remoteSettings, { learnVocabulary: learnRemoteVocabulary });
       runningRemotely = true;
+      await call('remote-run-start', {
+        id: (crypto.randomUUID && crypto.randomUUID()) || String(Date.now()),
+        maxSteps: remoteSettings.maxSteps,
+        peakLr: remotePeakLr,
+        batchSize: remoteSettings.batchSize,
+      }).catch((error) => console.warn('[scriptonait] could not record the remote run start', error));
       $('train-stats').textContent = 'Started on the remote GPU…';
       return;
     }
