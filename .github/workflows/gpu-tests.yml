@@ -1,0 +1,32 @@
+name: GPU kernel tests (software GPU)
+
+# crates/llm-gpu's tests run every kernel and compare it with llm-core's CPU
+# reference. Hosted runners have no GPU, so they run on Mesa's lavapipe, a
+# Vulkan driver that executes on the CPU. LLM_GPU_REQUIRE_ADAPTER makes a
+# missing adapter a failure rather than a skip.
+
+on:
+  push:
+    branches: [dev]
+    paths: ["crates/llm-gpu/**", "crates/llm-core/**", ".github/workflows/gpu-tests.yml"]
+  pull_request:
+    paths: ["crates/llm-gpu/**", "crates/llm-core/**", ".github/workflows/gpu-tests.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: gpu-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      LLM_GPU_REQUIRE_ADAPTER: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/llm-gpu
+      - run: cargo test --release --manifest-path crates/llm-gpu/Cargo.toml
