@@ -158,31 +158,6 @@ function nextOnGrid(step, interval) {
 /// which is the property every rule built on their difference assumed
 /// and did not have.
 const VALIDATION_WINDOWS = 16;
-
-let tagger = null;
-let taggerChecked = false;
-
-/// The tagger model, or null if the page ships none (or it cannot be read).
-/// Asked once; a missing file is not asked for again.
-async function loadTagger() {
-  if (taggerChecked) return tagger;
-  taggerChecked = true;
-  try {
-    const response = await fetch(new URL('models/tagger.ckpt', self.location.href));
-    if (!response.ok) {
-      log('no prompt tagger shipped with this page; using the keyword reader');
-      return null;
-    }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    await ensureWasm();
-    tagger = wasm.WasmTagger.from_checkpoint(bytes);
-    log(`prompt tagger loaded (${(bytes.length / 1048576).toFixed(1)} MB)`);
-  } catch (error) {
-    log(`the prompt tagger could not be loaded: ${(error && error.message) || error}`);
-    tagger = null;
-  }
-  return tagger;
-}
 /// Every hundred steps rather than every fifty, because two fixed sets
 /// are measured now instead of one and the pair has to cost what the
 /// single noisy measurement did. At a five-thousand-step run that is
@@ -2098,21 +2073,6 @@ const handlers = {
     return { validationLoss: measured, trainingProbe: probe };
   },
 
-  /// The prompt tagger, a very small model shipped with the page as
-  /// models/tagger.ckpt (see tools/tagger). Loaded the first time it is
-  /// asked, kept, and optional: with no file there, or one that does not
-  /// load, every answer says so and the page uses the keyword reader.
-  async 'tag-prompt'({ prompt }) {
-    const tagger = await loadTagger();
-    if (!tagger) return { available: false };
-    try {
-      return { available: true, ...JSON.parse(tagger.tag(prompt)) };
-    } catch (error) {
-      log(`the prompt tagger failed: ${(error && error.message) || error}`);
-      return { available: false };
-    }
-  },
-
   async 'parse-prompt'({ prompt }) {
     await ensureWasm();
     return describePrompt(text(prompt, 'the prompt'));
@@ -2449,7 +2409,7 @@ self.onmessage = async (event) => {
     return;
   }
   // Everything except `stop` needs a model; saying so beats a wasm panic.
-  if (!llm && !['load-model', 'create-model', 'import-checkpoint', 'parse-prompt', 'tag-prompt', 'describe-shape', 'set-inference-device', 'stop'].includes(type)) {
+  if (!llm && !['load-model', 'create-model', 'import-checkpoint', 'parse-prompt', 'describe-shape', 'set-inference-device', 'stop'].includes(type)) {
     fail(
       rid,
       new Error(

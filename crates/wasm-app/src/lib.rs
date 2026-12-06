@@ -315,39 +315,3 @@ pub fn describe_shape(
 pub fn parse_prompt_standalone(prompt: String) -> ParsedPrompt {
     describe(&instruct::parse_prompt(&prompt))
 }
-
-/// The prompt tagger: a very small model, trained in this app and shipped
-/// as a file, that reads a request for writing and writes down the fields
-/// it states. It runs on the CPU, always, and holds no corpus and no GPU
-/// state, so loading one costs a few megabytes and a few milliseconds.
-#[wasm_bindgen]
-pub struct WasmTagger {
-    config: ModelConfig,
-    weights: ModelWeights,
-    tokenizer: llm_core::tokenizer::Tokenizer,
-}
-
-#[wasm_bindgen]
-impl WasmTagger {
-    pub fn from_checkpoint(bytes: &[u8]) -> Result<WasmTagger, JsValue> {
-        let checkpoint = llm_core::checkpoint::Checkpoint::from_bytes(bytes).map_err(|e| JsValue::from_str(&e))?;
-        Ok(WasmTagger { config: checkpoint.config, weights: checkpoint.weights, tokenizer: checkpoint.tokenizer })
-    }
-
-    /// JSON: `{"valid": bool, "line": "<what the model wrote>", "tags": {...},
-    /// "prompt": "<sentence for the writing model>"}`. `valid` is false when
-    /// the model's line is not part of the schema or names no field; the
-    /// caller then uses the keyword reader instead.
-    pub fn tag(&self, request: String) -> String {
-        let line = instruct::tags::complete_tags(&self.weights, &self.config, &self.tokenizer, &request);
-        match instruct::Tags::parse(&line).filter(|t| !t.is_empty()) {
-            Some(tags) => format!(
-                "{{\"valid\":true,\"line\":{},\"tags\":{},\"prompt\":{}}}",
-                json_string(&line),
-                tags.to_json(),
-                json_string(&tags.canonical_prompt()),
-            ),
-            None => format!("{{\"valid\":false,\"line\":{},\"tags\":{{}},\"prompt\":\"\"}}", json_string(&line)),
-        }
-    }
-}

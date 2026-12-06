@@ -909,52 +909,6 @@ function renderModel(info) {
 
 let parseTimer = null;
 
-/// What the prompt tagger made of a prompt, or null when there is none or
-/// it found nothing. The same prompt is not asked twice in a row.
-let lastTagged = { prompt: null, result: null };
-async function tagPrompt(prompt) {
-  if (lastTagged.prompt === prompt) return lastTagged.result;
-  let result = null;
-  try {
-    const answer = await call('tag-prompt', { prompt });
-    if (answer && answer.available && answer.valid) result = answer;
-  } catch (error) {
-    console.warn('[scriptonait] prompt tagger failed', error);
-  }
-  lastTagged = { prompt, result };
-  return result;
-}
-
-/// The prompt the writing model is given: the tagger's reading of it when
-/// there is one, so every field it found reaches the model; otherwise the
-/// prompt as typed.
-async function promptForGeneration(prompt) {
-  const tagged = await tagPrompt(prompt);
-  return tagged ? tagged.prompt : prompt;
-}
-
-function tagChips(tags) {
-  const chip = (text) => `<span class="chip">${escapeHtml(text)}</span>`;
-  const out = [];
-  if (tags.form) out.push(chip(tags.form));
-  if (tags.genre) out.push(chip(tags.genre));
-  if (tags.words) out.push(chip(`${tags.words} words`));
-  if (tags.minutes) out.push(chip(`${tags.minutes} min`));
-  if (tags.pages) out.push(chip(`${tags.pages} pages`));
-  if (tags.size) out.push(chip(tags.size));
-  for (const tone of tags.tone || []) out.push(chip(tone));
-  if (tags.pov) out.push(chip(`${tags.pov} person`));
-  if (tags.style) out.push(chip(`style: ${tags.style}`));
-  for (const c of tags.chars || []) out.push(chip(c.role ? `${c.name} (${c.role})` : c.name));
-  if (tags.cast) out.push(chip(tags.cast));
-  for (const place of tags.place || []) out.push(chip(`in ${place}`));
-  if (tags.era) out.push(chip(tags.era));
-  for (const topic of tags.topic || []) out.push(chip(`about: ${topic}`));
-  for (const item of tags.avoid || []) out.push(chip(`no ${item}`));
-  if (tags.not) out.push(chip(`not ${tags.not}`));
-  return out;
-}
-
 $('prompt-input').addEventListener('input', () => {
   clearTimeout(parseTimer);
   // Debounced: this is a round trip to the worker on every keystroke
@@ -970,12 +924,6 @@ async function updateUnderstanding() {
     return;
   }
   try {
-    const tagged = await tagPrompt(prompt);
-    if (tagged) {
-      box.innerHTML = `<span class="understood-label">Understood as</span>${tagChips(tagged.tags).join('')}`;
-      box.hidden = false;
-      return;
-    }
     const parsed = await call('parse-prompt', { prompt });
     const chips = [];
     chips.push(`<span class="chip">${parsed.form === 'any' ? 'form: your choice' : parsed.form}</span>`);
@@ -1110,12 +1058,11 @@ $('generate-btn').addEventListener('click', async () => {
   }, 1000);
 
   try {
-    const writingPrompt = await promptForGeneration(prompt);
-    const parsed = await call('parse-prompt', { prompt: writingPrompt });
+    const parsed = await call('parse-prompt', { prompt });
     targetWords = parsed.targetWords;
 
     const result = await call('generate', {
-      prompt: writingPrompt,
+      prompt,
       temperature: Number($('opt-temperature').value),
       topK: Number($('opt-top-k').value),
       topP: Number($('opt-top-p').value),
