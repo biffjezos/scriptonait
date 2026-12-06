@@ -201,8 +201,8 @@ export class RemoteBackend extends Backend {
       this.connectEvents(sessionId);
       return { state: 'training', step: status.step };
     }
-    await this.deleteSession(sessionId).catch(() => {});
-    this.emit('remote-session', { sessionId: null, url: this.baseUrl });
+    await this.deleteSession(sessionId, { keepCorpus: true }).catch(() => {});
+    this.emit('remote-session', { sessionId: null, lastSessionId: sessionId, url: this.baseUrl });
     return { state: status.state, step: status.step };
   }
 
@@ -225,7 +225,7 @@ export class RemoteBackend extends Backend {
   async startTraining(payload) {
     const {
       checkpointBase64, sources = [], batchSize, peakLearningRate, maxSteps, autosaveFrequencySteps,
-      learnVocabulary = false, vocabSize = 0, idleTimeoutSeconds = 0,
+      learnVocabulary = false, vocabSize = 0, idleTimeoutSeconds = 0, reuseFrom = null,
     } = payload;
     this.idleTimeoutSeconds = Math.max(0, Math.floor(Number(idleTimeoutSeconds) || 0));
     this.syncEveryStep = Math.max(1, Number(autosaveFrequencySteps) || 1000);
@@ -236,11 +236,18 @@ export class RemoteBackend extends Backend {
     const created = await this.postJson('/session', {
       checkpoint_base64: checkpointBase64,
       sources: [],
+      // The server may still hold the last run's text: it says which
+      // sources it has, and only the others go up.
+      reuse_from: reuseFrom,
+      keep_ids: sources.map((s) => s.id),
     });
+    const have = new Map((created.have || []).map((h) => [h.id, h.chars]));
     this.setSession(created.sessionId);
     try {
       await this.applyIdleTimeout();
-      const pieces = splitSources(sources, SOURCE_UPLOAD_CHARS);
+      const missing = sources.filter((s) => have.get(s.id) !== s.text.length);
+      const pieces = splitSources(missing, SOURCE_UPLOAD_CHARS);
+      if (!pieces.length) this.emit('remote-phase', { text: 'The corpus is already on the server' });
       for (let i = 0; i < pieces.length; i++) {
         this.emit('remote-phase', { text: `Uploading the corpus — batch ${i + 1} of ${pieces.length}…` });
         await this.postJson(`/session/${this.sessionId}/sources`, { sources: pieces[i] });
@@ -284,8 +291,10 @@ export class RemoteBackend extends Backend {
     return { stopping: true };
   }
 
-  async deleteSession(sessionId) {
-    await fetch(`${this.baseUrl}/session/${sessionId}`, {
+  /// `keepCorpus`: leave the stored text on the server, for the next run to
+  /// start from.
+  async deleteSession(sessionId, { keepCorpus = false } = {}) {
+    await fetch(`${this.baseUrl}/session/${sessionId}${keepCorpus ? '?keep_corpus=true' : ''}`, {
       method: 'DELETE',
       headers: this.authHeaders(),
     });
@@ -387,7 +396,8 @@ export class RemoteBackend extends Backend {
     }
     this.emit('train-stopped', { step: event.step, reason: event.reason });
     if (this.abortController) this.abortController.abort();
-    await this.deleteSession(sessionId).catch(() => {});
+    await this.deleteSession(sessionId, { keepCorpus: true }).catch(() => {});
+    this.emit('remote-session', { sessionId: null, lastSessionId: sessionId, url: this.baseUrl });
     if (this.sessionId === sessionId) this.setSession(null);
   }
 }

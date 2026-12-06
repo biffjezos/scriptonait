@@ -85,17 +85,81 @@ pub fn sources_path(dir: &Path, id: &str) -> PathBuf {
 }
 
 fn store_sources(dir: &Path, id: &str, chunk: u32, sources: &[SourceSpec]) -> Result<(), String> {
-    let folder = sources_path(dir, id);
-    std::fs::create_dir_all(&folder).map_err(|e| format!("could not create {}: {e}", folder.display()))?;
     let stored: Vec<StoredSource> = sources
         .iter()
         .map(|s| StoredSource { id: s.id.clone(), text: s.text.clone(), is_html: s.is_html })
         .collect();
-    let json = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
+    write_stored(dir, id, chunk, &stored)
+}
+
+fn write_stored(dir: &Path, id: &str, chunk: u32, stored: &[StoredSource]) -> Result<(), String> {
+    let folder = sources_path(dir, id);
+    std::fs::create_dir_all(&folder).map_err(|e| format!("could not create {}: {e}", folder.display()))?;
+    let json = serde_json::to_vec(stored).map_err(|e| e.to_string())?;
     let path = folder.join(format!("{chunk:06}.json"));
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, json).map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("could not move {}: {e}", path.display()))
+}
+
+fn chunk_files(folder: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = match std::fs::read_dir(folder) {
+        Ok(entries) => entries.filter_map(|e| e.ok().map(|e| e.path())).collect(),
+        Err(_) => Vec::new(),
+    };
+    files.retain(|p| p.extension().map(|e| e == "json").unwrap_or(false));
+    files.sort();
+    files
+}
+
+/// Start `to`'s stored corpus from `from`'s, keeping only `keep` ids. A
+/// later chunk wins over an earlier one for the same id, as when loading.
+/// Returns what is now stored (id, length in UTF-16 units) and how many
+/// chunks were written.
+fn reuse_sources(dir: &Path, from: &str, to: &str, keep: &[String]) -> Result<(Vec<(String, usize)>, u32), String> {
+    let keep: std::collections::HashSet<&str> = keep.iter().map(String::as_str).collect();
+    let mut have: HashMap<String, usize> = HashMap::new();
+    let mut written = 0;
+    for file in chunk_files(&sources_path(dir, from)) {
+        let bytes = std::fs::read(&file).map_err(|e| format!("could not read {}: {e}", file.display()))?;
+        let stored: Vec<StoredSource> =
+            serde_json::from_slice(&bytes).map_err(|e| format!("could not parse {}: {e}", file.display()))?;
+        let kept: Vec<StoredSource> = stored.into_iter().filter(|s| keep.contains(s.id.as_str())).collect();
+        for source in &kept {
+            have.insert(source.id.clone(), source.text.encode_utf16().count());
+        }
+        if !kept.is_empty() {
+            write_stored(dir, to, written, &kept)?;
+            written += 1;
+        }
+    }
+    Ok((have.into_iter().collect(), written))
+}
+
+/// Keep the newest session left on the volume that is not in memory and
+/// delete the rest, so abandoned runs cannot fill the disk.
+fn prune_old(dir: &Path, sessions: &HashMap<SessionId, Session>, current: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut newest: HashMap<String, std::time::SystemTime> = HashMap::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(id) = name.strip_suffix(".ckpt").or_else(|| name.strip_suffix(".sources")) else { continue };
+        if sessions.contains_key(id) || id == current {
+            continue;
+        }
+        let modified = entry.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+        let slot = newest.entry(id.to_string()).or_insert(modified);
+        if modified > *slot {
+            *slot = modified;
+        }
+    }
+    let mut ids: Vec<(String, std::time::SystemTime)> = newest.into_iter().collect();
+    ids.sort_by(|a, b| b.1.cmp(&a.1));
+    for (id, _) in ids.into_iter().skip(1) {
+        let _ = std::fs::remove_file(snapshot_path(dir, &id));
+        let _ = std::fs::remove_dir_all(sources_path(dir, &id));
+        println!("removed the stored files of old session {id}");
+    }
 }
 
 /// Read the stored text back into the session's corpus, if it is not there.
@@ -105,14 +169,7 @@ fn ensure_loaded(session: &mut Session, id: &str, persist: &Persist) -> Result<(
         return Ok(());
     }
     let Some(dir) = &persist.data_dir else { return Ok(()) };
-    let folder = sources_path(dir, id);
-    let mut files: Vec<PathBuf> = match std::fs::read_dir(&folder) {
-        Ok(entries) => entries.filter_map(|e| e.ok().map(|e| e.path())).collect(),
-        Err(_) => Vec::new(),
-    };
-    files.retain(|p| p.extension().map(|e| e == "json").unwrap_or(false));
-    files.sort();
-    for file in files {
+    for file in chunk_files(&sources_path(dir, id)) {
         let bytes = std::fs::read(&file).map_err(|e| format!("could not read {}: {e}", file.display()))?;
         let stored: Vec<StoredSource> =
             serde_json::from_slice(&bytes).map_err(|e| format!("could not parse {}: {e}", file.display()))?;
@@ -181,6 +238,9 @@ pub enum SessionOrigin {
 pub struct SessionSpec {
     pub origin: SessionOrigin,
     pub sources: Vec<SourceSpec>,
+    /// An earlier session to take its stored corpus from, and the source
+    /// ids to keep of it.
+    pub reuse: Option<(String, Vec<String>)>,
 }
 
 /// One batch size's timing from `Command::Benchmark`.
@@ -260,6 +320,7 @@ pub struct SessionCreated {
     pub session_id: SessionId,
     pub vocab_size: u32,
     pub params: f64,
+    pub have: Vec<(String, usize)>,
 }
 
 enum Command {
@@ -522,13 +583,30 @@ fn handle(
             let id = format!("{started:x}-{}", *next_id);
             *next_id += 1;
             let mut chunks = 0;
-            let source_ids: std::collections::HashSet<String> = spec.sources.iter().map(|s| s.id.clone()).collect();
+            let mut source_ids: std::collections::HashSet<String> = spec.sources.iter().map(|s| s.id.clone()).collect();
+            let mut have: Vec<(String, usize)> = Vec::new();
+            if let (Some(dir), Some((from, keep))) = (&persist.data_dir, &spec.reuse) {
+                match reuse_sources(dir, from, &id, keep) {
+                    Ok((found, written)) => {
+                        source_ids.extend(found.iter().map(|(id, _)| id.clone()));
+                        have = found;
+                        chunks = written;
+                    }
+                    Err(err) => {
+                        let _ = reply.send(Err(err));
+                        return;
+                    }
+                }
+            }
+            if let Some(dir) = &persist.data_dir {
+                prune_old(dir, sessions, &id);
+            }
             if let (Some(dir), false) = (&persist.data_dir, spec.sources.is_empty()) {
-                if let Err(err) = store_sources(dir, &id, 0, &spec.sources) {
+                if let Err(err) = store_sources(dir, &id, chunks, &spec.sources) {
                     let _ = reply.send(Err(err));
                     return;
                 }
-                chunks = 1;
+                chunks += 1;
             }
             let built = match build_session(spec) {
                 Ok(built) => built,
@@ -556,7 +634,7 @@ fn handle(
                     last_used: Instant::now(),
                 },
             );
-            let _ = reply.send(Ok(SessionCreated { session_id: id, vocab_size, params }));
+            let _ = reply.send(Ok(SessionCreated { session_id: id, vocab_size, params, have }));
         }
 
         Command::AddSources { session_id, sources, reply } => {

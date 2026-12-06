@@ -145,7 +145,9 @@ async function startRemoteTraining(settings, { learnVocabulary = false } = {}) {
   $('train-stats').textContent = learnVocabulary
     ? 'Uploading the corpus, then learning the vocabulary on the server…'
     : 'Uploading the corpus…';
+  const remoteConfig = await db.getRemoteServerConfig();
   return trainCall('train', {
+    reuseFrom: (remoteConfig && remoteConfig.lastSessionId) || null,
     checkpointBase64,
     sources: remoteSourcesPayload(),
     batchSize: typedBatch ? settings.batchSize : 0,
@@ -3058,7 +3060,7 @@ $('remote-server-url').addEventListener('change', async (event) => {
       throw new Error('a remote training run is going — press Stop first');
     }
     const { token } = await currentRemoteServerConfig();
-    await db.putRemoteServerConfig({ url, token, sessionId: null });
+    await db.putRemoteServerConfig({ url, token, sessionId: null, lastSessionId: null });
     if (trainingBackendPref === 'remote') await applyTrainingBackendPref('remote');
   });
 });
@@ -3067,8 +3069,11 @@ $('remote-idle-timeout').addEventListener('change', async () => {
   await db.putRemoteServerConfig({ idleTimeoutMinutes: remoteIdleTimeoutSeconds() / 60 });
 });
 
-onStream('remote-session', ({ sessionId, url }) => {
-  db.putRemoteServerConfig(sessionId ? { sessionId, sessionUrl: url } : { sessionId: null }).catch(() => {});
+onStream('remote-session', ({ sessionId, url, lastSessionId }) => {
+  const change = sessionId
+    ? { sessionId, sessionUrl: url }
+    : { sessionId: null, ...(lastSessionId ? { lastSessionId } : {}) };
+  db.putRemoteServerConfig(change).catch(() => {});
 });
 
 $('remote-server-token').addEventListener('change', async (event) => {

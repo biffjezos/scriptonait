@@ -21,7 +21,7 @@ use llm_core::tokenizer::Tokenizer;
 use crate::auth;
 use crate::gpu_actor::{self, TrainSettings};
 use crate::protocol::{
-    AddSourcesRequest, AddSourcesResponse, LearnVocabularyRequest, LearnVocabularyResponse, BenchmarkResponse, BenchmarkRowOut, SettingsRequest, StatusResponse, CreateSessionRequest, CreateSessionResponse, ErrorResponse, HealthResponse, TrainStartRequest,
+    AddSourcesRequest, AddSourcesResponse, LearnVocabularyRequest, LearnVocabularyResponse, BenchmarkResponse, BenchmarkRowOut, SettingsRequest, SourceHave, StatusResponse, CreateSessionRequest, CreateSessionResponse, ErrorResponse, HealthResponse, TrainStartRequest,
 };
 use crate::state::AppState;
 
@@ -158,23 +158,35 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
         .into_iter()
         .map(|s| gpu_actor::SourceSpec { id: s.id, text: s.text, is_html: s.is_html })
         .collect();
-    let spec = gpu_actor::SessionSpec { origin, sources };
+    let reuse = req
+        .reuse_from
+        .filter(|from| valid_id(from))
+        .map(|from| (from, req.keep_ids));
+    let spec = gpu_actor::SessionSpec { origin, sources, reuse };
 
     match state.gpu.create_session(spec).await {
         Ok(created) => Json(CreateSessionResponse {
             session_id: created.session_id,
             vocab_size: created.vocab_size,
             params: created.params,
+            have: created.have.into_iter().map(|(id, chars)| SourceHave { id, chars }).collect(),
         })
         .into_response(),
         Err(err) => error_response(StatusCode::SERVICE_UNAVAILABLE, err),
     }
 }
 
-async fn delete_session(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+async fn delete_session(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
     if let Some(dir) = state.data_dir.as_ref().filter(|_| valid_id(&id)) {
         let _ = std::fs::remove_file(gpu_actor::snapshot_path(dir, &id));
-        let _ = std::fs::remove_dir_all(gpu_actor::sources_path(dir, &id));
+        // `keep_corpus`: the page may start its next run from this text.
+        if query.get("keep_corpus").map(String::as_str) != Some("true") {
+            let _ = std::fs::remove_dir_all(gpu_actor::sources_path(dir, &id));
+        }
     }
     match state.gpu.delete_session(id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),

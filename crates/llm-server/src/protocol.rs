@@ -50,6 +50,12 @@ pub struct CreateSessionRequest {
     pub checkpoint_base64: Option<String>,
     #[serde(default)]
     pub sources: Vec<SourceUpload>,
+    /// An earlier session whose stored corpus this one starts from, keeping
+    /// only the sources in `keep_ids`; the response lists what it holds so
+    /// the page uploads only the rest.
+    pub reuse_from: Option<String>,
+    #[serde(default)]
+    pub keep_ids: Vec<String>,
 }
 
 /// More sources for a session that already exists: a corpus too big for
@@ -96,6 +102,15 @@ pub struct CreateSessionResponse {
     pub session_id: String,
     pub vocab_size: u32,
     pub params: f64,
+    /// Sources already stored for this session, with their length in
+    /// UTF-16 units (what a page's `string.length` counts).
+    pub have: Vec<SourceHave>,
+}
+
+#[derive(Serialize)]
+pub struct SourceHave {
+    pub id: String,
+    pub chars: usize,
 }
 
 /// Mirrors `readTrainingSettings()`'s own fields (`frontend/app.js`) as
