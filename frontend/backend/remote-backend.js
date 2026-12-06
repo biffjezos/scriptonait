@@ -158,13 +158,16 @@ export class RemoteBackend extends Backend {
     });
     this.sessionId = created.sessionId;
     try {
-      for (const piece of splitSources(sources, SOURCE_UPLOAD_CHARS)) {
-        await this.postJson(`/session/${this.sessionId}/sources`, { sources: piece });
+      const pieces = splitSources(sources, SOURCE_UPLOAD_CHARS);
+      for (let i = 0; i < pieces.length; i++) {
+        this.emit('remote-phase', { text: `Uploading the corpus — batch ${i + 1} of ${pieces.length}…` });
+        await this.postJson(`/session/${this.sessionId}/sources`, { sources: pieces[i] });
       }
       // A new model has only the byte-level vocabulary. The server learns a
       // real one from the corpus it was just sent, rebuilds the model, and
       // sends it back so this page's copy has the same vocabulary.
       if (learnVocabulary) {
+        this.emit('remote-phase', { text: 'Learning the vocabulary on the server…' });
         const learned = await this.postJson(`/session/${this.sessionId}/vocabulary`, { vocab_size: vocabSize });
         console.info('[scriptonait] vocabulary learned on the server', learned);
         await this.syncCheckpoint(this.sessionId, 0);
@@ -173,6 +176,7 @@ export class RemoteBackend extends Backend {
       // choose; anything else is the one the page was given.
       let batch = batchSize;
       if (!(batch > 0)) {
+        this.emit('remote-phase', { text: 'Measuring the server…' });
         const measured = await this.postJson(`/session/${this.sessionId}/benchmark`, {});
         batch = measured.batch_size;
         console.info('[scriptonait] server benchmark', measured);

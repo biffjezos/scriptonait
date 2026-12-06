@@ -2416,6 +2416,10 @@ onStream('train-autosave', ({ step, bytes }) => {
 /// loading into this browser's own WASM model before anything local
 /// (Generate, a later local Train) sees them — a local run's own worker
 /// already holds that model, so it never needs this step.
+onStream('remote-phase', ({ text }) => {
+  $('train-stats').textContent = text;
+});
+
 onStream('remote-checkpoint', async ({ step, bytes }) => {
   try {
     const info = await call('import-checkpoint', { bytes });
