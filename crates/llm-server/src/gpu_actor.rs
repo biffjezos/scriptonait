@@ -32,7 +32,7 @@ use llm_core::train::TrainConfig;
 use llm_gpu::{GpuContext, GpuTrainer};
 
 use crate::activity::Activity;
-use crate::protocol::{SourceHave, TrainEvent};
+use crate::protocol::{SourceHave, TrainEvent, TrainSettingsPatch};
 
 pub type SessionId = String;
 
@@ -49,7 +49,25 @@ const EVENT_CHANNEL_CAPACITY: usize = 64;
 /// and axum's async handlers rather than routed through `Command`,
 /// since subscribing needs no GPU involvement at all: any clone of a
 /// `broadcast::Sender` can mint new receivers on its own.
-type EventRegistry = Arc<Mutex<HashMap<SessionId, broadcast::Sender<TrainEvent>>>>;
+/// A run's event channel, and how it ended once it has. The channel only
+/// delivers what is sent after a subscriber arrives, and the page subscribes
+/// after `train/start` has answered, so a run that ends first (a short run, or
+/// one that fails at once) would never be heard to end. `finished` is what a
+/// late subscriber gets instead.
+struct RunEvents {
+    tx: broadcast::Sender<TrainEvent>,
+    finished: Option<TrainEvent>,
+}
+
+type EventRegistry = Arc<Mutex<HashMap<SessionId, RunEvents>>>;
+
+/// What `GET /session/:id/train/events` follows.
+pub enum TrainStream {
+    /// The run is going: its events from now on.
+    Live(broadcast::Receiver<TrainEvent>),
+    /// The run already ended: this is its closing event.
+    Finished(TrainEvent),
+}
 
 struct Session {
     config: ModelConfig,
@@ -233,6 +251,7 @@ fn unload_corpus(session: &mut Session, persist: &Persist) {
     session.loaded = false;
 }
 
+#[derive(Clone, serde::Serialize)]
 pub struct TrainSettings {
     pub batch_size: u32,
     pub peak_learning_rate: f32,
@@ -246,6 +265,78 @@ pub struct TrainSettings {
     pub instruction_share_end: f32,
     pub source_balance: String,
     pub boundary_sample_rate: Option<f32>,
+}
+
+impl TrainSettings {
+    /// The learning-rate schedule these settings describe.
+    fn train_config(&self) -> TrainConfig {
+        TrainConfig {
+            lr: self.peak_learning_rate,
+            total_steps: self.max_steps as u64,
+            warmup_steps: TrainConfig::warmup_for(self.max_steps.max(1) as u64),
+            start_step: self.start_step,
+            weight_decay: self.weight_decay,
+            grad_clip: self.grad_clip,
+            ..TrainConfig::default()
+        }
+    }
+
+    /// Applies what `patch` carries. Refuses a value that cannot be used
+    /// (and changes nothing) rather than quietly keeping the old one.
+    fn apply(&mut self, patch: &TrainSettingsPatch) -> Result<(), String> {
+        let positive = |name: &str, value: Option<f32>| match value {
+            Some(v) if !(v.is_finite() && v > 0.0) => Err(format!("{name} must be above 0")),
+            _ => Ok(()),
+        };
+        if patch.batch_size == Some(0) {
+            return Err("batch_size must be above 0".to_string());
+        }
+        if patch.max_steps == Some(0) {
+            return Err("max_steps must be above 0".to_string());
+        }
+        positive("peak_learning_rate", patch.peak_learning_rate)?;
+        positive("grad_clip", patch.grad_clip)?;
+        for (name, value) in [
+            ("instruction_share_start", patch.instruction_share_start),
+            ("instruction_share_end", patch.instruction_share_end),
+            ("boundary_sample_rate", patch.boundary_sample_rate),
+        ] {
+            if matches!(value, Some(v) if !(0.0..=1.0).contains(&v)) {
+                return Err(format!("{name} must be between 0 and 1"));
+            }
+        }
+        if matches!(patch.weight_decay, Some(v) if !(v.is_finite() && v >= 0.0)) {
+            return Err("weight_decay must not be negative".to_string());
+        }
+        if let Some(v) = patch.batch_size {
+            self.batch_size = v;
+        }
+        if let Some(v) = patch.peak_learning_rate {
+            self.peak_learning_rate = v;
+        }
+        if let Some(v) = patch.max_steps {
+            self.max_steps = v;
+        }
+        if let Some(v) = patch.weight_decay {
+            self.weight_decay = v;
+        }
+        if let Some(v) = patch.grad_clip {
+            self.grad_clip = v;
+        }
+        if let Some(v) = patch.instruction_share_start {
+            self.instruction_share_start = v;
+        }
+        if let Some(v) = patch.instruction_share_end {
+            self.instruction_share_end = v;
+        }
+        if let Some(v) = &patch.source_balance {
+            self.source_balance = v.clone();
+        }
+        if patch.boundary_sample_rate.is_some() {
+            self.boundary_sample_rate = patch.boundary_sample_rate;
+        }
+        Ok(())
+    }
 }
 
 pub struct HealthInfo {
@@ -409,6 +500,13 @@ enum Command {
     StopTraining {
         session_id: SessionId,
     },
+    /// Change the settings of the run in progress on this session; answers
+    /// with the settings now in force.
+    UpdateTrainSettings {
+        session_id: SessionId,
+        patch: TrainSettingsPatch,
+        reply: oneshot::Sender<Result<TrainSettings, String>>,
+    },
     GetCheckpoint {
         session_id: SessionId,
         reply: oneshot::Sender<Result<Vec<u8>, String>>,
@@ -457,6 +555,9 @@ fn reject_busy(cmd: Command) {
         Command::StopTraining { .. } => {
             // Handled inline by the training loop itself before this
             // function is ever reached for it — see run_training below.
+        }
+        Command::UpdateTrainSettings { reply, .. } => {
+            let _ = reply.send(Err("no run is going on that session".to_string()));
         }
         Command::GetCheckpoint { reply, .. } => {
             let _ = reply.send(Err(busy));
@@ -509,6 +610,14 @@ impl GpuActorHandle {
         self.call(|reply| Command::StartTraining { session_id, settings, reply }).await?
     }
 
+    pub async fn update_train_settings(
+        &self,
+        session_id: SessionId,
+        patch: TrainSettingsPatch,
+    ) -> Result<TrainSettings, String> {
+        self.call(|reply| Command::UpdateTrainSettings { session_id, patch, reply }).await?
+    }
+
     pub fn stop_training(&self, session_id: SessionId) {
         let _ = self.tx.send(Command::StopTraining { session_id });
     }
@@ -529,8 +638,13 @@ impl GpuActorHandle {
     /// — including "hasn't started yet"; a caller connecting the events
     /// stream before calling train/start sees this and should retry
     /// once it has.
-    pub fn subscribe_train_events(&self, session_id: &str) -> Option<broadcast::Receiver<TrainEvent>> {
-        self.events.lock().unwrap().get(session_id).map(|tx| tx.subscribe())
+    pub fn subscribe_train_events(&self, session_id: &str) -> Option<TrainStream> {
+        let events = self.events.lock().unwrap();
+        let run = events.get(session_id)?;
+        Some(match &run.finished {
+            Some(event) => TrainStream::Finished(event.clone()),
+            None => TrainStream::Live(run.tx.subscribe()),
+        })
     }
 }
 
@@ -781,6 +895,10 @@ fn handle(
             let _ = reply.send(Ok(()));
         }
 
+        Command::UpdateTrainSettings { reply, .. } => {
+            let _ = reply.send(Err("no run is going on that session".to_string()));
+        }
+
         Command::StopTraining { .. } => {
             // Nothing is training right now (run_training below is the
             // only place that loops), so a stop that arrives outside a
@@ -833,7 +951,7 @@ fn run_training(
 
     let event_tx = {
         let (tx, _rx) = broadcast::channel::<TrainEvent>(EVENT_CHANNEL_CAPACITY);
-        events.lock().unwrap().insert(session_id.clone(), tx.clone());
+        events.lock().unwrap().insert(session_id.clone(), RunEvents { tx: tx.clone(), finished: None });
         tx
     };
     if reply.send(Ok(())).is_err() {
@@ -843,15 +961,8 @@ fn run_training(
         return;
     }
 
-    let train = TrainConfig {
-        lr: settings.peak_learning_rate,
-        total_steps: settings.max_steps as u64,
-        warmup_steps: TrainConfig::warmup_for(settings.max_steps.max(1) as u64),
-        start_step: settings.start_step,
-        weight_decay: settings.weight_decay,
-        grad_clip: settings.grad_clip,
-        ..TrainConfig::default()
-    };
+    let mut settings = settings;
+    let mut train = settings.train_config();
     let progress_every = std::time::Duration::from_millis(settings.progress_interval_ms.max(1));
 
     let started = Instant::now();
@@ -876,6 +987,19 @@ fn run_training(
                 // pulls the weights for its autosave while the run goes on.
                 Ok(Command::Health { reply }) => {
                     let _ = reply.send(health_info(ctx));
+                }
+                Ok(Command::UpdateTrainSettings { session_id: id, patch, reply }) if id == session_id => {
+                    let applied = settings.apply(&patch).map(|()| {
+                        train = settings.train_config();
+                        session
+                            .corpus
+                            .set_balance(llm_core::corpus::SourceBalance::from_name(&settings.source_balance));
+                        if let Some(rate) = settings.boundary_sample_rate {
+                            session.corpus.set_boundary_sample_rate(rate);
+                        }
+                        settings.clone()
+                    });
+                    let _ = reply.send(applied);
                 }
                 Ok(Command::GetCheckpoint { session_id: id, reply }) if id == session_id => {
                     pull_weights(ctx, session);
@@ -917,10 +1041,9 @@ fn run_training(
         };
         let lr = train.lr_at(session.step);
         let trainer = session.trainer.as_mut().expect("built above");
-        // `None`: remote training has no wire field yet for a
-        // `RecurrentCore` model's sampled loop count (see
-        // `ModelConfigUpload::unique_layers`'s own doc comment) — every
-        // depth position runs, as it did before that mode existed.
+        // A recurrent-core model's loop count is sampled each step, as the
+        // page does; any other layer sharing gets `None`.
+        let core_loops = session.config.sample_core_loops(&mut session.rng);
         let result = pollster::block_on(trainer.train_step(
             ctx,
             &batch.inputs,
@@ -928,7 +1051,7 @@ fn run_training(
             lr,
             train.weight_decay,
             train.grad_clip,
-            None,
+            core_loops,
         ));
         let report = match result {
             Ok(report) => report,
@@ -975,10 +1098,17 @@ fn run_training(
         }
     }
 
-    let _ = event_tx.send(TrainEvent::Stopped {
-        step: session.step,
-        reason: stop_reason.unwrap_or_else(|| "finished".to_string()),
-    });
+    let closing =
+        TrainEvent::Stopped { step: session.step, reason: stop_reason.unwrap_or_else(|| "finished".to_string()) };
+    {
+        // Under the registry's lock, so a page subscribing right now either
+        // gets this event from the channel or finds it recorded.
+        let mut events = events.lock().unwrap();
+        if let Some(run) = events.get_mut(&session_id) {
+            run.finished = Some(closing.clone());
+        }
+        let _ = event_tx.send(closing);
+    }
     if saved {
         println!("session {session_id} stopped for silence: saved a snapshot and freed its memory");
         sessions.remove(&session_id);
@@ -1084,4 +1214,65 @@ fn build_session(spec: SessionSpec) -> Result<BuiltSession, String> {
         upsert(&mut built.corpus, &source.id, &source.text, source.is_html, &source.subject, source.weight);
     }
     Ok(built)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings() -> TrainSettings {
+        TrainSettings {
+            batch_size: 8,
+            peak_learning_rate: 1e-3,
+            max_steps: 1000,
+            start_step: 500,
+            weight_decay: 0.1,
+            grad_clip: 1.0,
+            progress_interval_ms: 250,
+            instruction_share_start: 0.0,
+            instruction_share_end: 0.5,
+            source_balance: "even".to_string(),
+            boundary_sample_rate: None,
+        }
+    }
+
+    #[test]
+    fn a_patch_changes_only_what_it_carries() {
+        let mut s = settings();
+        let patch = TrainSettingsPatch {
+            peak_learning_rate: Some(5e-4),
+            source_balance: Some("size".to_string()),
+            boundary_sample_rate: Some(0.4),
+            ..Default::default()
+        };
+        s.apply(&patch).unwrap();
+        assert_eq!(
+            (s.peak_learning_rate, s.source_balance.as_str(), s.boundary_sample_rate),
+            (5e-4, "size", Some(0.4))
+        );
+        assert_eq!((s.batch_size, s.max_steps, s.start_step, s.instruction_share_end), (8, 1000, 500, 0.5));
+    }
+
+    #[test]
+    fn a_bad_value_is_refused_and_nothing_changes() {
+        let mut s = settings();
+        let patch = TrainSettingsPatch { batch_size: Some(16), peak_learning_rate: Some(-1.0), ..Default::default() };
+        assert!(s.apply(&patch).is_err());
+        assert_eq!((s.batch_size, s.peak_learning_rate), (8, 1e-3));
+        for patch in [
+            TrainSettingsPatch { max_steps: Some(0), ..Default::default() },
+            TrainSettingsPatch { instruction_share_end: Some(1.5), ..Default::default() },
+            TrainSettingsPatch { grad_clip: Some(f32::NAN), ..Default::default() },
+        ] {
+            assert!(settings().apply(&patch).is_err());
+        }
+    }
+
+    #[test]
+    fn a_new_plan_length_reshapes_the_schedule_from_the_stage_start() {
+        let mut s = settings();
+        s.apply(&TrainSettingsPatch { max_steps: Some(2000), ..Default::default() }).unwrap();
+        let train = s.train_config();
+        assert_eq!((train.total_steps, train.start_step), (2000, 500));
+    }
 }

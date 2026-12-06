@@ -1,4 +1,4 @@
-name: GPU kernel tests (software GPU)
+name: GPU tests (software GPU)
 
 # crates/llm-gpu's tests run every kernel and compare it with llm-core's CPU
 # reference. Hosted runners have no GPU, so they run on Mesa's lavapipe, a
@@ -8,9 +8,9 @@ name: GPU kernel tests (software GPU)
 on:
   push:
     branches: [dev]
-    paths: ["crates/llm-gpu/**", "crates/llm-core/**", ".github/workflows/gpu-tests.yml"]
+    paths: ["crates/llm-gpu/**", "crates/llm-core/**", "crates/llm-server/**", "frontend/backend/**", "frontend/ingest.js", "tools/e2e/**", ".github/workflows/gpu-tests.yml"]
   pull_request:
-    paths: ["crates/llm-gpu/**", "crates/llm-core/**", ".github/workflows/gpu-tests.yml"]
+    paths: ["crates/llm-gpu/**", "crates/llm-core/**", "crates/llm-server/**", "frontend/backend/**", "frontend/ingest.js", "tools/e2e/**", ".github/workflows/gpu-tests.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -30,3 +30,22 @@ jobs:
         with:
           workspaces: crates/llm-gpu
       - run: cargo test --release --manifest-path crates/llm-gpu/Cargo.toml
+
+  # The page's own remote path (frontend/backend/remote-backend.js and
+  # ingest.js, run under Node) against a real llm-server: download through
+  # the server, upload a corpus, learn a vocabulary, train, change settings
+  # mid-run, stop, reattach.
+  remote-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/llm-server
+      - run: cargo build --release --manifest-path crates/llm-server/Cargo.toml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/e2e/remote-e2e.mjs

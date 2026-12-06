@@ -19,11 +19,11 @@ use llm_core::config::{LayerSharing, ModelConfig};
 use llm_core::tokenizer::Tokenizer;
 
 use crate::auth;
-use crate::gpu_actor::{self, TrainSettings};
+use crate::gpu_actor::{self, TrainSettings, TrainStream};
 use crate::protocol::{
     AddSourcesRequest, AddSourcesResponse, BenchmarkResponse, BenchmarkRowOut, CreateSessionRequest,
     CreateSessionResponse, ErrorResponse, HealthResponse, LearnVocabularyRequest, LearnVocabularyResponse,
-    SettingsRequest, StatusResponse, TrainStartRequest,
+    SettingsRequest, StatusResponse, TrainSettingsPatch, TrainStartRequest,
 };
 use crate::state::AppState;
 
@@ -40,6 +40,7 @@ pub fn router(state: AppState) -> Router {
         .route("/session/:id/benchmark", post(benchmark))
         .route("/session/:id/train/start", post(start_training))
         .route("/session/:id/train/stop", post(stop_training))
+        .route("/session/:id/train/settings", post(update_train_settings))
         .route("/session/:id/train/events", get(train_events))
         .route("/session/:id/checkpoint", get(get_checkpoint))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), touch))
@@ -298,6 +299,18 @@ async fn start_training(
     }
 }
 
+/// Change the settings of a run in progress. Only the fields sent change.
+async fn update_train_settings(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(patch): Json<TrainSettingsPatch>,
+) -> Response {
+    match state.gpu.update_train_settings(id, patch).await {
+        Ok(settings) => Json(settings).into_response(),
+        Err(err) => error_response(StatusCode::CONFLICT, err),
+    }
+}
+
 async fn stop_training(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     state.gpu.stop_training(id);
     StatusCode::OK.into_response()
@@ -309,8 +322,20 @@ async fn stop_training(State(state): State<AppState>, Path(id): Path<String>) ->
 /// already sends, so `remote-backend.js` can hand it straight to
 /// `app.js`'s existing `onStream` handlers.
 async fn train_events(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    let Some(receiver) = state.gpu.subscribe_train_events(&id) else {
-        return error_response(StatusCode::NOT_FOUND, "no training run has started for this session yet".to_string());
+    let receiver = match state.gpu.subscribe_train_events(&id) {
+        Some(TrainStream::Live(receiver)) => receiver,
+        // A run that ended before this page connected: say how, once.
+        Some(TrainStream::Finished(event)) => {
+            let json = serde_json::to_string(&event).unwrap_or_default();
+            let closing = tokio_stream::once(Ok::<Event, Infallible>(Event::default().data(json)));
+            return Sse::new(closing).into_response();
+        }
+        None => {
+            return error_response(
+                StatusCode::NOT_FOUND,
+                "no training run has started for this session yet".to_string(),
+            )
+        }
     };
     let stream = BroadcastStream::new(receiver).map(|item| {
         let event = match item {

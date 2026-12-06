@@ -124,6 +124,13 @@ See [architecture.md](architecture.md).
   stay client-side concerns; the browser still periodically pulls a
   checkpoint back to keep a local copy current. Branching a remote run
   is not supported.
+- **Changing settings during a remote run**: planned steps, a typed batch
+  size, a manual peak learning rate, instruction share, source balance and
+  source-opening windows are sent to the running server as soon as they
+  change, and take effect on its next step. The measured batch size and
+  Auto learning rate belong to the browser's own GPU and are not sent.
+  Autosave frequency and idle timeout stay on the page. Sample prompts and
+  sampling settings apply to the samples this page generates.
 - **Idle timeout (minutes)**: while a remote run is going the page pings
   the server's `/health` and sends its settings; either counts as
   contact. After this long without contact the server stops training,

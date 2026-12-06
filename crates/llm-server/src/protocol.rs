@@ -181,6 +181,21 @@ pub struct TrainStartRequest {
     pub boundary_sample_rate: Option<f32>,
 }
 
+/// What a run in flight may be told to change. Every field is optional:
+/// only those present are applied, the rest keep their value.
+#[derive(Deserialize, Default)]
+pub struct TrainSettingsPatch {
+    pub batch_size: Option<u32>,
+    pub peak_learning_rate: Option<f32>,
+    pub max_steps: Option<u32>,
+    pub weight_decay: Option<f32>,
+    pub grad_clip: Option<f32>,
+    pub instruction_share_start: Option<f32>,
+    pub instruction_share_end: Option<f32>,
+    pub source_balance: Option<String>,
+    pub boundary_sample_rate: Option<f32>,
+}
+
 #[derive(Deserialize)]
 pub struct SettingsRequest {
     pub idle_timeout_seconds: u64,

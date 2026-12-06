@@ -96,12 +96,33 @@ export class RemoteBackend extends Backend {
             this.startPing();
           }
         }
-        return Promise.resolve({});
+        return this.pushLiveSettings(payload);
       default:
         return Promise.reject(
           new Error(`"${type}" is not supported by a remote training backend`),
         );
     }
+  }
+
+  /// Tells a run in flight about the settings that can change under it. Only
+  /// choices the user actually made are sent: a batch size only when one was
+  /// typed (the measured fallback belongs to this browser's GPU, not the
+  /// server's), a learning rate only when Auto is off.
+  async pushLiveSettings(payload) {
+    if (!this.sessionId) return {};
+    const patch = {};
+    if (payload.batchSizeTyped && payload.batchSize > 0) patch.batch_size = payload.batchSize;
+    if (payload.autoLearningRate === false && payload.peakLearningRate > 0) {
+      patch.peak_learning_rate = payload.peakLearningRate;
+    }
+    if (payload.maxSteps > 0) patch.max_steps = payload.maxSteps;
+    if (payload.instructionShareStart !== undefined) patch.instruction_share_start = payload.instructionShareStart;
+    if (payload.instructionShareEnd !== undefined) patch.instruction_share_end = payload.instructionShareEnd;
+    if (payload.sourceBalance) patch.source_balance = payload.sourceBalance;
+    if (payload.boundarySampleRate !== undefined) patch.boundary_sample_rate = payload.boundarySampleRate;
+    if (!Object.keys(patch).length) return {};
+    const applied = await this.postJson(`/session/${this.sessionId}/train/settings`, patch);
+    return { peakLr: applied.peak_learning_rate };
   }
 
   onStream(type, handler) {

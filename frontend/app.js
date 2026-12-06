@@ -190,7 +190,6 @@ async function startRemoteTraining(settings, { learnVocabulary = false } = {}) {
   }
   // Auto batch size: 0 asks the server to measure its own device after the
   // corpus is uploaded; a typed one is used as it is.
-  const typedBatch = Number($('train-batch').value) > 0;
   $('train-stats').textContent = learnVocabulary
     ? 'Uploading the corpus, then learning the vocabulary on the server…'
     : 'Uploading the corpus…';
@@ -199,7 +198,7 @@ async function startRemoteTraining(settings, { learnVocabulary = false } = {}) {
     reuseFrom: (remoteConfig && remoteConfig.lastSessionId) || null,
     checkpointBase64,
     sources: remoteSourcesPayload(await serverLibrary()),
-    batchSize: typedBatch ? settings.batchSize : 0,
+    batchSize: settings.batchSizeTyped ? settings.batchSize : 0,
     learnVocabulary,
     vocabSize: chosenVocabSize(),
     peakLearningRate,
@@ -3021,6 +3020,9 @@ function readTrainingSettings() {
   const manualMode = $('train-mode').value === 'manual';
   return {
     batchSize: chosenBatchSize(),
+    // Whether that number was typed. A remote run uses only a typed one: the
+    // measured fallback is this browser's GPU's, not the server's.
+    batchSizeTyped: Number($('train-batch').value) > 0,
     maxSteps: Number($('train-steps').value) || 0,
     effort: chosenEffort(),
     // Manual mode uses the typed rate as-is. Auto mode picks its own,
