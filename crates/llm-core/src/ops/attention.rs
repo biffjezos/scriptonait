@@ -237,17 +237,16 @@ mod tests {
     use super::*;
     use crate::ops::test_support::{assert_close, numerical_grad, seeded_vec};
 
-    #[test]
-    fn attention_gradient_check_full_causal() {
-        let t_len = 4;
+    /// Checks dq, dk and dv against numerical gradients. `seed` picks the
+    /// inputs (it and the next three seeds); `label` names the case in a failure.
+    fn check_attention_gradients(seed: u64, t_len: usize, window: usize, label: &str) {
         let heads = 2;
         let head_dim = 4;
         let hd = heads * head_dim;
-        let window = t_len; // full causal, no windowing
-        let q = seeded_vec(40, t_len * hd);
-        let k = seeded_vec(41, t_len * hd);
-        let v = seeded_vec(42, t_len * hd);
-        let upstream = seeded_vec(43, t_len * hd);
+        let q = seeded_vec(seed, t_len * hd);
+        let k = seeded_vec(seed + 1, t_len * hd);
+        let v = seeded_vec(seed + 2, t_len * hd);
+        let upstream = seeded_vec(seed + 3, t_len * hd);
 
         let (_, probs) = attention_fwd(&q, &k, &v, t_len, heads, heads, head_dim, window);
         let (dq, dk, dv) = attention_bwd(&upstream, &q, &k, &v, &probs, t_len, heads, heads, head_dim, window);
@@ -257,38 +256,23 @@ mod tests {
             out.iter().zip(&upstream).map(|(a, b)| a * b).sum::<f32>()
         };
         let num_dq = numerical_grad(&q, |qq| loss_of(qq, &k, &v), 1e-3);
-        assert_close(&dq, &num_dq, 5e-2, "attention dq");
+        assert_close(&dq, &num_dq, 5e-2, &format!("{label} dq"));
         let num_dk = numerical_grad(&k, |kk| loss_of(&q, kk, &v), 1e-3);
-        assert_close(&dk, &num_dk, 5e-2, "attention dk");
+        assert_close(&dk, &num_dk, 5e-2, &format!("{label} dk"));
         let num_dv = numerical_grad(&v, |vv| loss_of(&q, &k, vv), 1e-3);
-        assert_close(&dv, &num_dv, 5e-2, "attention dv");
+        assert_close(&dv, &num_dv, 5e-2, &format!("{label} dv"));
+    }
+
+    #[test]
+    fn attention_gradient_check_full_causal() {
+        // window == t_len: full causal, no windowing
+        check_attention_gradients(40, 4, 4, "attention");
     }
 
     #[test]
     fn attention_gradient_check_sliding_window() {
-        let t_len = 6;
-        let heads = 2;
-        let head_dim = 4;
-        let hd = heads * head_dim;
-        let window = 3; // strictly less than t_len: exercises the mask
-        let q = seeded_vec(50, t_len * hd);
-        let k = seeded_vec(51, t_len * hd);
-        let v = seeded_vec(52, t_len * hd);
-        let upstream = seeded_vec(53, t_len * hd);
-
-        let (_, probs) = attention_fwd(&q, &k, &v, t_len, heads, heads, head_dim, window);
-        let (dq, dk, dv) = attention_bwd(&upstream, &q, &k, &v, &probs, t_len, heads, heads, head_dim, window);
-
-        let loss_of = |qq: &[f32], kk: &[f32], vv: &[f32]| {
-            let (out, _) = attention_fwd(qq, kk, vv, t_len, heads, heads, head_dim, window);
-            out.iter().zip(&upstream).map(|(a, b)| a * b).sum::<f32>()
-        };
-        let num_dq = numerical_grad(&q, |qq| loss_of(qq, &k, &v), 1e-3);
-        assert_close(&dq, &num_dq, 5e-2, "windowed attention dq");
-        let num_dk = numerical_grad(&k, |kk| loss_of(&q, kk, &v), 1e-3);
-        assert_close(&dk, &num_dk, 5e-2, "windowed attention dk");
-        let num_dv = numerical_grad(&v, |vv| loss_of(&q, &k, vv), 1e-3);
-        assert_close(&dv, &num_dv, 5e-2, "windowed attention dv");
+        // window strictly less than t_len: exercises the mask
+        check_attention_gradients(50, 6, 3, "windowed attention");
     }
 
     #[test]

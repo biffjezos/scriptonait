@@ -2050,6 +2050,20 @@ const handlers = {
     return {};
   },
 
+  async 'remote-run-end'({ step, reason }) {
+    if (!remoteRun) return {};
+    const elapsedSeconds = (performance.now() - remoteRun.startedAt) / 1000;
+    recordEvent(
+      step,
+      'run-ended',
+      `run ${reason === 'finished' ? 'finished' : 'stopped'} on the remote server at step ` +
+        `${step.toLocaleString()} after ${elapsedSeconds.toFixed(0)}s` +
+        (reason === 'finished' ? '' : `: ${reason}`),
+    );
+    remoteRun = null;
+    return {};
+  },
+
   async 'remote-measure'({ smoothedLoss, gradNorm, tokensPerSecond, elapsedSeconds, batchSize, lr, quality }) {
     if (!remoteRun) return {};
     const measured = await llm.validation_loss(VALIDATION_WINDOWS);

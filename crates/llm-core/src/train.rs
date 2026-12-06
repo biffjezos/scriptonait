@@ -645,7 +645,7 @@ mod tests {
         }
         assert_eq!(single_weights.len(), multi_weights.len());
         let as_floats =
-            |b: &[u8]| -> Vec<f32> { b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect() };
+            |b: &[u8]| -> Vec<f32> { b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect() };
         let (a, b) = (as_floats(&single_weights), as_floats(&multi_weights));
         let worst = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
         assert!(worst < 1e-5, "threaded step moved the weights somewhere else: worst diff {worst}");

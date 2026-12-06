@@ -2411,6 +2411,11 @@ onStream('train-stopped', ({ step, reason }) => {
   // (idempotent) and is the only place a remote run's ever gets it,
   // since nothing awaits a remote run to completion the way the click
   // handler awaits a local one.
+  if (trainingBackendPref === 'remote') {
+    remoteCheckpointsDone
+      .then(() => call('remote-run-end', { step, reason }))
+      .catch((error) => console.warn('[scriptonait] could not record the remote run end', error));
+  }
   training = false;
   $('train-btn').disabled = false;
   $('train-stop-btn').hidden = true;
@@ -2521,22 +2526,29 @@ async function handleRemoteCheckpoint({ step, bytes }) {
 /// taken one at a time, and a newer download replaces one still waiting.
 let remoteCheckpointRunning = false;
 let remoteCheckpointWaiting = null;
-onStream('remote-checkpoint', async (checkpoint) => {
+/// Settles when every download taken so far has been loaded, measured and
+/// sampled: the run's closing record waits on it, so the last measurement
+/// lands before the run is marked ended.
+let remoteCheckpointsDone = Promise.resolve();
+onStream('remote-checkpoint', (checkpoint) => {
   if (remoteCheckpointRunning) {
     remoteCheckpointWaiting = checkpoint;
-    return;
+    return remoteCheckpointsDone;
   }
   remoteCheckpointRunning = true;
-  try {
-    let next = checkpoint;
-    while (next) {
-      remoteCheckpointWaiting = null;
-      await handleRemoteCheckpoint(next);
-      next = remoteCheckpointWaiting;
+  remoteCheckpointsDone = (async () => {
+    try {
+      let next = checkpoint;
+      while (next) {
+        remoteCheckpointWaiting = null;
+        await handleRemoteCheckpoint(next);
+        next = remoteCheckpointWaiting;
+      }
+    } finally {
+      remoteCheckpointRunning = false;
     }
-  } finally {
-    remoteCheckpointRunning = false;
-  }
+  })();
+  return remoteCheckpointsDone;
 });
 
 async function storeTrainRecord(record) {

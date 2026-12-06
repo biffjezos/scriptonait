@@ -516,6 +516,19 @@ pub fn backward_into(
 mod tests {
     use super::*;
 
+    /// The shape every gradient-check config here shares: tiny, with fewer
+    /// key/value heads than query heads so grouped-query attention is covered.
+    fn tiny_shape() -> ModelConfig {
+        ModelConfig {
+            hidden_dim: 8,
+            num_heads: 2,
+            num_kv_heads: 1,
+            context_len: 6,
+            local_window: 6,
+            ..Default::default()
+        }
+    }
+
     fn small_config() -> ModelConfig {
         // num_kv_heads < num_heads deliberately: the gradient check below is
         // the only thing that proves grouped-query attention's shared
@@ -542,16 +555,7 @@ mod tests {
     /// already covered by this same accumulation principle and isn't
     /// worth a second check here.
     fn shared_layers_config() -> ModelConfig {
-        ModelConfig {
-            num_layers: 4,
-            layer_sharing: LayerSharing::UniformGroups { unique_layers: 2 },
-            hidden_dim: 8,
-            num_heads: 2,
-            num_kv_heads: 1,
-            context_len: 6,
-            local_window: 6,
-            ..Default::default()
-        }
+        ModelConfig { num_layers: 4, layer_sharing: LayerSharing::UniformGroups { unique_layers: 2 }, ..tiny_shape() }
     }
 
     fn total_loss(weights: &ModelWeights, config: &ModelConfig, tokens: &[u32], targets: &[u32]) -> f32 {
@@ -702,12 +706,7 @@ mod tests {
                 core_loop_min: 1,
                 core_loop_max: 3,
             },
-            hidden_dim: 8,
-            num_heads: 2,
-            num_kv_heads: 1,
-            context_len: 6,
-            local_window: 6,
-            ..Default::default()
+            ..tiny_shape()
         }
     }
 

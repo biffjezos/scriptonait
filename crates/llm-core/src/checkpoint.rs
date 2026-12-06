@@ -333,8 +333,10 @@ impl Checkpoint {
                     return Err("bf16 weights have an odd byte count".to_string());
                 }
                 let widened: Vec<u8> = stored
-                    .chunks_exact(2)
-                    .flat_map(|c| from_bf16(u16::from_le_bytes(c.try_into().unwrap())).to_le_bytes())
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .flat_map(|c| from_bf16(u16::from_le_bytes(*c)).to_le_bytes())
                     .collect();
                 ModelWeights::from_bytes(&widened, &config)?
             }
@@ -555,15 +557,13 @@ mod tests {
         let restored = Checkpoint::from_bytes(&bf16_bytes).unwrap();
         assert_eq!(restored.config, original.config);
         assert_eq!(restored.step, original.step);
-        let worst = restored
-            .weights
-            .to_bytes()
-            .chunks_exact(4)
-            .zip(original.weights.to_bytes().chunks_exact(4))
-            .map(|(a, b)| {
-                let (a, b) = (f32::from_le_bytes(a.try_into().unwrap()), f32::from_le_bytes(b.try_into().unwrap()));
-                (a - b).abs()
-            })
+        let (restored_bytes, original_bytes) = (restored.weights.to_bytes(), original.weights.to_bytes());
+        let worst = restored_bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(original_bytes.as_chunks::<4>().0)
+            .map(|(a, b)| (f32::from_le_bytes(*a) - f32::from_le_bytes(*b)).abs())
             .fold(0.0f32, f32::max);
         assert!(worst < 0.01, "bf16 weights drifted by {worst}");
     }

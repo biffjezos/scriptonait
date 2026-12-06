@@ -313,6 +313,24 @@ fn ends_a_sentence(piece: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A one-layer, two-head model small enough to run in a test.
+    fn one_layer_config(
+        hidden_dim: usize,
+        num_kv_heads: usize,
+        context_len: usize,
+        local_window: usize,
+    ) -> ModelConfig {
+        ModelConfig {
+            num_layers: 1,
+            hidden_dim,
+            num_heads: 2,
+            num_kv_heads,
+            context_len,
+            local_window,
+            ..Default::default()
+        }
+    }
     use crate::instruct::{Form, Request};
 
     #[test]
@@ -329,15 +347,7 @@ mod tests {
         // uses the byte-level tokenizer and a tiny model and only
         // asserts the ceiling — the exact stopping point depends on
         // whether the model ever produces a sentence boundary.
-        let config = ModelConfig {
-            num_layers: 1,
-            hidden_dim: 16,
-            num_heads: 2,
-            num_kv_heads: 1,
-            context_len: 64,
-            local_window: 32,
-            ..Default::default()
-        };
+        let config = one_layer_config(16, 1, 64, 32);
         let weights = ModelWeights::init(&config, 3);
         let t = Tokenizer::byte_level();
         let request =
@@ -357,15 +367,7 @@ mod tests {
 
     #[test]
     fn max_tokens_override_is_a_hard_ceiling_regardless_of_the_word_target() {
-        let config = ModelConfig {
-            num_layers: 1,
-            hidden_dim: 16,
-            num_heads: 2,
-            num_kv_heads: 1,
-            context_len: 64,
-            local_window: 32,
-            ..Default::default()
-        };
+        let config = one_layer_config(16, 1, 64, 32);
         let weights = ModelWeights::init(&config, 3);
         let t = Tokenizer::byte_level();
         // A word target of 500 would normally budget hundreds of tokens;
@@ -400,15 +402,7 @@ mod tests {
 
     #[test]
     fn a_progress_callback_can_stop_generation() {
-        let config = ModelConfig {
-            num_layers: 1,
-            hidden_dim: 8,
-            num_heads: 2,
-            num_kv_heads: 2,
-            context_len: 32,
-            local_window: 32,
-            ..Default::default()
-        };
+        let config = one_layer_config(8, 2, 32, 32);
         let weights = ModelWeights::init(&config, 2);
         let request = Request { form: Form::Novel, target_words: Some(500), subject: "rain".into(), reference: None };
         let mut pieces = 0;
@@ -435,15 +429,7 @@ mod tests {
         // it must still produce exactly what one uninterrupted
         // `generate_response` call would, both in the pieces streamed
         // and in the final `Response`.
-        let config = ModelConfig {
-            num_layers: 1,
-            hidden_dim: 16,
-            num_heads: 2,
-            num_kv_heads: 1,
-            context_len: 64,
-            local_window: 32,
-            ..Default::default()
-        };
+        let config = one_layer_config(16, 1, 64, 32);
         let weights = ModelWeights::init(&config, 3);
         let t = Tokenizer::byte_level();
         let request =
@@ -481,15 +467,7 @@ mod tests {
 
     #[test]
     fn response_session_cancel_matches_a_progress_callback_stopping_early() {
-        let config = ModelConfig {
-            num_layers: 1,
-            hidden_dim: 8,
-            num_heads: 2,
-            num_kv_heads: 2,
-            context_len: 32,
-            local_window: 32,
-            ..Default::default()
-        };
+        let config = one_layer_config(8, 2, 32, 32);
         let weights = ModelWeights::init(&config, 2);
         let request = Request { form: Form::Novel, target_words: Some(500), subject: "rain".into(), reference: None };
         let t = Tokenizer::byte_level();

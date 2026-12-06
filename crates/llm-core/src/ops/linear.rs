@@ -19,19 +19,19 @@
 pub(super) fn dot(a: &[f32], b: &[f32]) -> f32 {
     debug_assert_eq!(a.len(), b.len());
     let mut acc = [0.0f32; 4];
-    let mut ac = a.chunks_exact(4);
-    let mut bc = b.chunks_exact(4);
-    for (av, bv) in ac.by_ref().zip(bc.by_ref()) {
+    let (ac, a_tail) = a.as_chunks::<4>();
+    let (bc, b_tail) = b.as_chunks::<4>();
+    for (av, bv) in ac.iter().zip(bc) {
         acc[0] += av[0] * bv[0];
         acc[1] += av[1] * bv[1];
         acc[2] += av[2] * bv[2];
         acc[3] += av[3] * bv[3];
     }
-    let tail: f32 = ac.remainder().iter().zip(bc.remainder()).map(|(x, y)| x * y).sum();
+    let tail: f32 = a_tail.iter().zip(b_tail).map(|(x, y)| x * y).sum();
     (acc[0] + acc[1]) + (acc[2] + acc[3]) + tail
 }
 
-/// `dst += scale * src`, elementwise. Written over `chunks_exact` for the
+/// `dst += scale * src`, elementwise. Written over `as_chunks` for the
 /// same reason as `dot`: it drops the per-element bounds check and gives
 /// LLVM a shape it will vectorize.
 ///
@@ -39,15 +39,15 @@ pub(super) fn dot(a: &[f32], b: &[f32]) -> f32 {
 #[inline]
 pub(super) fn axpy(dst: &mut [f32], src: &[f32], scale: f32) {
     debug_assert_eq!(dst.len(), src.len());
-    let mut dc = dst.chunks_exact_mut(4);
-    let mut sc = src.chunks_exact(4);
-    for (d, s) in dc.by_ref().zip(sc.by_ref()) {
+    let (dc, d_tail) = dst.as_chunks_mut::<4>();
+    let (sc, s_tail) = src.as_chunks::<4>();
+    for (d, s) in dc.iter_mut().zip(sc) {
         d[0] += scale * s[0];
         d[1] += scale * s[1];
         d[2] += scale * s[2];
         d[3] += scale * s[3];
     }
-    for (d, s) in dc.into_remainder().iter_mut().zip(sc.remainder()) {
+    for (d, s) in d_tail.iter_mut().zip(s_tail) {
         *d += scale * s;
     }
 }
@@ -76,7 +76,7 @@ const BLOCK: usize = 4;
 /// The body is `BLOCK` plain `dot` calls, not one hand-fused kernel over
 /// five interleaved iterators: the fused version looks like it should be
 /// faster and measures three times *slower*, because interleaving that
-/// many `chunks_exact` iterators is a shape LLVM gives up vectorizing.
+/// many `as_chunks` iterators is a shape LLVM gives up vectorizing.
 /// The win here is loop order, not the inner kernel — `w_row` is loaded
 /// from L1 for all `n` rows instead of from RAM for one.
 #[inline]

@@ -439,6 +439,18 @@ pub fn sample(logits: &[f32], temperature: f32, rng: &mut Rng) -> u32 {
 mod tests {
     use super::*;
 
+    /// Plain sampling at temperature 1 with only the min-p cut applied.
+    fn min_p_only() -> SamplingConfig {
+        SamplingConfig {
+            temperature: 1.0,
+            top_k: 0,
+            top_p: 1.0,
+            min_p: 0.1,
+            repetition_penalty: 1.0,
+            ..SamplingConfig::default()
+        }
+    }
+
     fn tiny_config() -> ModelConfig {
         ModelConfig {
             num_layers: 1,
@@ -648,14 +660,7 @@ mod tests {
         // exp(6) is ~400x exp(0), so with min_p = 0.1 only the leader
         // clears the bar.
         let logits = vec![6.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-        let sampling = SamplingConfig {
-            temperature: 1.0,
-            top_k: 0,
-            top_p: 1.0,
-            min_p: 0.1,
-            repetition_penalty: 1.0,
-            ..SamplingConfig::default()
-        };
+        let sampling = min_p_only();
         let mut rng = Rng::seed_from_u64(1);
         for _ in 0..64 {
             assert_eq!(sample_with(&logits, &sampling, &[], &mut rng), 0);
@@ -667,14 +672,7 @@ mod tests {
     #[test]
     fn min_p_keeps_the_field_when_the_model_is_unsure() {
         let logits = vec![0.10, 0.05, 0.0, -0.05, -0.10];
-        let sampling = SamplingConfig {
-            temperature: 1.0,
-            top_k: 0,
-            top_p: 1.0,
-            min_p: 0.1,
-            repetition_penalty: 1.0,
-            ..SamplingConfig::default()
-        };
+        let sampling = min_p_only();
         let mut rng = Rng::seed_from_u64(2);
         let mut seen = [false; 5];
         for _ in 0..500 {
