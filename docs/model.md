@@ -150,9 +150,7 @@ BOS TASK form=novel; words=medium; about: two people in space;
 - `TASK` and `STORY` are single reserved tokens, not text.
 - One function renders this line for both the training and the
   generation path, so the two can't drift apart.
-- Length is trained as a bucket (short/medium/long/...); the exact word
-  target typed into a prompt is enforced separately, at generation time
-  (see [generation.md](generation.md)).
+- Length is trained as a bucket (short/medium/long/...).
 
 ## Where the model runs
 

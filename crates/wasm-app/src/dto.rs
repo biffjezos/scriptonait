@@ -129,50 +129,6 @@ pub struct ModelInfo {
     pub pretrained: bool,
 }
 
-/// What a prompt was understood to be asking for. The UI shows this back
-/// to the user, because a prompt that was misread should be visibly
-/// misread rather than quietly producing the wrong thing.
-#[wasm_bindgen]
-pub struct ParsedPrompt {
-    form: String,
-    /// 0 means the prompt didn't ask for a length.
-    pub target_words: u32,
-    subject: String,
-    reference: String,
-    instruction: String,
-}
-
-#[wasm_bindgen]
-impl ParsedPrompt {
-    #[wasm_bindgen(getter)]
-    pub fn form(&self) -> String {
-        self.form.clone()
-    }
-    #[wasm_bindgen(getter)]
-    pub fn subject(&self) -> String {
-        self.subject.clone()
-    }
-    #[wasm_bindgen(getter)]
-    pub fn reference(&self) -> String {
-        self.reference.clone()
-    }
-    /// The exact instruction line the model is conditioned on.
-    #[wasm_bindgen(getter)]
-    pub fn instruction(&self) -> String {
-        self.instruction.clone()
-    }
-}
-
-pub(crate) fn describe(request: &instruct::Request) -> ParsedPrompt {
-    ParsedPrompt {
-        form: request.form.as_str().to_string(),
-        target_words: request.target_words.unwrap_or(0) as u32,
-        subject: request.subject.clone(),
-        reference: request.reference.clone().unwrap_or_default(),
-        instruction: request.instruction(),
-    }
-}
-
 #[wasm_bindgen]
 pub struct GenerationResult {
     pub(crate) text: String,

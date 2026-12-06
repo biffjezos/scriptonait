@@ -313,7 +313,7 @@ fn ends_a_sentence(piece: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::instruct::{parse_prompt, Form};
+    use crate::instruct::{Form, Request};
 
     #[test]
     fn word_counting_handles_pieces_that_split_a_word() {
@@ -422,7 +422,7 @@ mod tests {
             ..Default::default()
         };
         let weights = ModelWeights::init(&config, 2);
-        let request = parse_prompt("a 500 word story about rain");
+        let request = Request { form: Form::Novel, target_words: Some(500), subject: "rain".into(), reference: None };
         let mut pieces = 0;
         let response = generate_response(
             &weights,
@@ -507,7 +507,7 @@ mod tests {
             ..Default::default()
         };
         let weights = ModelWeights::init(&config, 2);
-        let request = parse_prompt("a 500 word story about rain");
+        let request = Request { form: Form::Novel, target_words: Some(500), subject: "rain".into(), reference: None };
         let t = Tokenizer::byte_level();
         let mut session =
             ResponseSession::new(&weights, &config, &t, &request, SamplingConfig::default(), None, None);

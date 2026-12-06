@@ -6,7 +6,7 @@
 crates/
   llm-core/    Tokenizer, corpus, the model (forward, backward, AdamW)
                as the CPU reference the GPU kernels mirror, generation,
-               instruction parsing, checkpoints. No external dependencies;
+               instruction format, checkpoints. No external dependencies;
                builds and tests offline.
   llm-gpu/     The GPU backend: training kernels and generation, in WGSL.
   llm-server/  Native binary: a companion GPU training server for the

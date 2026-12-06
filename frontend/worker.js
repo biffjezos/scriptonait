@@ -353,17 +353,6 @@ function describeModel() {
   };
 }
 
-function describePrompt(prompt) {
-  const parsed = llm ? llm.parse_prompt(prompt) : wasm.parse_prompt_standalone(prompt);
-  return {
-    form: parsed.form,
-    targetWords: parsed.target_words,
-    subject: parsed.subject,
-    reference: parsed.reference,
-    instruction: parsed.instruction,
-  };
-}
-
 async function generate({ prompt, extraContext, temperature, topK, topP, minP, repetitionPenalty, seed, maxTokens, coreLoops }) {
   stopRequested = false;
   const startedAt = performance.now();
@@ -2073,11 +2062,6 @@ const handlers = {
     return { validationLoss: measured, trainingProbe: probe };
   },
 
-  async 'parse-prompt'({ prompt }) {
-    await ensureWasm();
-    return describePrompt(text(prompt, 'the prompt'));
-  },
-
   /// What a shape would cost, before anything is built from it. Needs no
   /// model — that is the point, since this is what somebody is looking
   /// at while they choose the numbers.
@@ -2185,8 +2169,7 @@ const handlers = {
       prompt: text(payload.prompt, 'the prompt'),
       extraContext,
     });
-    const parsed = describePrompt(text(payload.prompt, 'the prompt'));
-    result.notes = llm.qa_check(result.text || '', parsed.targetWords || 0);
+    result.notes = llm.qa_check(result.text || '', 0);
     return result;
   },
 
@@ -2409,7 +2392,7 @@ self.onmessage = async (event) => {
     return;
   }
   // Everything except `stop` needs a model; saying so beats a wasm panic.
-  if (!llm && !['load-model', 'create-model', 'import-checkpoint', 'parse-prompt', 'describe-shape', 'set-inference-device', 'stop'].includes(type)) {
+  if (!llm && !['load-model', 'create-model', 'import-checkpoint', 'describe-shape', 'set-inference-device', 'stop'].includes(type)) {
     fail(
       rid,
       new Error(

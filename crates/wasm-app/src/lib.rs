@@ -53,7 +53,7 @@ use llm_core::model::ModelWeights;
 use llm_core::rng::Rng;
 use llm_core::train::TrainConfig;
 
-use dto::{describe, json_string, ParsedPrompt};
+use dto::json_string;
 
 /// A frozen model to distill from, held until the next training step
 /// uploads it: see `WasmLLM::set_teacher`.
@@ -307,11 +307,4 @@ pub fn describe_shape(
             0
         },
     )
-}
-
-/// Parse a prompt without a model, so the UI can echo back what it
-/// understood while the checkpoint is still downloading.
-#[wasm_bindgen]
-pub fn parse_prompt_standalone(prompt: String) -> ParsedPrompt {
-    describe(&instruct::parse_prompt(&prompt))
 }

@@ -2,12 +2,10 @@
 
 ## Prompt
 
-- A single free-text prompt, parsed as an instruction: form (novel,
-  screenplay, allegory, …), target length, subject, and an optional
-  work to echo. Parsed fields are shown back as chips before
-  generating, so a misread prompt is visibly misread.
-- The same parse builds the instruction-format line the model was
-  trained against — see [model.md](model.md).
+- A single free-text prompt, used as written: it is the subject of the
+  instruction-format line the model was trained against (form left to
+  the model, no length target) — see [model.md](model.md). Length comes
+  from the Length setting below.
 
 ## Sampling settings (Settings tab → Inference)
 
@@ -25,7 +23,7 @@ draw.
 | Min-p | Keep tokens at least `min_p × (leading token's probability)` — scales with model confidence, unlike top-p's fixed mass share. Nguyen et al., *Turning Up the Heat: Min-p Sampling for Creative and Coherent LLM Outputs*, 2024 (arXiv:2407.01082) |
 | Repetition penalty | Pushes down the logit of any token seen in the last 128 tokens (dividing a positive logit, multiplying a negative one — both move it down). Keskar, McCann, Varshney, Xiong & Socher, *CTRL: A Conditional Transformer Language Model for Controllable Generation*, 2019 (arXiv:1909.05858) |
 | Seed | RNG seed for sampling |
-| Length | Continuous (runs to the parsed/estimated target) or Limit to a hard token ceiling |
+| Length | Continuous (runs to the default budget) or Limit to a hard token ceiling |
 
 - Top-k itself: Fan, Lewis & Dauphin, *Hierarchical Neural Story
   Generation*, 2018 (arXiv:1805.04833).
@@ -36,10 +34,8 @@ draw.
 
 ## Length control
 
-- A word-count target parsed from the prompt sets a token budget with
-  headroom; generation runs to the target, then to the next sentence or
-  paragraph boundary, with a hard ceiling 40% above the target in case
-  no boundary appears.
+- Continuous runs to the default token budget, then to the next sentence
+  or paragraph boundary.
 - The **Limit to** setting overrides this with a flat token ceiling
   instead.
 - Ending reason is reported as one of: reached the length you asked
@@ -66,7 +62,6 @@ Rule-based checks on the generated text, shown as notes, not a quality
 score:
 
 - Unbalanced parentheses (often a cut-off parenthetical like `(V.O.)`).
-- Length badly off the requested target.
 - Repetition loops.
 
 ## Stop / Generate

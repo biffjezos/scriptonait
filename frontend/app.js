@@ -905,38 +905,6 @@ function renderModel(info) {
   updateGuidance();
 }
 
-// --- Prompt understanding ---------------------------------------------
-
-let parseTimer = null;
-
-$('prompt-input').addEventListener('input', () => {
-  clearTimeout(parseTimer);
-  // Debounced: this is a round trip to the worker on every keystroke
-  // otherwise, and it's only there to reassure.
-  parseTimer = setTimeout(updateUnderstanding, 250);
-});
-
-async function updateUnderstanding() {
-  const prompt = $('prompt-input').value.trim();
-  const box = $('understood');
-  if (!prompt) {
-    box.hidden = true;
-    return;
-  }
-  try {
-    const parsed = await call('parse-prompt', { prompt });
-    const chips = [];
-    chips.push(`<span class="chip">${parsed.form === 'any' ? 'form: your choice' : parsed.form}</span>`);
-    if (parsed.targetWords) chips.push(`<span class="chip">${parsed.targetWords} words</span>`);
-    if (parsed.subject) chips.push(`<span class="chip">about: ${escapeHtml(parsed.subject)}</span>`);
-    if (parsed.reference) chips.push(`<span class="chip">echoing: ${escapeHtml(parsed.reference)}</span>`);
-    box.innerHTML = `<span class="understood-label">Understood as</span>${chips.join('')}`;
-    box.hidden = false;
-  } catch (error) {
-    box.hidden = true;
-  }
-}
-
 function escapeHtml(text) {
   return text.replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -944,8 +912,6 @@ function escapeHtml(text) {
 }
 
 // --- Generating --------------------------------------------------------
-
-let targetWords = 0;
 
 // The worker's log, mirrored into the page's console so both are in one
 // place: which device was acquired, what each training step cost, and
@@ -998,16 +964,12 @@ onStream('generate-piece', ({ piece }) => {
 
 onStream('generate-progress', ({ words, tokens, elapsedSeconds, tokensPerSecond }) => {
   stopGenerateTicker();
-  const fraction = targetWords > 0 ? words / targetWords : 0;
-  setProgress('generate-progress-bar', fraction);
-  const of = targetWords > 0 ? ` of ${targetWords}` : '';
   $('generate-stats').textContent =
-    `${words} words${of} · ${tokens} tokens · ${tokensPerSecond.toFixed(0)} tokens/s · ${formatDuration(elapsedSeconds)}`;
-  setTitleProgress('Writing', fraction);
+    `${words} words · ${tokens} tokens · ${tokensPerSecond.toFixed(0)} tokens/s · ${formatDuration(elapsedSeconds)}`;
+  setTitleProgress('Writing', 0);
 });
 
-/// Continuous leaves length to whatever the prompt itself asks for (or
-/// the default budget, if it asks for nothing) — today's behavior.
+/// Continuous runs to the default budget.
 /// Limit hands the field's value straight through as a hard token
 /// ceiling, overriding that regardless of what the prompt says.
 function applyLengthMode() {
@@ -1017,7 +979,7 @@ $('opt-length-mode').addEventListener('change', applyLengthMode);
 applyLengthMode();
 
 /// generate-piece/generate-progress only start arriving once the model
-/// has produced a first token — parse-prompt and whatever it takes to
+/// has produced a first token — whatever it takes to
 /// get the first token out (a busy GPU, a cold wasm/GPU init) both
 /// happen before that, with nothing to report yet. Left as a frozen
 /// "Starting…" for however long that turns out to take, it reads
@@ -1058,9 +1020,6 @@ $('generate-btn').addEventListener('click', async () => {
   }, 1000);
 
   try {
-    const parsed = await call('parse-prompt', { prompt });
-    targetWords = parsed.targetWords;
-
     const result = await call('generate', {
       prompt,
       temperature: Number($('opt-temperature').value),

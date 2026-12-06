@@ -294,30 +294,6 @@ textarea {
   line-height: 1.6;
 }
 
-/* What the prompt was understood to ask for. */
-.understood {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  align-items: center;
-  margin: 0.6rem 0;
-}
-
-.understood-label {
-  color: var(--text-dim);
-  font-size: 0.8rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.chip {
-  padding: 0.15rem 0.55rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--panel-bg);
-  font-size: 0.8rem;
-}
-
 .advanced {
   margin-top: 1rem;
   font-size: 0.92rem;

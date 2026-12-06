@@ -160,12 +160,6 @@ impl WasmLLM {
         self.release();
         result
     }
-
-    /// Suggested token budget for a prompt, so the UI can estimate how
-    /// long a generation will take before starting it.
-    pub fn estimated_tokens(&self, prompt: String) -> u32 {
-        instruct::LengthGuard::new(instruct::parse_prompt(&prompt).target_words).token_budget() as u32
-    }
 }
 
 impl WasmLLM {
@@ -239,7 +233,7 @@ impl WasmLLM {
     }
 
     fn build_request(&self, prompt: &str, extra_context: &str) -> instruct::Request {
-        let mut request = instruct::parse_prompt(prompt);
+        let mut request = instruct::Request::plain(prompt);
         if !extra_context.trim().is_empty() {
             request.subject = if request.subject.is_empty() {
                 extra_context.trim().to_string()

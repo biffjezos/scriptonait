@@ -15,7 +15,7 @@ use llm_core::rng::Rng;
 use llm_core::tokenizer::Tokenizer;
 use llm_core::train::TrainConfig;
 
-use crate::dto::{describe, json_string, ModelInfo, ParsedPrompt};
+use crate::dto::{json_string, ModelInfo};
 use crate::{js_err, Inner, WasmLLM, DEFAULT_DISPATCHES_PER_SUBMIT};
 
 #[wasm_bindgen]
@@ -280,13 +280,6 @@ impl WasmLLM {
     /// Rough memory estimate in bytes; see `ModelConfig::memory_bytes`.
     pub fn memory_bytes(&self, training: bool) -> f64 {
         self.0.borrow().config.memory_bytes(training) as f64
-    }
-
-    // --- Prompt understanding -------------------------------------------
-
-    /// Read a prompt as an instruction, without generating anything.
-    pub fn parse_prompt(&self, prompt: String) -> ParsedPrompt {
-        describe(&llm_core::instruct::parse_prompt(&prompt))
     }
 
     // --- Saving and loading ----------------------------------------------
