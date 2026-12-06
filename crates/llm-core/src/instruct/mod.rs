@@ -32,9 +32,11 @@
 mod length_guard;
 mod parse;
 mod synthesize;
+pub mod tags;
 
 pub use length_guard::{generate_response, LengthGuard, Response, ResponseSession};
 pub use synthesize::{request_for_text, synthesize_examples};
+pub use tags::Tags;
 
 use crate::tokenizer::{self, Tokenizer};
 
