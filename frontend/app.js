@@ -2107,6 +2107,10 @@ async function refreshCorpusStats() {
 // action list (planActions, driven by trainingPhase) already covers "what
 // does the curve look like right now" persistently, so this is a toast,
 // not a second box repeating it.
+onStream('train-failure', ({ what, message }) => {
+  notice(`${what} failed: ${message}`, 'error');
+});
+
 onStream('train-advice', ({ advice, step }) => {
   notice(advice, 'info');
   console.info(`[scriptonait] advice at step ${step.toLocaleString()}: ${advice}`);

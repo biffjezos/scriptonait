@@ -278,6 +278,14 @@ async function loadModelBytes(bytes) {
 /// is "which device ran it, and how long did a step take", and that has
 /// to be readable in the console rather than inferred from a progress
 /// bar. Logs go to the worker's console and are mirrored to the page's.
+/// A failure the user must see: the log is out of reach on a phone, so the
+/// page shows it as a notification as well.
+function reportFailure(what, error) {
+  const message = (error && error.message) || String(error);
+  log(`${what} failed: ${message}`);
+  post('train-failure', { what, message });
+}
+
 function log(message, data) {
   if (data === undefined) {
     console.log(`[scriptonait] ${message}`);
@@ -1814,7 +1822,7 @@ async function train({
           });
         }
       } catch (error) {
-        log(`held-out loss failed: ${(error && error.message) || error}`);
+        reportFailure('held-out loss', error);
       }
     }
 
@@ -1842,7 +1850,7 @@ async function train({
           `${(performance.now() - savedAt).toFixed(0)} ms`);
       } catch (error) {
         // A failed save must never take the run with it.
-        log(`auto-save failed: ${(error && error.message) || error}`);
+        reportFailure('auto-save', error);
       }
     }
 
@@ -1866,7 +1874,7 @@ async function train({
         // still runs unawaited, so it never pauses training.
         llm.sync_from_gpu().catch(() => {}).finally(() => {
           runTrainingSample(live.samplePrompt, live.sampleMaxTokens, live.sampling).catch((error) => {
-            log(`sample failed: ${(error && error.message) || error}`);
+            reportFailure('sample', error);
           });
         });
       } else {
@@ -1876,7 +1884,7 @@ async function train({
         try {
           await runTrainingSample(live.samplePrompt, live.sampleMaxTokens, live.sampling);
         } catch (error) {
-          log(`sample failed: ${(error && error.message) || error}`);
+          reportFailure('sample', error);
         }
       }
     }
