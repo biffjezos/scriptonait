@@ -412,3 +412,91 @@ impl CudaLlmTrainer {
         self.model.forward(device, tokens)
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use llm_core::{config::ModelConfig, model::{self, AdamState}, ops};
+
+    fn tiny_config() -> ModelConfig {
+        ModelConfig {
+            num_layers: 2,
+            hidden_dim: 8,
+            num_heads: 2,
+            num_kv_heads: 1,
+            context_len: 6,
+            local_window: 6,
+            ..ModelConfig::default()
+        }
+    }
+
+    fn cpu_step(
+        weights: &mut ModelWeights,
+        adam: &mut AdamState,
+        config: &ModelConfig,
+        inputs: &[u32],
+        targets: &[u32],
+        lr: f32,
+        weight_decay: f32,
+        grad_clip: f32,
+    ) -> (f32, f32) {
+        let layout = config.layer_layout(None);
+        let (logits, cache) = model::forward(weights, config, inputs, &layout);
+        let (loss, d_logits) = ops::cross_entropy(&logits, targets, inputs.len(), config.vocab_size());
+        let mut gradients = ModelWeights::zeros(config);
+        model::backward_into(weights, config, &cache, &d_logits, &mut gradients);
+        let grad_norm = model::clip_global_norm(&mut gradients, grad_clip);
+        adam.step(weights, &gradients, lr, weight_decay);
+        (loss, grad_norm)
+    }
+
+    /// Run with:
+    /// cargo test --manifest-path crates/hmmly-ml-llm/Cargo.toml cuda_training_step_matches_llm_core -- --ignored
+    /// This checks the complete backward/update path, not just individual kernels.
+    #[test]
+    #[ignore = "requires an NVIDIA CUDA device, driver, and NVRTC"]
+    fn cuda_training_step_matches_llm_core() {
+        let config = tiny_config();
+        let initial = ModelWeights::init(&config, 0xC0DA_2026);
+        let inputs = [1u32, 7, 3, 11, 7, 2];
+        let targets = [7u32, 3, 11, 7, 2, 4];
+        let (lr, decay, clip) = (2e-4, 0.03, 0.7);
+
+        let mut cpu_weights = initial.clone();
+        let mut cpu_adam = AdamState::new(&config);
+        let (cpu_loss, cpu_norm) = cpu_step(
+            &mut cpu_weights, &mut cpu_adam, &config, &inputs, &targets, lr, decay, clip,
+        );
+
+        let device = CudaLlmDevice::new(0).expect("CUDA device and NVRTC must initialize");
+        let mut cuda = CudaLlmTrainer::new(&device, config, &initial).unwrap();
+        let report = cuda.train_batch(&device, &inputs, &targets, lr, decay, clip).unwrap();
+
+        assert!((report.loss - cpu_loss).abs() <= 1e-3, "loss: CUDA={} CPU={}", report.loss, cpu_loss);
+        assert!((report.grad_norm - cpu_norm).abs() <= 2e-3, "gradient norm: CUDA={} CPU={}", report.grad_norm, cpu_norm);
+
+        let cuda_weights = cuda.download_weights(&device).unwrap();
+        let cpu_bytes = cpu_weights.to_bytes();
+        let cuda_bytes = cuda_weights.to_bytes();
+        assert_eq!(cuda_bytes.len(), cpu_bytes.len());
+        let max_weight_diff = cpu_bytes.chunks_exact(4).zip(cuda_bytes.chunks_exact(4))
+            .map(|(a, b)| {
+                let a = f32::from_le_bytes(a.try_into().unwrap());
+                let b = f32::from_le_bytes(b.try_into().unwrap());
+                (a - b).abs()
+            })
+            .fold(0.0f32, f32::max);
+        assert!(max_weight_diff <= 2e-3, "post-AdamW max weight difference {max_weight_diff}");
+
+        // The serialized CUDA moments must be accepted by llm-core and
+        // survive a download/restore cycle without losing the step count.
+        let optimizer_bytes = cuda.optimizer_state_bytes(&device).unwrap();
+        let restored = AdamState::from_bytes(&optimizer_bytes, &config).unwrap();
+        assert_eq!(restored.parts().2, 1);
+        let mut resumed = CudaLlmTrainer::new(&device, config, &cuda_weights).unwrap();
+        resumed.restore_optimizer_state_bytes(&device, &optimizer_bytes).unwrap();
+        assert_eq!(resumed.step(), 1);
+        assert_eq!(resumed.optimizer_state_bytes(&device).unwrap(), optimizer_bytes);
+    }
+}
