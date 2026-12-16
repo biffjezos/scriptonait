@@ -364,7 +364,7 @@ impl CudaLlmDevice {
         &self, x: &CudaSlice<f32>, gain: &CudaSlice<f32>, y: &mut CudaSlice<f32>,
         inv_rms: &mut CudaSlice<f32>, rows: usize, hidden: usize, epsilon: f32,
     ) -> Result<(), ComputeError> {
-        self.check_dimensions(&[rows, hidden])?;
+        Self::check_dimensions(&[rows, hidden])?;
         if hidden == 0 {
             return Err(ComputeError::Unsupported("RMSNorm requires a nonzero hidden dimension".into()));
         }
@@ -423,7 +423,7 @@ impl CudaLlmDevice {
         &self, x: &mut CudaSlice<f32>, rows: usize, heads: usize, head_dim: usize,
         position0: u32, theta: f32, inverse: bool,
     ) -> Result<(), ComputeError> {
-        self.check_dimensions(&[rows, heads, head_dim])?;
+        Self::check_dimensions(&[rows, heads, head_dim])?;
         if head_dim == 0 || head_dim % 2 != 0 || !theta.is_finite() || theta <= 0.0 {
             return Err(ComputeError::Unsupported("RoPE requires a positive even head dimension and theta".into()));
         }
@@ -477,7 +477,7 @@ impl CudaLlmDevice {
         output: &mut CudaSlice<f32>, probs: &mut CudaSlice<f32>,
         rows: usize, heads: usize, kv_heads: usize, head_dim: usize, band: usize,
     ) -> Result<(), ComputeError> {
-        self.check_dimensions(&[rows, heads, kv_heads, head_dim, band])?;
+        Self::check_dimensions(&[rows, heads, kv_heads, head_dim, band])?;
         let qn = self.checked_product(self.checked_product(rows, heads)?, head_dim)?;
         let kn = self.checked_product(self.checked_product(rows, kv_heads)?, head_dim)?;
         let pn = self.checked_product(self.checked_product(heads, rows)?, band)?;
@@ -569,7 +569,7 @@ impl CudaLlmDevice {
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
-    fn check_dimensions(&self, dimensions: &[usize]) -> Result<(), ComputeError> {
+    fn check_dimensions(dimensions: &[usize]) -> Result<(), ComputeError> {
         if dimensions.iter().any(|&dimension| dimension > i32::MAX as usize) {
             return Err(ComputeError::Unsupported(
                 "tensor dimension exceeds CUDA int32 indexing".into(),
@@ -612,6 +612,13 @@ impl ComputeDevice for CudaLlmDevice {
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn cuda_dimensions_must_fit_kernel_int32_arguments() {
+        assert!(CudaLlmDevice::check_dimensions(&[1, 2, 4096]).is_ok());
+        assert!(CudaLlmDevice::check_dimensions(&[i32::MAX as usize]).is_ok());
+        assert!(CudaLlmDevice::check_dimensions(&[(i32::MAX as usize) + 1]).is_err());
+    }
 
     // Primitive parity gate against the zero-dependency CPU reference.
     // Run on a CUDA host with:
