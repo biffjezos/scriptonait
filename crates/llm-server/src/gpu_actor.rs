@@ -75,7 +75,10 @@ impl SessionTrainer {
     fn restore_optimizer_state_bytes(&mut self, backend: &GpuBackend, bytes: &[u8]) -> Result<(), String> {
         match (self, backend) {
             (Self::Cuda(trainer), GpuBackend::Cuda(device)) => trainer.restore_optimizer_state_bytes(device, bytes),
-            _ => Err("optimizer state restore requires the CUDA backend".into()),
+            // wgpu has its own optimizer state representation; ignore a
+            // CUDA sidecar when a session is deliberately moved back to wgpu.
+            (Self::Wgpu(_), GpuBackend::Wgpu(_)) => Ok(()),
+            _ => Err("session trainer does not match the selected GPU backend".into()),
         }
     }
 
