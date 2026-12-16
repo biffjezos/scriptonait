@@ -185,13 +185,15 @@ mod actor_tests {
         }).unwrap();
 
         let owner_id = owner.lock().unwrap().unwrap();
-        let first = actor.call(|value| {
-            assert_eq!(std::thread::current().id(), owner_id);
+        let first_owner = owner_id.clone();
+        let first = actor.call(move |value| {
+            assert_eq!(std::thread::current().id(), first_owner);
             *value += 1;
             *value
         }).unwrap();
-        let second = actor.call(|value| {
-            assert_eq!(std::thread::current().id(), owner_id);
+        let second_owner = owner_id.clone();
+        let second = actor.call(move |value| {
+            assert_eq!(std::thread::current().id(), second_owner);
             *value += 1;
             *value
         }).unwrap();
