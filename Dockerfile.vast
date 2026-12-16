@@ -5,6 +5,9 @@
 FROM rust:1-bookworm AS builder
 WORKDIR /src
 
+# llm-core inherits version/edition/license from workspace.package.
+# Cargo must see the root manifest before parsing that path dependency.
+COPY Cargo.toml ./Cargo.toml
 COPY crates/llm-core ./crates/llm-core
 COPY crates/llm-gpu ./crates/llm-gpu
 COPY crates/llm-server ./crates/llm-server
