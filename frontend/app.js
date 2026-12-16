@@ -3317,6 +3317,10 @@ async function reattachRemoteRun() {
     remoteModelConfig: config && config.remoteModelConfig,
     remoteModelCreated: config && config.remoteModelCreated,
   });
+  if (model && model.remoteOnly && Number.isFinite(Number(result.step))) {
+    model.step = Number(result.step);
+    stageStartStep = Number(result.step);
+  }
   if (result.state === 'training') {
     training = true;
     $('live-controls').hidden = false;
