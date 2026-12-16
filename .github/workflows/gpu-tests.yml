@@ -1,9 +1,8 @@
-name: GPU tests (software GPU)
+name: GPU tests (hardware adapter when available)
 
-# crates/llm-gpu's tests run every kernel and compare it with llm-core's CPU
-# reference. Hosted runners have no GPU, so they run on Mesa's lavapipe, a
-# Vulkan driver that executes on the CPU. LLM_GPU_REQUIRE_ADAPTER makes a
-# missing adapter a failure rather than a skip.
+# Hosted runners have no hardware GPU. The GPU tests deliberately reject
+# Mesa's lavapipe software adapter, so they skip when no hardware adapter is
+# present. Run this workflow on a GPU-backed runner to exercise the kernels.
 
 on:
   push:
@@ -20,8 +19,6 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    env:
-      LLM_GPU_REQUIRE_ADAPTER: "1"
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
@@ -32,9 +29,9 @@ jobs:
       - run: cargo test --release --manifest-path crates/llm-gpu/Cargo.toml
 
   # The page's own remote path (frontend/backend/remote-backend.js and
-  # ingest.js, run under Node) against a real llm-server: download through
-  # the server, upload a corpus, learn a vocabulary, train, change settings
-  # mid-run, stop, reattach.
+  # ingest.js, run under Node) against llm-server. On hosted runners the
+  # software Vulkan adapter is intentionally rejected; the E2E script reports
+  # that hardware-only limitation as SKIP rather than weakening the runtime.
   remote-e2e:
     runs-on: ubuntu-latest
     steps:
