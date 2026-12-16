@@ -517,6 +517,10 @@ impl CudaLlmDevice {
         let tasks = self.checked_product(rows, heads)?;
         if tasks == 0 { return Ok(()); }
         let (r,h,kh,d,bw) = (rows as i32, heads as i32, kv_heads as i32, head_dim as i32, band as i32);
+        // dK/dV are accumulated atomically across query rows. Clear them
+        // here so callers cannot accidentally accumulate a previous step.
+        self.zero(grad_k, kn)?;
+        self.zero(grad_v, kn)?;
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.attention_backward_kernel);
         b.arg(grad_out); b.arg(q); b.arg(k); b.arg(v); b.arg(probs);
@@ -536,6 +540,14 @@ impl CudaLlmDevice {
         self.check_count(count, logits.len())?; self.check_count(count, grad_logits.len())?;
         self.check_count(rows, targets.len())?; self.check_count(rows, loss_rows.len())?;
         if rows == 0 || vocab == 0 { return Err(ComputeError::Unsupported("cross entropy requires nonempty rows and vocabulary".into())); }
+        Self::check_dimensions(&[rows, vocab])?;
+        let host_targets = self.runtime.default_stream().clone_dtoh(targets)
+            .map_err(|error| ComputeError::Transfer(error.to_string()))?;
+        if let Some((row, target)) = host_targets.iter().enumerate().find(|(_, target)| **target as usize >= vocab) {
+            return Err(ComputeError::Unsupported(format!(
+                "cross entropy target {target} at row {row} is outside vocabulary size {vocab}"
+            )));
+        }
         let (r,v) = (rows as i32, vocab as i32);
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.cross_entropy_kernel);
@@ -548,6 +560,7 @@ impl CudaLlmDevice {
     pub fn reduce_sum(&self, input: &CudaSlice<f32>, output: &mut CudaSlice<f32>, count: usize) -> Result<(), ComputeError> {
         self.check_count(count, input.len())?; self.check_count(1, output.len())?;
         if count == 0 { return Ok(()); }
+        self.zero(output, 1)?;
         let n = count as i32;
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.reduce_sum_kernel);
@@ -560,6 +573,7 @@ impl CudaLlmDevice {
     pub fn reduce_sumsq(&self, input: &CudaSlice<f32>, output: &mut CudaSlice<f32>, count: usize) -> Result<(), ComputeError> {
         self.check_count(count, input.len())?; self.check_count(1, output.len())?;
         if count == 0 { return Ok(()); }
+        self.zero(output, 1)?;
         let n = count as i32;
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.reduce_sumsq_kernel);
