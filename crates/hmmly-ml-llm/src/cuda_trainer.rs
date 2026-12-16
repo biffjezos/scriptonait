@@ -571,14 +571,28 @@ mod tests {
         grad_clip: f32,
         core_loops: Option<usize>,
     ) -> (f32, f32) {
-        let layout = config.layer_layout(core_loops);
-        let (logits, cache) = model::forward(weights, config, inputs, &layout);
-        let (loss, d_logits) = ops::cross_entropy(&logits, targets, inputs.len(), config.vocab_size());
+        let rows = inputs.len().min(config.context_len);
+        assert!(rows >= 2 && inputs.len().is_multiple_of(rows));
+        assert_eq!(inputs.len(), targets.len());
+        let batch_size = inputs.len() / rows;
         let mut gradients = ModelWeights::zeros(config);
-        model::backward_into(weights, config, &cache, &d_logits, &mut gradients);
+        let mut total_loss = 0.0f32;
+        let layout = config.layer_layout(core_loops);
+        for batch_index in 0..batch_size {
+            let start = batch_index * rows;
+            let (logits, cache) = model::forward(
+                weights, config, &inputs[start..start + rows], &layout,
+            );
+            let (loss, d_logits) = ops::cross_entropy(
+                &logits, &targets[start..start + rows], rows, config.vocab_size(),
+            );
+            total_loss += loss;
+            model::backward_into(weights, config, &cache, &d_logits, &mut gradients);
+        }
+        gradients.scale_(1.0 / batch_size as f32);
         let grad_norm = model::clip_global_norm(&mut gradients, grad_clip);
         adam.step(weights, &gradients, lr, weight_decay);
-        (loss, grad_norm)
+        (total_loss / batch_size as f32, grad_norm)
     }
 
     #[test]
@@ -618,8 +632,8 @@ mod tests {
             ..ModelConfig::default()
         };
         let initial = ModelWeights::init(&config, 0xC0DA_2027);
-        let inputs = [1u32, 7, 3, 11, 7, 2];
-        let targets = [7u32, 3, 11, 7, 2, 4];
+        let inputs = [1u32, 7, 3, 11, 7, 2, 5, 1, 9, 3, 4, 8];
+        let targets = [7u32, 3, 11, 7, 2, 4, 1, 9, 3, 4, 8, 2];
         let (lr, decay, clip, core_loops) = (2e-4, 0.03, 0.7, Some(1));
 
         let mut cpu_weights = initial.clone();
@@ -673,6 +687,15 @@ mod tests {
         assert!((report.loss - cpu_loss).abs() <= 1e-3, "loss: CUDA={} CPU={}", report.loss, cpu_loss);
         assert!((report.grad_norm - cpu_norm).abs() <= 2e-3, "gradient norm: CUDA={} CPU={}", report.grad_norm, cpu_norm);
 
+        // A second update exercises the persistent Adam moments and
+        // verifies that batch averaging/clipping stay aligned over time.
+        let (cpu_loss_2, cpu_norm_2) = cpu_step(
+            &mut cpu_weights, &mut cpu_adam, &config, &inputs, &targets, lr, decay, clip, None,
+        );
+        let report_2 = cuda.train_batch(&device, &inputs, &targets, lr, decay, clip).unwrap();
+        assert!((report_2.loss - cpu_loss_2).abs() <= 1e-3, "second loss: CUDA={} CPU={}", report_2.loss, cpu_loss_2);
+        assert!((report_2.grad_norm - cpu_norm_2).abs() <= 2e-3, "second gradient norm: CUDA={} CPU={}", report_2.grad_norm, cpu_norm_2);
+
         let cuda_weights = cuda.download_weights(&device).unwrap();
         let cpu_bytes = cpu_weights.to_bytes();
         let cuda_bytes = cuda_weights.to_bytes();
@@ -690,10 +713,10 @@ mod tests {
         // survive a download/restore cycle without losing the step count.
         let optimizer_bytes = cuda.optimizer_state_bytes(&device).unwrap();
         let restored = AdamState::from_bytes(&optimizer_bytes, &config).unwrap();
-        assert_eq!(restored.parts().2, 1);
+        assert_eq!(restored.parts().2, 2);
         let mut resumed = CudaLlmTrainer::new(&device, config, &cuda_weights).unwrap();
         resumed.restore_optimizer_state_bytes(&device, &optimizer_bytes).unwrap();
-        assert_eq!(resumed.step(), 1);
+        assert_eq!(resumed.step(), 2);
         assert_eq!(resumed.optimizer_state_bytes(&device).unwrap(), optimizer_bytes);
     }
 }
