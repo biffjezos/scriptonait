@@ -21,6 +21,9 @@ pub struct CudaLlmDevice {
     zero_kernel: CudaFunction,
     add_kernel: CudaFunction,
     adamw_kernel: CudaFunction,
+    linear_forward_kernel: CudaFunction,
+    linear_backward_weights_kernel: CudaFunction,
+    linear_backward_input_kernel: CudaFunction,
     info: DeviceInfo,
 }
 
@@ -41,6 +44,12 @@ impl CudaLlmDevice {
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
         let adamw_kernel = module.load_function("llm_adamw")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let linear_forward_kernel = module.load_function("llm_linear_forward")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let linear_backward_weights_kernel = module.load_function("llm_linear_backward_weights")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let linear_backward_input_kernel = module.load_function("llm_linear_backward_input")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
 
         Ok(Self {
             context,
@@ -48,6 +57,9 @@ impl CudaLlmDevice {
             zero_kernel,
             add_kernel,
             adamw_kernel,
+            linear_forward_kernel,
+            linear_backward_weights_kernel,
+            linear_backward_input_kernel,
             info: DeviceInfo {
                 backend: ComputeBackend::Cuda,
                 ordinal,
@@ -158,6 +170,122 @@ impl CudaLlmDevice {
                 .map_err(|error| ComputeError::Launch(error.to_string()))?;
         }
         stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
+    }
+
+
+    /// Dense projection with the LLM row-major [out, in] weight convention.
+    pub fn linear_forward(
+        &self,
+        input: &CudaSlice<f32>,
+        weights: &CudaSlice<f32>,
+        output: &mut CudaSlice<f32>,
+        rows: usize,
+        input_size: usize,
+        output_size: usize,
+    ) -> Result<(), ComputeError> {
+        let input_count = self.checked_product(rows, input_size)?;
+        let weight_count = self.checked_product(output_size, input_size)?;
+        let output_count = self.checked_product(rows, output_size)?;
+        self.check_count(input_count, input.len())?;
+        self.check_count(weight_count, weights.len())?;
+        self.check_count(output_count, output.len())?;
+        if output_count == 0 { return Ok(()); }
+        let (rows_i, input_i, output_i) = self.shape_i32(rows, input_size, output_size)?;
+        let stream = self.context.default_stream();
+        let mut builder = stream.launch_builder(&self.linear_forward_kernel);
+        builder.arg(input);
+        builder.arg(weights);
+        builder.arg(output);
+        builder.arg(&rows_i);
+        builder.arg(&input_i);
+        builder.arg(&output_i);
+        unsafe {
+            builder.launch(LaunchConfig::for_num_elems(output_count as u32))
+                .map_err(|error| ComputeError::Launch(error.to_string()))?;
+        }
+        stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
+    }
+
+    /// Dense projection weight gradient, overwriting dW with the batch sum.
+    pub fn linear_backward_weights(
+        &self,
+        grad_output: &CudaSlice<f32>,
+        input: &CudaSlice<f32>,
+        grad_weights: &mut CudaSlice<f32>,
+        rows: usize,
+        input_size: usize,
+        output_size: usize,
+    ) -> Result<(), ComputeError> {
+        let dy_count = self.checked_product(rows, output_size)?;
+        let x_count = self.checked_product(rows, input_size)?;
+        let dw_count = self.checked_product(output_size, input_size)?;
+        self.check_count(dy_count, grad_output.len())?;
+        self.check_count(x_count, input.len())?;
+        self.check_count(dw_count, grad_weights.len())?;
+        if dw_count == 0 { return Ok(()); }
+        let (rows_i, input_i, output_i) = self.shape_i32(rows, input_size, output_size)?;
+        let stream = self.context.default_stream();
+        let mut builder = stream.launch_builder(&self.linear_backward_weights_kernel);
+        builder.arg(grad_output);
+        builder.arg(input);
+        builder.arg(grad_weights);
+        builder.arg(&rows_i);
+        builder.arg(&input_i);
+        builder.arg(&output_i);
+        unsafe {
+            builder.launch(LaunchConfig::for_num_elems(dw_count as u32))
+                .map_err(|error| ComputeError::Launch(error.to_string()))?;
+        }
+        stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
+    }
+
+    /// Dense projection input gradient.
+    pub fn linear_backward_input(
+        &self,
+        grad_output: &CudaSlice<f32>,
+        weights: &CudaSlice<f32>,
+        grad_input: &mut CudaSlice<f32>,
+        rows: usize,
+        input_size: usize,
+        output_size: usize,
+    ) -> Result<(), ComputeError> {
+        let dy_count = self.checked_product(rows, output_size)?;
+        let weight_count = self.checked_product(output_size, input_size)?;
+        let dx_count = self.checked_product(rows, input_size)?;
+        self.check_count(dy_count, grad_output.len())?;
+        self.check_count(weight_count, weights.len())?;
+        self.check_count(dx_count, grad_input.len())?;
+        if dx_count == 0 { return Ok(()); }
+        let (rows_i, input_i, output_i) = self.shape_i32(rows, input_size, output_size)?;
+        let stream = self.context.default_stream();
+        let mut builder = stream.launch_builder(&self.linear_backward_input_kernel);
+        builder.arg(grad_output);
+        builder.arg(weights);
+        builder.arg(grad_input);
+        builder.arg(&rows_i);
+        builder.arg(&input_i);
+        builder.arg(&output_i);
+        unsafe {
+            builder.launch(LaunchConfig::for_num_elems(dx_count as u32))
+                .map_err(|error| ComputeError::Launch(error.to_string()))?;
+        }
+        stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
+    }
+
+    fn checked_product(&self, a: usize, b: usize) -> Result<usize, ComputeError> {
+        let product = a.checked_mul(b)
+            .ok_or_else(|| ComputeError::Unsupported("tensor dimensions overflow usize".into()))?;
+        if product > i32::MAX as usize {
+            return Err(ComputeError::Unsupported("tensor dimensions exceed CUDA int32 indexing".into()));
+        }
+        Ok(product)
+    }
+
+    fn shape_i32(&self, rows: usize, input: usize, output: usize) -> Result<(i32, i32, i32), ComputeError> {
+        if rows > i32::MAX as usize || input > i32::MAX as usize || output > i32::MAX as usize {
+            return Err(ComputeError::Unsupported("tensor dimension exceeds CUDA int32 range".into()));
+        }
+        Ok((rows as i32, input as i32, output as i32))
     }
 
     fn check_count(&self, requested: usize, available: usize) -> Result<(), ComputeError> {
