@@ -1,12 +1,11 @@
 import { Backend } from './backend.js';
 
 /// Speaks to `llm-server` (a native binary the user runs on their own
-/// GPU machine — see crates/llm-server) over plain HTTP + Server-Sent
-/// Events, fulfilling the same `Backend` contract `LocalWasmBackend`
-/// does so `app.js`'s training call sites don't need to know which one
-/// they're talking to. Only training is ever routed here — inference
-/// has no remote endpoint (see llm-server's own "non-goals": staying
-/// local is what keeps a remote GPU box billed for training only).
+/// GPU machine — see crates/llm-server) over HTTP + Server-Sent Events.
+/// Fresh models can be constructed remotely from a small architecture
+/// manifest; existing local models can be uploaded as checkpoints. Training
+/// progress is streamed back, while remote-only weights stay on the server
+/// rather than being downloaded into a browser that may not fit them.
 ///
 /// Job-based, not per-step: `call('train', ...)` uploads a checkpoint
 /// snapshot and the corpus once, the server runs its own training loop,
