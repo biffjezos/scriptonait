@@ -213,6 +213,7 @@ async fn delete_session(
 ) -> Response {
     if let Some(dir) = state.data_dir.as_ref().filter(|_| valid_id(&id)) {
         let _ = std::fs::remove_file(gpu_actor::snapshot_path(dir, &id));
+        let _ = std::fs::remove_file(gpu_actor::optimizer_state_path(dir, &id));
         // `keep_corpus`: the page may start its next run from this text.
         if query.get("keep_corpus").map(String::as_str) != Some("true") {
             let _ = std::fs::remove_dir_all(gpu_actor::sources_path(dir, &id));
