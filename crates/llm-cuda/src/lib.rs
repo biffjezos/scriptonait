@@ -391,6 +391,7 @@ impl CudaLlmDevice {
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn rmsnorm_forward(
         &self, x: &CudaSlice<f32>, gain: &CudaSlice<f32>, y: &mut CudaSlice<f32>,
         inv_rms: &mut CudaSlice<f32>, rows: usize, hidden: usize, epsilon: f32,
@@ -432,6 +433,7 @@ impl CudaLlmDevice {
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn rmsnorm_backward_input(
         &self, grad_y: &CudaSlice<f32>, x: &CudaSlice<f32>, gain: &CudaSlice<f32>,
         inv_rms: &CudaSlice<f32>, grad_x: &mut CudaSlice<f32>, rows: usize, hidden: usize,
@@ -450,12 +452,13 @@ impl CudaLlmDevice {
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn rope(
         &self, x: &mut CudaSlice<f32>, rows: usize, heads: usize, head_dim: usize,
         position0: u32, theta: f32, inverse: bool,
     ) -> Result<(), ComputeError> {
         Self::check_dimensions(&[rows, heads, head_dim])?;
-        if head_dim == 0 || head_dim % 2 != 0 || !theta.is_finite() || theta <= 0.0 {
+        if head_dim == 0 || !head_dim.is_multiple_of(2) || !theta.is_finite() || theta <= 0.0 {
             return Err(ComputeError::Unsupported("RoPE requires a positive even head dimension and theta".into()));
         }
         let count = self.checked_product(self.checked_product(rows, heads)?, head_dim)?;
@@ -503,6 +506,7 @@ impl CudaLlmDevice {
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn attention_forward(
         &self, q: &CudaSlice<f32>, k: &CudaSlice<f32>, v: &CudaSlice<f32>,
         output: &mut CudaSlice<f32>, probs: &mut CudaSlice<f32>,
@@ -514,7 +518,7 @@ impl CudaLlmDevice {
         let pn = self.checked_product(self.checked_product(heads, rows)?, band)?;
         self.check_count(qn, q.len())?; self.check_count(kn, k.len())?; self.check_count(kn, v.len())?;
         self.check_count(qn, output.len())?; self.check_count(pn, probs.len())?;
-        if heads == 0 || kv_heads == 0 || head_dim == 0 || heads % kv_heads != 0 || band == 0 {
+        if heads == 0 || kv_heads == 0 || head_dim == 0 || !heads.is_multiple_of(kv_heads) || band == 0 {
             return Err(ComputeError::Unsupported("invalid grouped-query attention dimensions".into()));
         }
         let tasks = self.checked_product(rows, heads)?;
@@ -529,6 +533,7 @@ impl CudaLlmDevice {
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn attention_backward(
         &self, grad_out: &CudaSlice<f32>, q: &CudaSlice<f32>, k: &CudaSlice<f32>, v: &CudaSlice<f32>,
         probs: &CudaSlice<f32>, grad_q: &mut CudaSlice<f32>, grad_k: &mut CudaSlice<f32>,
