@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use cudarc::driver::CudaSlice;
 use hmmly_ml_core::ModelArtifact;
-use llm_core::{config::ModelConfig, model::{ModelWeights, ADAM_BETA1, ADAM_BETA2, ADAM_EPS}};
+use llm_core::{config::{LayerSharing, ModelConfig}, model::{ModelWeights, ADAM_BETA1, ADAM_BETA2, ADAM_EPS}};
 use llm_cuda::CudaLlmDevice;
 
 use crate::{cuda_model::{CudaLlmModel, ForwardCache}, ParameterLayout};
@@ -427,7 +427,7 @@ impl CudaLlmTrainer {
         let optimizer = self.optimizer_state_bytes(device)?;
         let payload = encode_checkpoint_payload(&weights, &optimizer)?;
         let mut metadata = BTreeMap::new();
-        metadata.insert("config_debug".into(), format!("{:?}", self.model.config()));
+        metadata.insert("config_fingerprint".into(), config_fingerprint(self.model.config()));
         metadata.insert("step".into(), self.step.to_string());
         metadata.insert("weights_bytes".into(), weights.len().to_string());
         metadata.insert("optimizer_bytes".into(), optimizer.len().to_string());
@@ -451,8 +451,8 @@ impl CudaLlmTrainer {
         if artifact.format != CHECKPOINT_FORMAT || artifact.format_version != 1 {
             return Err("unsupported CUDA LLM checkpoint format or version".into());
         }
-        let expected_config = format!("{:?}", self.model.config());
-        if artifact.metadata.get("config_debug") != Some(&expected_config) {
+        let expected_config = config_fingerprint(self.model.config());
+        if artifact.metadata.get("config_fingerprint") != Some(&expected_config) {
             return Err("checkpoint model configuration does not match this trainer".into());
         }
         let (weight_bytes, optimizer_bytes) = decode_checkpoint_payload(&artifact.payload)?;
@@ -509,6 +509,28 @@ impl CudaLlmTrainer {
 }
 
 
+
+fn config_fingerprint(config: &ModelConfig) -> String {
+    let sharing = match config.layer_sharing {
+        LayerSharing::Off => "off".to_string(),
+        LayerSharing::UniformGroups { unique_layers } => format!("uniform:{unique_layers}"),
+        LayerSharing::RecurrentCore {
+            prelude_layers, coda_layers, core_loop_min, core_loop_max,
+        } => format!("recurrent:{prelude_layers}:{coda_layers}:{core_loop_min}:{core_loop_max}"),
+    };
+    format!(
+        "v1|layers={}|hidden={}|heads={}|kv_heads={}|context={}|vocab={}|rope={:08x}|ple={}|window={}|sharing={sharing}",
+        config.num_layers,
+        config.hidden_dim,
+        config.num_heads,
+        config.num_kv_heads,
+        config.context_len,
+        config.vocab_size,
+        config.rope_theta.to_bits(),
+        config.use_ple,
+        config.local_window,
+    )
+}
 
 fn encode_checkpoint_payload(weights: &[u8], optimizer: &[u8]) -> Result<Vec<u8>, String> {
     let weights_len = u64::try_from(weights.len()).map_err(|_| "weights payload is too large")?;
