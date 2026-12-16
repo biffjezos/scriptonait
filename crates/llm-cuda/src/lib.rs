@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use cudarc::{
-    driver::{CudaContext, CudaFunction, CudaSlice, LaunchConfig},
+    driver::{CudaContext, CudaFunction, CudaSlice, LaunchConfig, PushKernelArg},
     nvrtc::compile_ptx,
 };
 use hmmly_compute::{ComputeBackend, ComputeDevice, ComputeError, DeviceInfo};
