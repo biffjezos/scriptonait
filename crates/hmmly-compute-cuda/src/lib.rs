@@ -46,7 +46,7 @@ impl CudaRuntime {
         &self.context
     }
 
-    pub fn default_stream(&self) -> CudaStream {
+    pub fn default_stream(&self) -> Arc<CudaStream> {
         self.context.default_stream()
     }
 
