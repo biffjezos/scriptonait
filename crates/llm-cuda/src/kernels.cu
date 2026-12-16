@@ -261,7 +261,7 @@ extern "C" __global__ void llm_attention_forward(
     int n = row - lo + 1;
     int prob_base = (head * rows + row) * band;
     float scale = rsqrtf((float)head_dim);
-    float max_score = -INFINITY;
+    float max_score = -3.402823466e+38F;
     for (int j = 0; j < n; ++j) {
         int key_row = lo + j;
         float score = 0.0f;
@@ -327,9 +327,7 @@ extern "C" __global__ void llm_attention_backward(
                       ds * q[q_base + d] * scale);
             atomicAdd(&grad_v[key_row * kv_dim + kv_head * head_dim + d],
                       probs[prob_base + j] * grad_out[q_base + d]);
-            int qrow_base = q_base;
             dq += ds * k[key_row * kv_dim + kv_head * head_dim + d] * scale;
-            (void)qrow_base;
         }
         grad_q[q_base + d] = dq;
     }
@@ -344,7 +342,7 @@ extern "C" __global__ void llm_cross_entropy(
     int row = blockIdx.x * blockDim.x + threadIdx.x;
     if (row >= rows) return;
     int base = row * vocab;
-    float maxv = -INFINITY;
+    float maxv = -3.402823466e+38F;
     for (int i = 0; i < vocab; ++i) maxv = fmaxf(maxv, logits[base + i]);
     float sum = 0.0f;
     for (int i = 0; i < vocab; ++i) sum += expf(logits[base + i] - maxv);
