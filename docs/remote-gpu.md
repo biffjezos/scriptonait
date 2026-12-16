@@ -28,3 +28,16 @@ Expose port 8420 (RunPod gives an https proxy address, so `LLM_SERVER_TUNNEL` is
 ## First check
 
 `Test connection` shows the adapter name. A name containing `llvmpipe` means the driver is not reaching the GPU (the software fallback).
+
+
+## Server-side model construction
+
+When Training is set to Remote and no local model is loaded, the page sends
+the selected architecture as a small JSON manifest. The server validates the
+configuration and constructs the weights on its GPU actor; the browser does
+not create a WASM model or allocate its attention cache. The server then
+learns the vocabulary, benchmarks its own device, and returns backend errors
+if it cannot run the requested shape. Existing local models continue to be
+uploaded as checkpoints. A remotely constructed model remains server-side;
+local generation is unavailable until a model is explicitly brought back to
+a local device.
