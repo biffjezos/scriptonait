@@ -25,9 +25,7 @@ RUN apt-get update \
 
 COPY --from=builder /src/crates/llm-server/target/release/llm-server /usr/local/bin/llm-server
 
-LABEL org.opencontainers.image.title="Scriptonait GPU server" \\
-      org.opencontainers.image.description="Native wgpu/Vulkan training and inference server" \\
-      org.opencontainers.image.revision="${VCS_REF}"
+LABEL org.opencontainers.image.title="Scriptonait GPU server" org.opencontainers.image.description="Native wgpu/Vulkan training and inference server" org.opencontainers.image.revision="${VCS_REF}"
 
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
 ENV LLM_SERVER_BIND=0.0.0.0
