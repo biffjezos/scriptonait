@@ -64,6 +64,21 @@ impl SessionTrainer {
             _ => Err("session trainer does not match the selected GPU backend".into()),
         }
     }
+    fn optimizer_state_bytes(&self, backend: &GpuBackend) -> Result<Option<Vec<u8>>, String> {
+        match (self, backend) {
+            (Self::Cuda(trainer), GpuBackend::Cuda(device)) => trainer.optimizer_state_bytes(device).map(Some),
+            (Self::Wgpu(_), GpuBackend::Wgpu(_)) => Ok(None),
+            _ => Err("session trainer does not match the selected GPU backend".into()),
+        }
+    }
+
+    fn restore_optimizer_state_bytes(&mut self, backend: &GpuBackend, bytes: &[u8]) -> Result<(), String> {
+        match (self, backend) {
+            (Self::Cuda(trainer), GpuBackend::Cuda(device)) => trainer.restore_optimizer_state_bytes(device, bytes),
+            _ => Err("optimizer state restore requires the CUDA backend".into()),
+        }
+    }
+
     fn download_weights(&self, backend: &GpuBackend) -> Result<ModelWeights, String> {
         match (self, backend) {
             (Self::Wgpu(trainer), GpuBackend::Wgpu(device)) =>
