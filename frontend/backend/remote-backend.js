@@ -70,6 +70,8 @@ export class RemoteBackend extends Backend {
     this.idleTimeoutSeconds = 0;
     this.pingTimer = null;
     this.remoteOnly = false;
+    this.remoteModelConfig = null;
+    this.remoteModelCreated = null;
   }
 
   call(type, payload = {}) {
@@ -208,7 +210,11 @@ export class RemoteBackend extends Backend {
     this.sessionId = sessionId;
     if (sessionId) this.startPing();
     else this.stopPing();
-    this.emit('remote-session', { sessionId, url: this.baseUrl, remoteOnly: this.remoteOnly });
+    this.emit('remote-session', {
+      sessionId, url: this.baseUrl, remoteOnly: this.remoteOnly,
+      remoteModelConfig: this.remoteModelConfig,
+      remoteModelCreated: this.remoteModelCreated,
+    });
   }
 
   async listSessions() {
@@ -227,8 +233,13 @@ export class RemoteBackend extends Backend {
   /// loss curve; a run that finished while this page was away is pulled if it
   /// is ahead of the local model (`localStep`); the session this project last
   /// used (`knownSessionId`) is reattached even when only its snapshot is left.
-  async recover({ knownSessionId = null, localStep = 0, remoteOnly = false } = {}) {
+  async recover({
+    knownSessionId = null, localStep = 0, remoteOnly = false,
+    remoteModelConfig = null, remoteModelCreated = null,
+  } = {}) {
     this.remoteOnly = Boolean(remoteOnly);
+    this.remoteModelConfig = remoteModelConfig;
+    this.remoteModelCreated = remoteModelCreated;
     const sessions = await this.listSessions();
     const training = sessions.find((run) => run.state === 'training');
     const known = knownSessionId && sessions.find((run) => run.id === knownSessionId);
@@ -267,6 +278,10 @@ export class RemoteBackend extends Backend {
       this.connectEvents(sessionId);
       return { state: 'training', step: status.step };
     }
+    if (this.remoteOnly && status.state === 'ready') {
+      this.setSession(sessionId);
+      return { state: 'ready', step: status.step };
+    }
     await this.deleteSession(sessionId, { keepCorpus: true }).catch(() => {});
     this.emit('remote-session', { sessionId: null, lastSessionId: sessionId, url: this.baseUrl });
     return { state: status.state, step: status.step };
@@ -290,7 +305,8 @@ export class RemoteBackend extends Backend {
   /// once here — see the module doc on why this is job-based.
   async startTraining(payload) {
     const {
-      checkpointBase64, config = null, remoteOnly = false, sources = [], batchSize, peakLearningRate, maxSteps, autosaveFrequencySteps,
+      checkpointBase64, config = null, remoteOnly = false, resumeRemoteOnly = false,
+      sources = [], batchSize, peakLearningRate, maxSteps, autosaveFrequencySteps,
       learnVocabulary = false, vocabSize = 0, idleTimeoutSeconds = 0, reuseFrom = null,
       instructionShareStart = 0, instructionShareEnd = 0, sourceBalance = 'even', boundarySampleRate = null,
       stageStartStep = 0,
@@ -302,7 +318,10 @@ export class RemoteBackend extends Backend {
     this.smoothedLoss = null;
     // The session is made from the checkpoint alone; the corpus follows
     // in pieces, since a real one is far larger than one request may be.
-    const created = await this.postJson('/session', {
+    if (config) this.remoteModelConfig = config;
+    const created = resumeRemoteOnly && this.remoteOnly && this.sessionId
+      ? { sessionId: this.sessionId, have: [] }
+      : await this.postJson('/session', {
       ...(config ? { config } : { checkpoint_base64: checkpointBase64 }),
       sources: [],
       // The server may still hold the last run's text: it says which
@@ -310,6 +329,7 @@ export class RemoteBackend extends Backend {
       reuse_from: reuseFrom,
       keep_ids: sources.map((s) => s.id),
     });
+    if (config) this.remoteModelCreated = { vocab_size: created.vocab_size, params: created.params };
     const have = new Map((created.have || []).map((h) => [h.id, h]));
     this.setSession(created.sessionId);
     try {
@@ -487,6 +507,12 @@ export class RemoteBackend extends Backend {
     }
     this.emit('train-stopped', { step: event.step, reason: event.reason });
     if (this.abortController) this.abortController.abort();
+    if (this.remoteOnly) {
+      // Keep the server-owned weights and session alive so the next run
+      // can continue from this checkpoint without downloading it.
+      this.setSession(sessionId);
+      return;
+    }
     await this.deleteSession(sessionId, { keepCorpus: true }).catch(() => {});
     this.emit('remote-session', { sessionId: null, lastSessionId: sessionId, url: this.baseUrl });
     if (this.sessionId === sessionId) this.setSession(null);
