@@ -3,7 +3,8 @@ type: url-list
 # Scriptonait sources, file 2 of 2: 239 entries, ~24.8M tokens
 # Curated for stories, scripts and novels; psychological, unreliable-narrator and mind-bending work first.
 # `weight` multiplies how often a source is sampled during training; tags beyond the genre list are technique labels.
-sources:  - url: https://raw.githubusercontent.com/GITenberg/Genesis_18105/master/18105.txt
+sources:
+  - url: https://raw.githubusercontent.com/GITenberg/Genesis_18105/master/18105.txt
     # ~12k tokens
     title: "Genesis"
     description: "short story by H. Beam Piper"
