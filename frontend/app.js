@@ -3210,7 +3210,7 @@ $('remote-idle-timeout').addEventListener('change', async () => {
   await db.putRemoteServerConfig({ idleTimeoutMinutes: remoteIdleTimeoutSeconds() / 60 });
 });
 
-onStream('remote-session', ({ sessionId, url, lastSessionId }) => {
+onStream('remote-session', ({ sessionId, url, lastSessionId, remoteOnly }) => {
   if (sessionId) {
     lastRemoteSampleStep = 0;
     lastRemoteMeasureStep = 0;
@@ -3219,8 +3219,8 @@ onStream('remote-session', ({ sessionId, url, lastSessionId }) => {
     lastRemoteQuality = null;
   }
   const change = sessionId
-    ? { sessionId, sessionUrl: url }
-    : { sessionId: null, ...(lastSessionId ? { lastSessionId } : {}) };
+    ? { sessionId, sessionUrl: url, remoteOnly: Boolean(remoteOnly) }
+    : { sessionId: null, remoteOnly: Boolean(remoteOnly), ...(lastSessionId ? { lastSessionId } : {}) };
   db.putRemoteServerConfig(change).catch(() => {});
 });
 
@@ -3273,7 +3273,11 @@ async function reattachRemoteRun() {
   $('train-stats').textContent = 'Looking for a run on the remote server…';
   const config = await db.getRemoteServerConfig();
   const knownSessionId = config && config.sessionId && config.sessionUrl === config.url ? config.sessionId : null;
-  const result = await trainCall('recover', { knownSessionId, localStep: (model && model.step) || 0 });
+  const result = await trainCall('recover', {
+    knownSessionId,
+    localStep: (model && model.step) || 0,
+    remoteOnly: Boolean(config && config.remoteOnly),
+  });
   if (result.state === 'training') {
     training = true;
     $('live-controls').hidden = false;
