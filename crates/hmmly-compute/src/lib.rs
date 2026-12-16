@@ -200,9 +200,12 @@ mod actor_tests {
 
     #[test]
     fn actor_propagates_initialization_failure() {
-        let error = ComputeActor::<()>::spawn("compute-test-failure", || {
+        let error = match ComputeActor::<()>::spawn("compute-test-failure", || {
             Err("no supported GPU".to_string())
-        }).unwrap_err();
+        }) {
+            Ok(_) => panic!("initialization should fail"),
+            Err(error) => error,
+        };
         assert_eq!(error, ActorError::Startup("no supported GPU".into()));
     }
 }
