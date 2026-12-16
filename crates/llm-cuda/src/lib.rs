@@ -673,6 +673,22 @@ mod tests {
         close(&device.download_f32(&norm).unwrap(), &cpu_norm, 2e-5, "RMSNorm");
         close(&device.download_f32(&inv).unwrap(), &cpu_inv, 2e-5, "RMSNorm inv");
 
+        let upstream_norm_data = vec![0.4, -0.2, 0.1, 0.7, -0.3, 0.8, 0.2, -0.5];
+        let (cpu_dnorm, cpu_dgain) = llm_core::ops::rmsnorm_bwd(
+            &upstream_norm_data, &x_data, &gain_data, &cpu_inv, 2, 4,
+        );
+        let upstream_norm = device.upload_f32(&upstream_norm_data).unwrap();
+        let mut dnorm = device.allocate_f32(8).unwrap();
+        let mut dgain = device.allocate_f32(4).unwrap();
+        device.rmsnorm_backward_input(
+            &upstream_norm, &x, &gain, &inv, &mut dnorm, 2, 4,
+        ).unwrap();
+        device.rmsnorm_backward_gain(
+            &upstream_norm, &x, &inv, &mut dgain, 2, 4,
+        ).unwrap();
+        close(&device.download_f32(&dnorm).unwrap(), &cpu_dnorm, 3e-5, "RMSNorm backward input");
+        close(&device.download_f32(&dgain).unwrap(), &cpu_dgain, 3e-5, "RMSNorm backward gain");
+
         let rope_data = vec![0.2, 0.3, -0.4, 0.7, 0.8, -0.1, 0.5, 0.6];
         let mut cpu_rope = rope_data.clone();
         llm_core::ops::rope_apply(&mut cpu_rope, 2, 1, 4, 10_000.0, false);
@@ -689,6 +705,19 @@ mod tests {
         device.swiglu_forward(&gate, &up, &mut swiglu, 4).unwrap();
         close(&device.download_f32(&swiglu).unwrap(), &cpu_swiglu, 2e-5, "SwiGLU");
 
+        let upstream_swiglu_data = vec![0.3, -0.6, 0.2, 0.9];
+        let (cpu_dgate, cpu_dup) = llm_core::ops::swiglu_bwd(
+            &upstream_swiglu_data, &gate_data, &up_data,
+        );
+        let upstream_swiglu = device.upload_f32(&upstream_swiglu_data).unwrap();
+        let mut dgate = device.allocate_f32(4).unwrap();
+        let mut dup = device.allocate_f32(4).unwrap();
+        device.swiglu_backward(
+            &upstream_swiglu, &gate, &up, &mut dgate, &mut dup, 4,
+        ).unwrap();
+        close(&device.download_f32(&dgate).unwrap(), &cpu_dgate, 3e-5, "SwiGLU backward gate");
+        close(&device.download_f32(&dup).unwrap(), &cpu_dup, 3e-5, "SwiGLU backward up");
+
         let (rows, heads, kv_heads, head_dim, band) = (3usize, 2usize, 1usize, 2usize, 2usize);
         let q_data = vec![0.2, 0.4, -0.1, 0.3, 0.6, -0.2, 0.5, 0.7, -0.4, 0.8, 0.9, -0.3];
         let k_data = vec![0.1, -0.2, 0.5, 0.3, -0.7, 0.4];
@@ -704,6 +733,25 @@ mod tests {
         device.attention_forward(&q, &k, &v, &mut attn, &mut probs, rows, heads, kv_heads, head_dim, band).unwrap();
         close(&device.download_f32(&attn).unwrap(), &cpu_attn, 5e-5, "attention output");
         close(&device.download_f32(&probs).unwrap(), &cpu_probs, 5e-5, "attention probabilities");
+
+        let upstream_attn_data = vec![
+            0.2, -0.1, 0.3, 0.4, -0.5, 0.6, 0.7, -0.2, 0.1, 0.8, -0.4, 0.5,
+        ];
+        let (cpu_dq, cpu_dk, cpu_dv) = llm_core::ops::attention_bwd(
+            &upstream_attn_data, &q_data, &k_data, &v_data, &cpu_probs,
+            rows, heads, kv_heads, head_dim, band,
+        );
+        let upstream_attn = device.upload_f32(&upstream_attn_data).unwrap();
+        let mut dq = device.allocate_f32(q_data.len()).unwrap();
+        let mut dk = device.allocate_f32(k_data.len()).unwrap();
+        let mut dv = device.allocate_f32(v_data.len()).unwrap();
+        device.attention_backward(
+            &upstream_attn, &q, &k, &v, &probs, &mut dq, &mut dk, &mut dv,
+            rows, heads, kv_heads, head_dim, band,
+        ).unwrap();
+        close(&device.download_f32(&dq).unwrap(), &cpu_dq, 8e-5, "attention backward q");
+        close(&device.download_f32(&dk).unwrap(), &cpu_dk, 8e-5, "attention backward k");
+        close(&device.download_f32(&dv).unwrap(), &cpu_dv, 8e-5, "attention backward v");
 
         let logits_data = vec![0.1, 0.7, -0.2, 1.0, -0.5, 0.3, -0.1, 0.4, 0.9];
         let targets_data = vec![1u32, 0, 2];
