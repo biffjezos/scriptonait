@@ -517,6 +517,10 @@ impl CudaLlmDevice {
         let tasks = self.checked_product(rows, heads)?;
         if tasks == 0 { return Ok(()); }
         let (r,h,kh,d,bw) = (rows as i32, heads as i32, kv_heads as i32, head_dim as i32, band as i32);
+        // dK/dV are accumulated atomically across query rows. Clear them
+        // here so callers cannot accidentally accumulate a previous step.
+        self.zero(grad_k, kn)?;
+        self.zero(grad_v, kn)?;
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.attention_backward_kernel);
         b.arg(grad_out); b.arg(q); b.arg(k); b.arg(v); b.arg(probs);
@@ -536,6 +540,14 @@ impl CudaLlmDevice {
         self.check_count(count, logits.len())?; self.check_count(count, grad_logits.len())?;
         self.check_count(rows, targets.len())?; self.check_count(rows, loss_rows.len())?;
         if rows == 0 || vocab == 0 { return Err(ComputeError::Unsupported("cross entropy requires nonempty rows and vocabulary".into())); }
+        Self::check_dimensions(&[rows, vocab])?;
+        let host_targets = self.runtime.default_stream().clone_dtoh(targets)
+            .map_err(|error| ComputeError::Transfer(error.to_string()))?;
+        if let Some((row, target)) = host_targets.iter().enumerate().find(|(_, target)| **target as usize >= vocab) {
+            return Err(ComputeError::Unsupported(format!(
+                "cross entropy target {target} at row {row} is outside vocabulary size {vocab}"
+            )));
+        }
         let (r,v) = (rows as i32, vocab as i32);
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.cross_entropy_kernel);
@@ -548,6 +560,7 @@ impl CudaLlmDevice {
     pub fn reduce_sum(&self, input: &CudaSlice<f32>, output: &mut CudaSlice<f32>, count: usize) -> Result<(), ComputeError> {
         self.check_count(count, input.len())?; self.check_count(1, output.len())?;
         if count == 0 { return Ok(()); }
+        self.zero(output, 1)?;
         let n = count as i32;
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.reduce_sum_kernel);
@@ -560,6 +573,7 @@ impl CudaLlmDevice {
     pub fn reduce_sumsq(&self, input: &CudaSlice<f32>, output: &mut CudaSlice<f32>, count: usize) -> Result<(), ComputeError> {
         self.check_count(count, input.len())?; self.check_count(1, output.len())?;
         if count == 0 { return Ok(()); }
+        self.zero(output, 1)?;
         let n = count as i32;
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.reduce_sumsq_kernel);
@@ -659,6 +673,22 @@ mod tests {
         close(&device.download_f32(&norm).unwrap(), &cpu_norm, 2e-5, "RMSNorm");
         close(&device.download_f32(&inv).unwrap(), &cpu_inv, 2e-5, "RMSNorm inv");
 
+        let upstream_norm_data = vec![0.4, -0.2, 0.1, 0.7, -0.3, 0.8, 0.2, -0.5];
+        let (cpu_dnorm, cpu_dgain) = llm_core::ops::rmsnorm_bwd(
+            &upstream_norm_data, &x_data, &gain_data, &cpu_inv, 2, 4,
+        );
+        let upstream_norm = device.upload_f32(&upstream_norm_data).unwrap();
+        let mut dnorm = device.allocate_f32(8).unwrap();
+        let mut dgain = device.allocate_f32(4).unwrap();
+        device.rmsnorm_backward_input(
+            &upstream_norm, &x, &gain, &inv, &mut dnorm, 2, 4,
+        ).unwrap();
+        device.rmsnorm_backward_gain(
+            &upstream_norm, &x, &inv, &mut dgain, 2, 4,
+        ).unwrap();
+        close(&device.download_f32(&dnorm).unwrap(), &cpu_dnorm, 3e-5, "RMSNorm backward input");
+        close(&device.download_f32(&dgain).unwrap(), &cpu_dgain, 3e-5, "RMSNorm backward gain");
+
         let rope_data = vec![0.2, 0.3, -0.4, 0.7, 0.8, -0.1, 0.5, 0.6];
         let mut cpu_rope = rope_data.clone();
         llm_core::ops::rope_apply(&mut cpu_rope, 2, 1, 4, 10_000.0, false);
@@ -674,6 +704,19 @@ mod tests {
         let mut swiglu = device.allocate_f32(4).unwrap();
         device.swiglu_forward(&gate, &up, &mut swiglu, 4).unwrap();
         close(&device.download_f32(&swiglu).unwrap(), &cpu_swiglu, 2e-5, "SwiGLU");
+
+        let upstream_swiglu_data = vec![0.3, -0.6, 0.2, 0.9];
+        let (cpu_dgate, cpu_dup) = llm_core::ops::swiglu_bwd(
+            &upstream_swiglu_data, &gate_data, &up_data,
+        );
+        let upstream_swiglu = device.upload_f32(&upstream_swiglu_data).unwrap();
+        let mut dgate = device.allocate_f32(4).unwrap();
+        let mut dup = device.allocate_f32(4).unwrap();
+        device.swiglu_backward(
+            &upstream_swiglu, &gate, &up, &mut dgate, &mut dup, 4,
+        ).unwrap();
+        close(&device.download_f32(&dgate).unwrap(), &cpu_dgate, 3e-5, "SwiGLU backward gate");
+        close(&device.download_f32(&dup).unwrap(), &cpu_dup, 3e-5, "SwiGLU backward up");
 
         let (rows, heads, kv_heads, head_dim, band) = (3usize, 2usize, 1usize, 2usize, 2usize);
         let q_data = vec![0.2, 0.4, -0.1, 0.3, 0.6, -0.2, 0.5, 0.7, -0.4, 0.8, 0.9, -0.3];
@@ -691,6 +734,25 @@ mod tests {
         close(&device.download_f32(&attn).unwrap(), &cpu_attn, 5e-5, "attention output");
         close(&device.download_f32(&probs).unwrap(), &cpu_probs, 5e-5, "attention probabilities");
 
+        let upstream_attn_data = vec![
+            0.2, -0.1, 0.3, 0.4, -0.5, 0.6, 0.7, -0.2, 0.1, 0.8, -0.4, 0.5,
+        ];
+        let (cpu_dq, cpu_dk, cpu_dv) = llm_core::ops::attention_bwd(
+            &upstream_attn_data, &q_data, &k_data, &v_data, &cpu_probs,
+            rows, heads, kv_heads, head_dim, band,
+        );
+        let upstream_attn = device.upload_f32(&upstream_attn_data).unwrap();
+        let mut dq = device.allocate_f32(q_data.len()).unwrap();
+        let mut dk = device.allocate_f32(k_data.len()).unwrap();
+        let mut dv = device.allocate_f32(v_data.len()).unwrap();
+        device.attention_backward(
+            &upstream_attn, &q, &k, &v, &probs, &mut dq, &mut dk, &mut dv,
+            rows, heads, kv_heads, head_dim, band,
+        ).unwrap();
+        close(&device.download_f32(&dq).unwrap(), &cpu_dq, 8e-5, "attention backward q");
+        close(&device.download_f32(&dk).unwrap(), &cpu_dk, 8e-5, "attention backward k");
+        close(&device.download_f32(&dv).unwrap(), &cpu_dv, 8e-5, "attention backward v");
+
         let logits_data = vec![0.1, 0.7, -0.2, 1.0, -0.5, 0.3, -0.1, 0.4, 0.9];
         let targets_data = vec![1u32, 0, 2];
         let (cpu_loss, cpu_grad) = llm_core::ops::cross_entropy(&logits_data, &targets_data, 3, 3);
@@ -702,6 +764,74 @@ mod tests {
         close(&device.download_f32(&grad_logits).unwrap(), &cpu_grad, 3e-5, "cross entropy gradient");
         let gpu_loss = device.download_f32(&loss_rows).unwrap().iter().sum::<f32>() / 3.0;
         assert!((gpu_loss - cpu_loss).abs() < 3e-5, "cross entropy loss: CUDA={gpu_loss}, llm-core={cpu_loss}");
+
+        let linear_rows = 2usize;
+        let linear_in = 3usize;
+        let linear_out = 2usize;
+        let linear_x_data = vec![0.2, -0.3, 0.7, 0.5, 0.1, -0.4];
+        let linear_w_data = vec![0.4, -0.2, 0.3, -0.1, 0.6, 0.2];
+        let linear_dy_data = vec![0.3, -0.5, 0.8, 0.2];
+        let (cpu_dx, cpu_dw) = llm_core::ops::linear_bwd(
+            &linear_dy_data, &linear_x_data, &linear_w_data,
+            linear_rows, linear_in, linear_out,
+        );
+        let linear_x = device.upload_f32(&linear_x_data).unwrap();
+        let linear_w = device.upload_f32(&linear_w_data).unwrap();
+        let linear_dy = device.upload_f32(&linear_dy_data).unwrap();
+        let mut linear_dx = device.allocate_f32(linear_rows * linear_in).unwrap();
+        let mut linear_dw = device.allocate_f32(linear_out * linear_in).unwrap();
+        device.linear_backward_input(
+            &linear_dy, &linear_w, &mut linear_dx, linear_rows, linear_in, linear_out,
+        ).unwrap();
+        device.linear_backward_weights(
+            &linear_dy, &linear_x, &mut linear_dw, linear_rows, linear_in, linear_out,
+        ).unwrap();
+        close(&device.download_f32(&linear_dx).unwrap(), &cpu_dx, 3e-5, "linear backward input");
+        close(&device.download_f32(&linear_dw).unwrap(), &cpu_dw, 3e-5, "linear backward weights");
+
+        let initial_weights = vec![0.5, -0.25, 1.0];
+        let gradients = vec![0.2, -0.4, 0.1];
+        let mut adam_weights = device.upload_f32(&initial_weights).unwrap();
+        let adam_gradients = device.upload_f32(&gradients).unwrap();
+        let mut first_moment = device.allocate_f32(3).unwrap();
+        let mut second_moment = device.allocate_f32(3).unwrap();
+        let (beta1, beta2, epsilon, learning_rate, weight_decay) = (0.9f32, 0.95f32, 1e-8f32, 0.01f32, 0.01f32);
+        let mut expected_weights = initial_weights.clone();
+        let mut expected_m = vec![0.0f32; 3];
+        let mut expected_v = vec![0.0f32; 3];
+        for step in 1..=2 {
+            let bias1 = 1.0 - beta1.powi(step);
+            let bias2 = 1.0 - beta2.powi(step);
+            for i in 0..3 {
+                expected_m[i] = beta1 * expected_m[i] + (1.0 - beta1) * gradients[i];
+                expected_v[i] = beta2 * expected_v[i] + (1.0 - beta2) * gradients[i] * gradients[i];
+                let m_hat = expected_m[i] / bias1;
+                let v_hat = expected_v[i] / bias2;
+                expected_weights[i] -= learning_rate * (m_hat / (v_hat.sqrt() + epsilon) + weight_decay * expected_weights[i]);
+            }
+            device.adamw(
+                &mut adam_weights, &adam_gradients, &mut first_moment, &mut second_moment,
+                3, 1.0, learning_rate, beta1, beta2, epsilon, weight_decay, bias1, bias2,
+            ).unwrap();
+            close(&device.download_f32(&adam_weights).unwrap(), &expected_weights, 3e-5, "AdamW weights");
+            close(&device.download_f32(&first_moment).unwrap(), &expected_m, 3e-5, "AdamW first moment");
+            close(&device.download_f32(&second_moment).unwrap(), &expected_v, 3e-5, "AdamW second moment");
+        }
+
+        let reduction_input = device.upload_f32(&[1.0, -2.0, 3.0, 4.0]).unwrap();
+        let mut sum = device.upload_f32(&[99.0]).unwrap();
+        let mut sumsq = device.upload_f32(&[99.0]).unwrap();
+        device.reduce_sum(&reduction_input, &mut sum, 4).unwrap();
+        device.reduce_sumsq(&reduction_input, &mut sumsq, 4).unwrap();
+        close(&device.download_f32(&sum).unwrap(), &[6.0], 1e-6, "sum reduction");
+        close(&device.download_f32(&sumsq).unwrap(), &[30.0], 1e-6, "sum-square reduction");
+
+        let invalid_targets_data = vec![1u32, 0, 3];
+        let invalid_targets = device.runtime.default_stream().clone_htod(&invalid_targets_data).unwrap();
+        assert!(matches!(
+            device.cross_entropy(&logits, &invalid_targets, &mut grad_logits, &mut loss_rows, 3, 3),
+            Err(ComputeError::Unsupported(_))
+        ));
     }
 
     // This test is intentionally opt-in: CI without an NVIDIA driver can
