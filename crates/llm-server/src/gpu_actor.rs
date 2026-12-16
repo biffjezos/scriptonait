@@ -568,6 +568,11 @@ fn pull_weights(ctx: &GpuBackend, session: &mut Session) {
         if let Ok(weights) = trainer.download_weights(ctx) {
             session.weights = weights;
         }
+    }
+}
+
+fn pull_optimizer_state(ctx: &GpuBackend, session: &mut Session) {
+    if let Some(trainer) = &session.trainer {
         if let Ok(state) = trainer.optimizer_state_bytes(ctx) {
             session.cuda_optimizer_state = state;
         }
@@ -1287,6 +1292,7 @@ fn run_training(
     // a checkpoint download or a later resumed run needs them here, not
     // still sitting on the device.
     pull_weights(ctx, session);
+    pull_optimizer_state(ctx, session);
     unload_corpus(session, persist);
 
     // A run stopped for silence is saved to the volume and dropped from
