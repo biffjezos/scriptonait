@@ -1,10 +1,9 @@
 ---
 type: url-list
-# Scriptonait sources, file 2 of 2: 250 entries, ~25.0M tokens
+# Scriptonait sources, file 2 of 2: 239 entries, ~24.8M tokens
 # Curated for stories, scripts and novels; psychological, unreliable-narrator and mind-bending work first.
 # `weight` multiplies how often a source is sampled during training; tags beyond the genre list are technique labels.
-sources:
-  - url: https://raw.githubusercontent.com/GITenberg/Genesis_18105/master/18105.txt
+sources:  - url: https://raw.githubusercontent.com/GITenberg/Genesis_18105/master/18105.txt
     # ~12k tokens
     title: "Genesis"
     description: "short story by H. Beam Piper"
@@ -274,15 +273,6 @@ sources:
     language: en
     weight: 1
     tags: [play, drama, script, public-domain]
-  - url: https://raw.githubusercontent.com/rubenxyz/retired_assassin/master/retired_assassin.pdf
-    # ~2k tokens
-    title: "Retired Assassin"
-    description: "screenplay by Ruben"
-    author: "Ruben"
-    date: "2018"
-    language: en
-    weight: 1
-    tags: [screenplay, film, script, pdf, cc-by]
   - url: https://raw.githubusercontent.com/GITenberg/The-Tragedy-of-Romeo-and-Juliet_1112/master/1112.txt
     # ~40k tokens
     title: "Romeo and Juliet"
@@ -499,15 +489,6 @@ sources:
     language: en
     weight: 1
     tags: [play, drama, script, public-domain]
-  - url: https://raw.githubusercontent.com/Bitzack1/The-Last-Room---Screenplay/main/The%20Last%20Room.pdf
-    # ~12k tokens
-    title: "The Last Room"
-    description: "screenplay by Bitzack1"
-    author: "Bitzack1"
-    date: "2025"
-    language: en
-    weight: 1
-    tags: [screenplay, film, script, pdf]
   - url: https://raw.githubusercontent.com/GITenberg/The-Learned-Women_8772/master/8772.txt
     # ~25k tokens
     title: "The Learned Women"
@@ -2164,15 +2145,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://en.wikipedia.org/api/rest_v1/page/html/Alan_Turing
-    # ~12k tokens
-    title: "Alan Turing"
-    description: "encyclopedia article"
-    author: "Wikipedia contributors"
-    date: "2026"
-    language: en
-    weight: 0.5
-    tags: [wikipedia, biography]
   - url: https://raw.githubusercontent.com/GITenberg/Bulfinch-s-Mythology--The-Age-of-Fable_3327/master/3327.txt
     # ~212k tokens
     title: "Bulfinch's Mythology: The Age of Fable"
@@ -2182,76 +2154,4 @@ sources:
     language: en
     weight: 1
     tags: [mythology, public-domain]
-  - url: https://en.wikipedia.org/api/rest_v1/page/html/Charles_Dickens
-    # ~12k tokens
-    title: "Charles Dickens"
-    description: "encyclopedia article"
-    author: "Wikipedia contributors"
-    date: "2026"
-    language: en
-    weight: 0.5
-    tags: [wikipedia, biography]
-  - url: https://en.wikipedia.org/api/rest_v1/page/html/Jane_Austen
-    # ~12k tokens
-    title: "Jane Austen"
-    description: "encyclopedia article"
-    author: "Wikipedia contributors"
-    date: "2026"
-    language: en
-    weight: 0.5
-    tags: [wikipedia, biography]
-  - url: https://en.wikipedia.org/api/rest_v1/page/html/Leo_Tolstoy
-    # ~12k tokens
-    title: "Leo Tolstoy"
-    description: "encyclopedia article"
-    author: "Wikipedia contributors"
-    date: "2026"
-    language: en
-    weight: 0.5
-    tags: [wikipedia, biography]
-  - url: https://en.wikipedia.org/api/rest_v1/page/html/Mark_Twain
-    # ~12k tokens
-    title: "Mark Twain"
-    description: "encyclopedia article"
-    author: "Wikipedia contributors"
-    date: "2026"
-    language: en
-    weight: 0.5
-    tags: [wikipedia, biography]
-  - url: https://en.wikipedia.org/api/rest_v1/page/html/English_language
-    # ~12k tokens
-    title: "English language"
-    description: "encyclopedia article"
-    author: "Wikipedia contributors"
-    date: "2026"
-    language: en
-    weight: 0.5
-    tags: [wikipedia, society]
-  - url: https://en.wikipedia.org/api/rest_v1/page/html/Film
-    # ~12k tokens
-    title: "Film"
-    description: "encyclopedia article"
-    author: "Wikipedia contributors"
-    date: "2026"
-    language: en
-    weight: 0.5
-    tags: [wikipedia, culture]
-  - url: https://en.wikipedia.org/api/rest_v1/page/html/History_of_writing
-    # ~12k tokens
-    title: "History of writing"
-    description: "encyclopedia article"
-    author: "Wikipedia contributors"
-    date: "2026"
-    language: en
-    weight: 0.5
-    tags: [wikipedia, history]
-  - url: https://en.wikipedia.org/api/rest_v1/page/html/Human_brain
-    # ~12k tokens
-    title: "Human brain"
-    description: "encyclopedia article"
-    author: "Wikipedia contributors"
-    date: "2026"
-    language: en
-    weight: 0.5
-    tags: [wikipedia, science]
 ---
