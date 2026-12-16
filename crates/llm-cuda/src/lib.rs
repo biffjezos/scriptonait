@@ -601,6 +601,91 @@ impl ComputeDevice for CudaLlmDevice {
 mod tests {
     use super::*;
 
+
+    // Primitive parity gate against the zero-dependency CPU reference.
+    // Run on a CUDA host with:
+    // cargo test --manifest-path crates/llm-cuda/Cargo.toml cuda_primitives_match_llm_core -- --ignored
+    #[test]
+    #[ignore = "requires an NVIDIA CUDA device, driver, and NVRTC"]
+    fn cuda_primitives_match_llm_core() {
+        fn close(actual: &[f32], expected: &[f32], tolerance: f32, label: &str) {
+            assert_eq!(actual.len(), expected.len(), "{label} length");
+            for (i, (a, e)) in actual.iter().zip(expected).enumerate() {
+                let scale = a.abs().max(e.abs()).max(1.0);
+                assert!((a - e).abs() <= tolerance * scale,
+                    "{label}[{i}]: CUDA={a}, llm-core={e}, diff={}", (a-e).abs());
+            }
+        }
+
+        let device = CudaLlmDevice::new(0).expect("CUDA/NVRTC initialization");
+        let table_data = vec![
+            0.1, 0.2, 0.3, 0.4,
+            0.5, 0.6, 0.7, 0.8,
+            0.9, 1.0, 1.1, 1.2,
+        ];
+        let ids_data = vec![2u32, 0];
+        let table = device.upload_f32(&table_data).unwrap();
+        let ids = device.context.default_stream().clone_htod(&ids_data).unwrap();
+        let mut gathered = device.allocate_f32(4).unwrap();
+        device.embedding_gather(&table, &ids, &mut gathered, 2, 3, 2).unwrap();
+        close(&device.download_f32(&gathered).unwrap(), &[0.9, 1.0, 0.1, 0.2], 1e-6, "embedding");
+
+        let x_data = vec![0.3, -0.7, 1.2, 0.4, -0.2, 0.8, 0.5, -1.1];
+        let gain_data = vec![1.0, 0.8, 1.1, 0.9];
+        let (cpu_norm, cpu_inv) = llm_core::ops::rmsnorm_fwd(&x_data, &gain_data, 2, 4, 1e-6);
+        let x = device.upload_f32(&x_data).unwrap();
+        let gain = device.upload_f32(&gain_data).unwrap();
+        let mut norm = device.allocate_f32(8).unwrap();
+        let mut inv = device.allocate_f32(2).unwrap();
+        device.rmsnorm_forward(&x, &gain, &mut norm, &mut inv, 2, 4, 1e-6).unwrap();
+        close(&device.download_f32(&norm).unwrap(), &cpu_norm, 2e-5, "RMSNorm");
+        close(&device.download_f32(&inv).unwrap(), &cpu_inv, 2e-5, "RMSNorm inv");
+
+        let rope_data = vec![0.2, 0.3, -0.4, 0.7, 0.8, -0.1, 0.5, 0.6];
+        let mut cpu_rope = rope_data.clone();
+        llm_core::ops::rope_apply(&mut cpu_rope, 2, 1, 4, 10_000.0, false);
+        let mut gpu_rope = device.upload_f32(&rope_data).unwrap();
+        device.rope(&mut gpu_rope, 2, 1, 4, 0, 10_000.0, false).unwrap();
+        close(&device.download_f32(&gpu_rope).unwrap(), &cpu_rope, 2e-5, "RoPE");
+
+        let gate_data = vec![-1.0, 0.2, 0.7, 1.1];
+        let up_data = vec![0.5, -0.3, 0.8, 1.2];
+        let cpu_swiglu = llm_core::ops::swiglu_fwd(&gate_data, &up_data);
+        let gate = device.upload_f32(&gate_data).unwrap();
+        let up = device.upload_f32(&up_data).unwrap();
+        let mut swiglu = device.allocate_f32(4).unwrap();
+        device.swiglu_forward(&gate, &up, &mut swiglu, 4).unwrap();
+        close(&device.download_f32(&swiglu).unwrap(), &cpu_swiglu, 2e-5, "SwiGLU");
+
+        let (rows, heads, kv_heads, head_dim, band) = (3usize, 2usize, 1usize, 2usize, 2usize);
+        let q_data = vec![0.2, 0.4, -0.1, 0.3, 0.6, -0.2, 0.5, 0.7, -0.4, 0.8, 0.9, -0.3];
+        let k_data = vec![0.1, -0.2, 0.5, 0.3, -0.7, 0.4];
+        let v_data = vec![0.8, 0.2, -0.1, 0.6, 0.3, -0.5];
+        let (cpu_attn, cpu_probs) = llm_core::ops::attention_fwd(
+            &q_data, &k_data, &v_data, rows, heads, kv_heads, head_dim, band,
+        );
+        let q = device.upload_f32(&q_data).unwrap();
+        let k = device.upload_f32(&k_data).unwrap();
+        let v = device.upload_f32(&v_data).unwrap();
+        let mut attn = device.allocate_f32(q_data.len()).unwrap();
+        let mut probs = device.allocate_f32(heads * rows * band).unwrap();
+        device.attention_forward(&q, &k, &v, &mut attn, &mut probs, rows, heads, kv_heads, head_dim, band).unwrap();
+        close(&device.download_f32(&attn).unwrap(), &cpu_attn, 5e-5, "attention output");
+        close(&device.download_f32(&probs).unwrap(), &cpu_probs, 5e-5, "attention probabilities");
+
+        let logits_data = vec![0.1, 0.7, -0.2, 1.0, -0.5, 0.3, -0.1, 0.4, 0.9];
+        let targets_data = vec![1u32, 0, 2];
+        let (cpu_loss, cpu_grad) = llm_core::ops::cross_entropy(&logits_data, &targets_data, 3, 3);
+        let logits = device.upload_f32(&logits_data).unwrap();
+        let targets = device.context.default_stream().clone_htod(&targets_data).unwrap();
+        let mut grad_logits = device.allocate_f32(9).unwrap();
+        let mut loss_rows = device.allocate_f32(3).unwrap();
+        device.cross_entropy(&logits, &targets, &mut grad_logits, &mut loss_rows, 3, 3).unwrap();
+        close(&device.download_f32(&grad_logits).unwrap(), &cpu_grad, 3e-5, "cross entropy gradient");
+        let gpu_loss = device.download_f32(&loss_rows).unwrap().iter().sum::<f32>() / 3.0;
+        assert!((gpu_loss - cpu_loss).abs() < 3e-5, "cross entropy loss: CUDA={gpu_loss}, llm-core={cpu_loss}");
+    }
+
     // This test is intentionally opt-in: CI without an NVIDIA driver can
     // compile the crate, while a CUDA runner can execute the same test.
     #[test]
