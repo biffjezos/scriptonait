@@ -6,13 +6,18 @@
 //! the global norm of the batch-summed gradients, then apply one AdamW
 //! update with batch averaging and clipping folded into its scale.
 
+use std::collections::BTreeMap;
+
 use cudarc::driver::CudaSlice;
+use hmmly_ml_core::ModelArtifact;
 use llm_core::{config::ModelConfig, model::{ModelWeights, ADAM_BETA1, ADAM_BETA2, ADAM_EPS}};
 use llm_cuda::CudaLlmDevice;
 
 use crate::{cuda_model::{CudaLlmModel, ForwardCache}, ParameterLayout};
 
 const ADAM_EPSILON: f32 = ADAM_EPS;
+const CHECKPOINT_FORMAT: &str = "hmmly.llm.cuda-checkpoint";
+const CHECKPOINT_MAGIC: &[u8; 8] = b"HMLLCUDA";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CudaStepReport {
@@ -406,6 +411,67 @@ impl CudaLlmTrainer {
         Ok(())
     }
 
+    /// Export model weights and Adam state in the shared, versioned
+    /// artifact envelope. Tokenizer/corpus and session metadata remain
+    /// owned by the session layer, not by this model plugin.
+    pub fn checkpoint_artifact(
+        &self,
+        device: &CudaLlmDevice,
+        model_id: impl Into<String>,
+        model_version: impl Into<String>,
+    ) -> Result<ModelArtifact, String> {
+        let weights = self.download_weights(device)?.to_bytes();
+        let optimizer = self.optimizer_state_bytes(device)?;
+        let payload = encode_checkpoint_payload(&weights, &optimizer)?;
+        let mut metadata = BTreeMap::new();
+        metadata.insert("config_debug".into(), format!("{:?}", self.model.config()));
+        metadata.insert("step".into(), self.step.to_string());
+        metadata.insert("weights_bytes".into(), weights.len().to_string());
+        metadata.insert("optimizer_bytes".into(), optimizer.len().to_string());
+        Ok(ModelArtifact {
+            format: CHECKPOINT_FORMAT.into(),
+            format_version: 1,
+            model_id: model_id.into(),
+            model_version: model_version.into(),
+            metadata,
+            payload,
+        })
+    }
+
+    /// Restore a checkpoint produced by checkpoint_artifact. Shape and
+    /// architecture checks happen before any live device parameters change.
+    pub fn restore_artifact(
+        &mut self,
+        device: &CudaLlmDevice,
+        artifact: &ModelArtifact,
+    ) -> Result<(), String> {
+        if artifact.format != CHECKPOINT_FORMAT || artifact.format_version != 1 {
+            return Err("unsupported CUDA LLM checkpoint format or version".into());
+        }
+        let expected_config = format!("{:?}", self.model.config());
+        if artifact.metadata.get("config_debug") != Some(&expected_config) {
+            return Err("checkpoint model configuration does not match this trainer".into());
+        }
+        let (weight_bytes, optimizer_bytes) = decode_checkpoint_payload(&artifact.payload)?;
+        let weights = ModelWeights::from_bytes(weight_bytes, self.model.config())?;
+        self.layout.validate_weights(&weights)?;
+        let flat = self.layout.flatten(&weights)?;
+        let mut offset = 0usize;
+        for (index, tensor) in self.layout.tensors().iter().enumerate() {
+            let end = offset.checked_add(tensor.elements)
+                .ok_or_else(|| "checkpoint parameter offset overflows usize".to_string())?;
+            let uploaded = device.upload_f32(&flat[offset..end]).map_err(|e| e.to_string())?;
+            device.copy_f32(&uploaded, &mut self.model.parameters[index], tensor.elements)
+                .map_err(|e| e.to_string())?;
+            offset = end;
+        }
+        self.restore_optimizer_state_bytes(device, optimizer_bytes)?;
+        if artifact.metadata.get("step").and_then(|value| value.parse::<i32>().ok()) != Some(self.step) {
+            return Err("checkpoint step metadata does not match its optimizer state".into());
+        }
+        Ok(())
+    }
+
     /// Serialize Adam moments and the update counter using llm-core's
     /// established optimizer-state format. This keeps CUDA checkpoints
     /// resumable by the existing training/checkpoint machinery.
@@ -430,6 +496,38 @@ impl CudaLlmTrainer {
     }
 }
 
+
+
+fn encode_checkpoint_payload(weights: &[u8], optimizer: &[u8]) -> Result<Vec<u8>, String> {
+    let weights_len = u64::try_from(weights.len()).map_err(|_| "weights payload is too large")?;
+    let optimizer_len = u64::try_from(optimizer.len()).map_err(|_| "optimizer payload is too large")?;
+    let capacity = 24usize.checked_add(weights.len())
+        .and_then(|value| value.checked_add(optimizer.len()))
+        .ok_or_else(|| "checkpoint payload size overflows usize".to_string())?;
+    let mut payload = Vec::with_capacity(capacity);
+    payload.extend_from_slice(CHECKPOINT_MAGIC);
+    payload.extend_from_slice(&weights_len.to_le_bytes());
+    payload.extend_from_slice(&optimizer_len.to_le_bytes());
+    payload.extend_from_slice(weights);
+    payload.extend_from_slice(optimizer);
+    Ok(payload)
+}
+
+fn decode_checkpoint_payload(payload: &[u8]) -> Result<(&[u8], &[u8]), String> {
+    if payload.len() < 24 || &payload[..8] != CHECKPOINT_MAGIC {
+        return Err("CUDA LLM checkpoint payload has an invalid header".into());
+    }
+    let weights_len = u64::from_le_bytes(payload[8..16].try_into().unwrap()) as usize;
+    let optimizer_len = u64::from_le_bytes(payload[16..24].try_into().unwrap()) as usize;
+    let weights_end = 24usize.checked_add(weights_len)
+        .ok_or_else(|| "checkpoint weights length overflows usize".to_string())?;
+    let payload_end = weights_end.checked_add(optimizer_len)
+        .ok_or_else(|| "checkpoint optimizer length overflows usize".to_string())?;
+    if payload_end != payload.len() {
+        return Err("CUDA LLM checkpoint payload is truncated or has trailing data".into());
+    }
+    Ok((&payload[24..weights_end], &payload[weights_end..payload_end]))
+}
 
 #[cfg(test)]
 mod tests {
