@@ -39,8 +39,26 @@ fn main() {
     let activity = std::sync::Arc::new(activity::Activity::new());
     activity.touch();
 
-    println!("Opening a native GPU device (wgpu/Vulkan on Linux; CPU fallback is disabled)...");
-    let gpu = match gpu_actor::spawn(gpu_actor::Persist { data_dir: data_dir.clone(), activity: activity.clone() }) {
+    let backend_name = arg_value(&args, "--backend")
+        .or_else(|| std::env::var("LLM_SERVER_BACKEND").ok())
+        .unwrap_or_else(|| "wgpu".to_string())
+        .to_ascii_lowercase();
+    let backend = match backend_name.as_str() {
+        "wgpu" | "vulkan" => gpu_actor::Backend::Wgpu,
+        "cuda" => {
+            let ordinal = arg_value(&args, "--cuda-device")
+                .or_else(|| std::env::var("LLM_CUDA_DEVICE").ok())
+                .and_then(|value| value.parse::<u32>().ok())
+                .unwrap_or(0);
+            gpu_actor::Backend::Cuda { ordinal }
+        }
+        other => {
+            eprintln!("unknown backend {other:?}; choose wgpu or cuda");
+            std::process::exit(2);
+        }
+    };
+    println!("Opening native GPU device using {backend_name} (no backend fallback)...");
+    let gpu = match gpu_actor::spawn(gpu_actor::Persist { data_dir: data_dir.clone(), activity: activity.clone() }, backend) {
         Ok(gpu) => gpu,
         Err(err) => {
             eprintln!("could not open a usable GPU device: {err}");
