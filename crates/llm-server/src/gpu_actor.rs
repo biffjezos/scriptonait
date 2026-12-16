@@ -473,7 +473,7 @@ pub struct SourceSpec {
 /// itself is plain data.
 pub enum SessionOrigin {
     Fresh { config: ModelConfig, seed: u64 },
-    Checkpoint { bytes: Vec<u8>, optimizer_state: Option<Vec<u8>> },
+    Checkpoint { bytes: Vec<u8> },
 }
 
 /// What `POST /session` hands the actor: everything needed to build a
@@ -957,13 +957,21 @@ fn handle(
                 }
                 chunks += 1;
             }
-            let built = match build_session(spec) {
+            let resume_optimizer_state = spec.reuse.as_ref().and_then(|(from, _)| {
+                sessions.get(from).and_then(|session| session.cuda_optimizer_state.clone())
+                    .or_else(|| persist.data_dir.as_ref()
+                        .and_then(|dir| std::fs::read(optimizer_state_path(dir, from)).ok()))
+            });
+            let mut built = match build_session(spec) {
                 Ok(built) => built,
                 Err(err) => {
                     let _ = reply.send(Err(err));
                     return;
                 }
             };
+            if built.cuda_optimizer_state.is_none() {
+                built.cuda_optimizer_state = resume_optimizer_state;
+            }
             let vocab_size = built.config.vocab_size as u32;
             let params = built.config.param_count() as f64;
             let rng = Rng::seed_from_u64(1);
@@ -1413,7 +1421,7 @@ fn build_session(spec: SessionSpec) -> Result<BuiltSession, String> {
             tokens_seen: 0,
             cuda_optimizer_state: None,
         },
-        SessionOrigin::Checkpoint { bytes, optimizer_state } => {
+        SessionOrigin::Checkpoint { bytes } => {
             let checkpoint = Checkpoint::from_bytes(&bytes)?;
             BuiltSession {
                 config: checkpoint.config,
@@ -1421,7 +1429,7 @@ fn build_session(spec: SessionSpec) -> Result<BuiltSession, String> {
                 corpus: Corpus::with_tokenizer(checkpoint.tokenizer),
                 step: checkpoint.step,
                 tokens_seen: checkpoint.tokens_seen,
-                cuda_optimizer_state: optimizer_state,
+                cuda_optimizer_state: None,
             }
         }
     };
