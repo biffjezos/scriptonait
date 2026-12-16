@@ -1,0 +1,25 @@
+# Native CUDA training server image for Vast.ai.
+FROM nvidia/cuda:12.9.1-devel-ubuntu24.04 AS build
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates curl pkg-config && rm -rf /var/lib/apt/lists/*
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+ENV PATH="/root/.cargo/bin:${PATH}"
+WORKDIR /src
+COPY . .
+RUN cargo build --release --manifest-path crates/llm-server/Cargo.toml
+
+# Keep NVRTC in the runtime image; the NVIDIA container toolkit injects libcuda.
+FROM nvidia/cuda:12.9.1-devel-ubuntu24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+ENV PATH="/usr/local/cuda/bin:${PATH}"
+ENV LD_LIBRARY_PATH="/usr/local/cuda/lib64:${LD_LIBRARY_PATH}"
+ENV LLM_SERVER_BACKEND=cuda
+ENV LLM_SERVER_BIND=0.0.0.0
+ENV LLM_SERVER_PORT=8420
+ENV LLM_SERVER_DATA_DIR=/data
+WORKDIR /app
+COPY --from=build /src/crates/llm-server/target/release/llm-server /usr/local/bin/llm-server
+VOLUME ["/data"]
+EXPOSE 8420
+ENTRYPOINT ["/usr/local/bin/llm-server"]
