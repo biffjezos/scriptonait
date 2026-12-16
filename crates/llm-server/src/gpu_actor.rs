@@ -657,6 +657,10 @@ enum Command {
         session_id: SessionId,
         reply: oneshot::Sender<Result<Vec<u8>, String>>,
     },
+    GetOptimizerState {
+        session_id: SessionId,
+        reply: oneshot::Sender<Result<Vec<u8>, String>>,
+    },
     DeleteSession {
         session_id: SessionId,
         reply: oneshot::Sender<Result<(), String>>,
@@ -706,6 +710,9 @@ fn reject_busy(cmd: Command) {
             let _ = reply.send(Err("no run is going on that session".to_string()));
         }
         Command::GetCheckpoint { reply, .. } => {
+            let _ = reply.send(Err(busy));
+        }
+        Command::GetOptimizerState { reply, .. } => {
             let _ = reply.send(Err(busy));
         }
         Command::DeleteSession { reply, .. } => {
@@ -770,6 +777,10 @@ impl GpuActorHandle {
 
     pub async fn get_checkpoint(&self, session_id: SessionId) -> Result<Vec<u8>, String> {
         self.call(|reply| Command::GetCheckpoint { session_id, reply }).await?
+    }
+
+    pub async fn get_optimizer_state(&self, session_id: SessionId) -> Result<Vec<u8>, String> {
+        self.call(|reply| Command::GetOptimizerState { session_id, reply }).await?
     }
 
     pub async fn status(&self, session_id: SessionId) -> Result<SessionStatus, String> {
@@ -1048,6 +1059,13 @@ fn handle(
             // weights and its Adam state. Dropping it means the real run
             // builds a fresh one from the session's untouched weights.
             session.trainer = None;
+            let _ = reply.send(result);
+        }
+
+        Command::GetOptimizerState { session_id, reply } => {
+            let result = sessions.get(&session_id)
+                .and_then(|session| session.cuda_optimizer_state.clone())
+                .ok_or_else(|| format!("no CUDA optimizer state for session {session_id}"));
             let _ = reply.send(result);
         }
 
