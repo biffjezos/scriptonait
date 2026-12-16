@@ -1,0 +1,137 @@
+//! CUDA implementation of the canonical decoder forward pass.
+//!
+//! This is the first model-level orchestration layer over `llm-cuda`.
+//! It deliberately rejects PLE for now, matching the existing WebGPU
+//! trainer's supported model surface. Training caches/backward are added
+//! separately; this type is a deterministic forward path and parity seam.
+
+use cudarc::driver::CudaSlice;
+use llm_core::{config::{LayerLayout, ModelConfig}, model::ModelWeights};
+use llm_cuda::CudaLlmDevice;
+
+use crate::ParameterLayout;
+
+const RMS_EPSILON: f32 = 1e-6;
+
+pub struct CudaLlmModel {
+    config: ModelConfig,
+    parameters: Vec<CudaSlice<f32>>,
+}
+
+impl CudaLlmModel {
+    pub fn new(
+        device: &CudaLlmDevice,
+        config: ModelConfig,
+        weights: &ModelWeights,
+    ) -> Result<Self, String> {
+        let layout = ParameterLayout::for_config(&config)?;
+        layout.validate_weights(weights)?;
+        let flat = layout.flatten(weights)?;
+        let mut parameters = Vec::with_capacity(layout.tensors().len());
+        let mut offset = 0usize;
+        for tensor in layout.tensors() {
+            let end = offset.checked_add(tensor.elements)
+                .ok_or_else(|| "parameter offset overflows usize".to_string())?;
+            parameters.push(device.upload_f32(&flat[offset..end]).map_err(|e| e.to_string())?);
+            offset = end;
+        }
+        if offset != flat.len() {
+            return Err("parameter layout did not consume the full model".into());
+        }
+        Ok(Self { config, parameters })
+    }
+
+    pub fn config(&self) -> &ModelConfig {
+        &self.config
+    }
+
+    /// Run one complete sequence through the model and return row-major
+    /// logits `[tokens, vocab]`. Positions start at zero, matching
+    /// `llm_core::model::forward`.
+    pub fn forward(&self, device: &CudaLlmDevice, tokens: &[u32]) -> Result<Vec<f32>, String> {
+        let c = &self.config;
+        if tokens.is_empty() || tokens.len() > c.context_len {
+            return Err(format!("sequence length {} is outside 1..={}", tokens.len(), c.context_len));
+        }
+        if let Some((position, token)) = tokens.iter().enumerate().find(|(_, id)| **id as usize >= c.vocab_size()) {
+            return Err(format!("token id {token} at position {position} is outside vocabulary size {}", c.vocab_size()));
+        }
+
+        let t = tokens.len();
+        let h = c.hidden_dim;
+        let kv = c.kv_dim();
+        let ffn = c.ffn_dim();
+        let vocab = c.vocab_size();
+        let heads = c.num_heads;
+        let kv_heads = c.num_kv_heads;
+        let head_dim = c.head_dim();
+        let band = t.min(c.effective_window());
+        let ids = device.runtime_upload_ids(tokens)?;
+        let mut hidden = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+        let mut normed = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+        let mut inv_rms = device.allocate_f32(t).map_err(|e| e.to_string())?;
+        let mut q = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+        let mut k = device.allocate_f32(t * kv).map_err(|e| e.to_string())?;
+        let mut v = device.allocate_f32(t * kv).map_err(|e| e.to_string())?;
+        let mut concat = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+        let mut probs = device.allocate_f32(heads * t * band).map_err(|e| e.to_string())?;
+        let mut tmp = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+        let mut gate = device.allocate_f32(t * ffn).map_err(|e| e.to_string())?;
+        let mut up = device.allocate_f32(t * ffn).map_err(|e| e.to_string())?;
+        let mut act = device.allocate_f32(t * ffn).map_err(|e| e.to_string())?;
+        let mut logits = device.allocate_f32(t * vocab).map_err(|e| e.to_string())?;
+
+        device.embedding_gather(&self.parameters[0], &ids, &mut hidden, t, vocab, h)
+            .map_err(|e| e.to_string())?;
+
+        let layout = c.layer_layout(None);
+        for depth in 0..layout.depth() {
+            let group = layout.group(depth);
+            let base = 1 + group * 9;
+            let layer = &self.parameters[base..base + 9];
+
+            device.rmsnorm_forward(&hidden, &layer[0], &mut normed, &mut inv_rms, t, h, RMS_EPSILON)
+                .map_err(|e| e.to_string())?;
+            device.linear_forward(&normed, &layer[1], &mut q, t, h, h).map_err(|e| e.to_string())?;
+            device.linear_forward(&normed, &layer[2], &mut k, t, h, kv).map_err(|e| e.to_string())?;
+            device.linear_forward(&normed, &layer[3], &mut v, t, h, kv).map_err(|e| e.to_string())?;
+            device.rope(&mut q, t, heads, head_dim, 0, c.rope_theta, false).map_err(|e| e.to_string())?;
+            device.rope(&mut k, t, kv_heads, head_dim, 0, c.rope_theta, false).map_err(|e| e.to_string())?;
+            device.attention_forward(&q, &k, &v, &mut concat, &mut probs, t, heads, kv_heads, head_dim, band)
+                .map_err(|e| e.to_string())?;
+            device.linear_forward(&concat, &layer[4], &mut tmp, t, h, h).map_err(|e| e.to_string())?;
+            device.add_inplace(&mut hidden, &tmp, t * h).map_err(|e| e.to_string())?;
+
+            device.rmsnorm_forward(&hidden, &layer[5], &mut normed, &mut inv_rms, t, h, RMS_EPSILON)
+                .map_err(|e| e.to_string())?;
+            device.linear_forward(&normed, &layer[6], &mut gate, t, h, ffn).map_err(|e| e.to_string())?;
+            device.linear_forward(&normed, &layer[7], &mut up, t, h, ffn).map_err(|e| e.to_string())?;
+            device.swiglu_forward(&gate, &up, &mut act, t * ffn).map_err(|e| e.to_string())?;
+            device.linear_forward(&act, &layer[8], &mut tmp, t, ffn, h).map_err(|e| e.to_string())?;
+            device.add_inplace(&mut hidden, &tmp, t * h).map_err(|e| e.to_string())?;
+        }
+
+        let final_gain_index = 1 + c.unique_layer_count() * 9;
+        let mut final_normed = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+        device.rmsnorm_forward(
+            &hidden, &self.parameters[final_gain_index], &mut final_normed, &mut inv_rms,
+            t, h, RMS_EPSILON,
+        ).map_err(|e| e.to_string())?;
+        // Weight tying: the same embedding tensor is the output projection.
+        device.linear_forward(&final_normed, &self.parameters[0], &mut logits, t, h, vocab)
+            .map_err(|e| e.to_string())?;
+        device.download_f32(&logits).map_err(|e| e.to_string())
+    }
+
+    /// The depth mapping used by the forward pass. Exposed for the
+    /// forthcoming backward cache so forward/backward share one layout.
+    pub fn layer_layout(&self) -> LayerLayout {
+        self.config.layer_layout(None)
+    }
+}
+
+// Kept private to this module's model API: token IDs are uploaded through
+// the same CUDA stream/runtime as the floating-point tensors.
+trait UploadTokenIds {
+    fn runtime_upload_ids(&self, tokens: &[u32]) -> Result<CudaSlice<u32>, llm_core::config::ConfigError>;
+}
