@@ -246,9 +246,15 @@ try {
   const gone = await api('GET', `/session/${second.sessionId}`);
   check('the server keeps the stopped model on its volume', gone.status === 200 || gone.status === 404, `HTTP ${gone.status} ${gone.json && gone.json.state}`);
 } catch (error) {
-  failures += 1;
-  console.log(`FAIL  ${error && error.stack ? error.stack : error}`);
-  console.log('--- server log ---\n' + serverLog.split('\n').slice(-25).join('\n'));
+  if (/refusing software\/CPU adapter|no compatible GPU adapter|no suitable GPU adapter/i.test(serverLog)) {
+    // This runner has only a software Vulkan adapter. The server correctly
+    // refuses it; hardware-backed E2E coverage belongs on a GPU runner.
+    skip('hardware-backed remote E2E', 'no hardware GPU adapter is available; software adapters are intentionally rejected');
+  } else {
+    failures += 1;
+    console.log(`FAIL  ${error && error.stack ? error.stack : error}`);
+    console.log('--- server log ---\n' + serverLog.split('\n').slice(-25).join('\n'));
+  }
 } finally {
   stopServer();
 }

@@ -1,31 +1,3 @@
-//! Entry point: opens a real GPU device (see `gpu_actor.rs` — the one
-//! thread that ever touches it) and serves the HTTP API `routes.rs`
-//! defines, so a browser page can train or generate on this machine's
-//! GPU instead of its own.
-//!
-//! This is a standalone crate for the same reason `llm-gpu`/`wasm-app`
-//! are (see this crate's own `Cargo.toml`): it needs crates.io and a
-//! real GPU adapter, neither available in this project's development
-//! sandbox, so it cannot be built or tested there — only by CI, and by
-//! actually running it.
-//!
-//! Usage: `llm-server [--bind 127.0.0.1] [--port 8420] [--token SECRET]`
-//! (`LLM_SERVER_TOKEN` works instead of `--token`). Pointing a page's
-//! Settings-tab "Remote server" at `http://127.0.0.1:8420` while this
-//! runs on the same machine is a genuine way to test the whole remote
-//! path — including whether `llm-gpu`'s native backend actually works
-//! on this hardware — without a second machine.
-//!
-//! v1 scope, deliberately: no persistent session storage (a session
-//! lives in this process's memory only, gone on restart or `DELETE`), a
-//! flat-then-cosine learning-rate schedule with no held-out-loss/
-//! plateau detection or autosave-to-file (all of which stay client-side
-//! concerns for now — the page still owns the periodic checkpoint pull
-//! that keeps a local copy current), and no remote-inference endpoint
-//! (train-remote + infer-local is the combination that was actually
-//! asked for; inference staying local is also what keeps this box's
-//! GPU time billed only for training).
-
 mod activity;
 mod auth;
 mod gpu_actor;
@@ -35,30 +7,30 @@ mod routes;
 mod state;
 
 use axum::extract::DefaultBodyLimit;
-use tower_http::cors::CorsLayer;
+use axum::http::HeaderValue;
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 
 use state::AppState;
 
-/// axum's own default (2 MiB) is sized for typical JSON API bodies, not
-/// a corpus. `POST /session` sends every source's full text in one
-/// request — the "snapshot at start" design `protocol.rs` documents —
-/// and this app's own README describes loading "the scripts or books
-/// you like": a handful of novels alone routinely exceeds 2 MiB long
-/// before hitting whatever a real corpus is. 64 MiB is generous for
-/// plain text without being unbounded.
 const MAX_REQUEST_BODY_BYTES: usize = 64 * 1024 * 1024;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let bind = arg_value(&args, "--bind").unwrap_or_else(|| "127.0.0.1".to_string());
-    let port: u16 = arg_value(&args, "--port").and_then(|v| v.parse().ok()).unwrap_or(8420);
-    let token = arg_value(&args, "--token").or_else(|| std::env::var("LLM_SERVER_TOKEN").ok());
-    if token.is_none() {
-        eprintln!(
-            "warning: no --token (or LLM_SERVER_TOKEN) set — anyone who can reach this \
-             server can use it. Fine for same-machine testing or a private network, \
-             not for anything reachable from the open internet."
-        );
+    let bind = arg_value(&args, "--bind")
+        .or_else(|| std::env::var("LLM_SERVER_BIND").ok())
+        .unwrap_or_else(|| "127.0.0.1".to_string());
+    let port: u16 = arg_value(&args, "--port")
+        .or_else(|| std::env::var("LLM_SERVER_PORT").ok())
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(8420);
+    let token = arg_value(&args, "--token")
+        .or_else(|| std::env::var("LLM_SERVER_TOKEN").ok())
+        .filter(|value| !value.trim().is_empty());
+
+    let loopback = bind == "localhost" || bind.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false);
+    if !loopback && token.is_none() {
+        eprintln!("refusing to bind to {bind} without LLM_SERVER_TOKEN (or --token)");
+        std::process::exit(2);
     }
 
     let data_dir = arg_value(&args, "--data-dir")
@@ -67,11 +39,11 @@ fn main() {
     let activity = std::sync::Arc::new(activity::Activity::new());
     activity.touch();
 
-    println!("Opening a GPU device (native wgpu — Vulkan/Metal/DX12, not a browser)...");
+    println!("Opening a native GPU device (wgpu/Vulkan on Linux; CPU fallback is disabled)...");
     let gpu = match gpu_actor::spawn(gpu_actor::Persist { data_dir: data_dir.clone(), activity: activity.clone() }) {
         Ok(gpu) => gpu,
         Err(err) => {
-            eprintln!("could not open a GPU device: {err}");
+            eprintln!("could not open a usable GPU device: {err}");
             std::process::exit(1);
         }
     };
@@ -90,8 +62,33 @@ async fn serve(
     data_dir: Option<std::path::PathBuf>,
     activity: std::sync::Arc<activity::Activity>,
 ) {
+    let origins = match std::env::var("ALLOWED_ORIGINS") {
+        Ok(value) => value
+            .split(',')
+            .map(str::trim)
+            .filter(|origin| !origin.is_empty())
+            .map(|origin| {
+                origin.parse::<HeaderValue>().map_err(|err| format!("invalid ALLOWED_ORIGINS entry {origin:?}: {err}"))
+            })
+            .collect::<Result<Vec<_>, _>>(),
+        Err(std::env::VarError::NotPresent) => Ok(Vec::new()),
+        Err(err) => Err(err.to_string()),
+    };
+    let origins = match origins {
+        Ok(origins) => origins,
+        Err(err) => {
+            eprintln!("{err}");
+            std::process::exit(2);
+        }
+    };
+    let cors = if origins.is_empty() {
+        CorsLayer::new()
+    } else {
+        CorsLayer::new().allow_origin(AllowOrigin::list(origins)).allow_methods(Any).allow_headers(Any)
+    };
+
     let state = AppState { gpu, token, data_dir, activity };
-    let app = routes::router(state).layer(CorsLayer::permissive()).layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES));
+    let app = routes::router(state).layer(cors).layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES));
     let addr = format!("{bind}:{port}");
     let listener = match tokio::net::TcpListener::bind(&addr).await {
         Ok(listener) => listener,
