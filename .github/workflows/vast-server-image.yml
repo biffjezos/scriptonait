@@ -51,12 +51,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The hosted runner may contain stale Docker Hub credentials. BuildKit is
-      # public, so clear those credentials and pull it anonymously.
-      - name: Clear stale Docker Hub credentials
-        run: docker logout docker.io || true
-
+      # Use the runner's built-in Docker builder. The docker-container driver
+      # tries to pull moby/buildkit from Docker Hub and fails on runner auth.
       - uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker
 
       # Only a push to dev may authenticate and publish to GHCR.
       - name: Log in to GitHub Container Registry
@@ -87,5 +86,3 @@ jobs:
           push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
