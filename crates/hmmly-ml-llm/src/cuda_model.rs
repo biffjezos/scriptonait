@@ -111,7 +111,7 @@ impl CudaLlmModel {
         device.embedding_gather(&self.parameters[0], &ids, &mut hidden, t, vocab, h)
             .map_err(|e| e.to_string())?;
 
-        let layout = c.layer_layout(core_loops);
+        let layout = c.layer_layout(None);
         for depth in 0..layout.depth() {
             let group = layout.group(depth);
             let base = 1 + group * 9;
@@ -182,7 +182,7 @@ impl CudaLlmModel {
         device.embedding_gather(&self.parameters[0], &ids, &mut hidden, t, vocab, h)
             .map_err(|e| e.to_string())?;
 
-        let layout = c.layer_layout(None);
+        let layout = c.layer_layout(core_loops);
         for depth in 0..layout.depth() {
             let group = layout.group(depth);
             let base = 1 + group * 9;
