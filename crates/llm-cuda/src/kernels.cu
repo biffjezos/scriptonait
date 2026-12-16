@@ -87,7 +87,7 @@ extern "C" __global__ void llm_linear_backward_weights(
     for (int row = 0; row < rows; ++row) {
         sum += grad_output[row * output_size + out] * input[row * input_size + in];
     }
-    grad_weights[index] = sum;
+    grad_weights[index] += sum;
 }
 
 // dX[row, in] = sum_out dY[row, out] * W[out, in].
