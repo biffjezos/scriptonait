@@ -3357,6 +3357,7 @@ $('train-btn').addEventListener('click', async () => {
           num_kv_heads: Number($('cfg-kv-heads').value),
           context_len: Number($('cfg-context').value),
           local_window: Number($('cfg-window').value),
+          rope_theta: Number($('cfg-rope-theta').value) || 10000,
           seed: Math.floor(Math.random() * 1e9),
           ...(sharing.layerSharing === 'grouped' ? { unique_layers: sharing.uniqueLayers } : {}),
         };
