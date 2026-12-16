@@ -31,6 +31,7 @@ pub(crate) struct LayerForwardCache {
 }
 
 pub(crate) struct ForwardCache {
+    pub(crate) layout: LayerLayout,
     pub(crate) ids: CudaSlice<u32>,
     pub(crate) h_final: CudaSlice<f32>,
     pub(crate) final_normed: CudaSlice<f32>,
@@ -110,7 +111,7 @@ impl CudaLlmModel {
         device.embedding_gather(&self.parameters[0], &ids, &mut hidden, t, vocab, h)
             .map_err(|e| e.to_string())?;
 
-        let layout = c.layer_layout(None);
+        let layout = c.layer_layout(core_loops);
         for depth in 0..layout.depth() {
             let group = layout.group(depth);
             let base = 1 + group * 9;
@@ -153,6 +154,7 @@ impl CudaLlmModel {
         &self,
         device: &CudaLlmDevice,
         tokens: &[u32],
+        core_loops: Option<usize>,
     ) -> Result<ForwardCache, String> {
         let c = &self.config;
         if tokens.is_empty() || tokens.len() > c.context_len {
@@ -241,7 +243,7 @@ impl CudaLlmModel {
         device.linear_forward(&final_normed, &self.parameters[0], &mut logits, t, h, vocab)
             .map_err(|e| e.to_string())?;
 
-        Ok(ForwardCache { ids, h_final, final_normed, final_inv_rms, logits, layers })
+        Ok(ForwardCache { layout, ids, h_final, final_normed, final_inv_rms, logits, layers })
     }
 
     /// The depth mapping used by the forward pass. Exposed for the
