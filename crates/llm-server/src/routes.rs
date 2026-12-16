@@ -171,9 +171,7 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
                     core_loop_max: cfg.core_loop_max.unwrap_or(1),
                 },
                 Some("grouped") => {
-                    LayerSharing::UniformGroups {
-                        unique_layers: cfg.unique_layers.unwrap_or(cfg.num_layers),
-                    }
+                    LayerSharing::UniformGroups { unique_layers: cfg.unique_layers.unwrap_or(cfg.num_layers) }
                 }
                 _ => match cfg.unique_layers {
                     Some(unique_layers) if unique_layers != cfg.num_layers => {
