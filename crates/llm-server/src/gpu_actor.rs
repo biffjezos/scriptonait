@@ -1317,22 +1317,16 @@ fn run_training(
     // still sitting on the device.
     pull_weights(ctx, session);
     pull_optimizer_state(ctx, session);
-    if let Some(dir) = &persist.data_dir {
-        if let Err(err) = persist_optimizer_state(dir, &session_id, session) {
-            eprintln!("session {session_id}: could not persist CUDA optimizer state: {err}");
-        }
-    }
     unload_corpus(session, persist);
 
-    // A run stopped for silence is saved to the volume and dropped from
-    // memory; the page fetches the snapshot when it comes back.
+    // Persist weights and CUDA Adam moments together at the end of every
+    // run. This leaves a resumable server-side snapshot even if the
+    // process is restarted before the idle timeout fires.
     let mut saved = false;
-    if idle {
-        if let Some(dir) = &persist.data_dir {
-            match save_snapshot(dir, &session_id, session) {
-                Ok(()) => saved = true,
-                Err(err) => eprintln!("session {session_id} stopped for silence but could not be saved: {err}"),
-            }
+    if let Some(dir) = &persist.data_dir {
+        match save_snapshot(dir, &session_id, session) {
+            Ok(()) => saved = true,
+            Err(err) => eprintln!("session {session_id} ended but could not be saved: {err}"),
         }
     }
 
@@ -1347,7 +1341,7 @@ fn run_training(
         }
         let _ = event_tx.send(closing);
     }
-    if saved {
+    if saved && idle {
         println!("session {session_id} stopped for silence: saved a snapshot and freed its memory");
         sessions.remove(&session_id);
         events.lock().unwrap().remove(&session_id);
