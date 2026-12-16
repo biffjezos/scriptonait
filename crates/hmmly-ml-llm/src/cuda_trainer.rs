@@ -147,6 +147,9 @@ impl CudaLlmTrainer {
             return Err(format!("batch length must be a multiple of context length {context}"));
         }
         let rows = if inputs.len() <= context { inputs.len() } else { context };
+        if rows < 2 {
+            return Err("training sequences must contain at least two tokens".into());
+        }
         if !inputs.len().is_multiple_of(rows) {
             return Err("batch cannot be split into equal sequences".into());
         }
