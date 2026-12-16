@@ -13,9 +13,35 @@ use crate::ParameterLayout;
 
 const RMS_EPSILON: f32 = 1e-6;
 
+
+pub(crate) struct LayerForwardCache {
+    pub(crate) h_in: CudaSlice<f32>,
+    pub(crate) normed1: CudaSlice<f32>,
+    pub(crate) inv_rms1: CudaSlice<f32>,
+    pub(crate) q: CudaSlice<f32>,
+    pub(crate) k: CudaSlice<f32>,
+    pub(crate) v: CudaSlice<f32>,
+    pub(crate) probs: CudaSlice<f32>,
+    pub(crate) concat: CudaSlice<f32>,
+    pub(crate) h_after_attn: CudaSlice<f32>,
+    pub(crate) normed2: CudaSlice<f32>,
+    pub(crate) inv_rms2: CudaSlice<f32>,
+    pub(crate) gate: CudaSlice<f32>,
+    pub(crate) up: CudaSlice<f32>,
+}
+
+pub(crate) struct ForwardCache {
+    pub(crate) ids: CudaSlice<u32>,
+    pub(crate) h_final: CudaSlice<f32>,
+    pub(crate) final_normed: CudaSlice<f32>,
+    pub(crate) final_inv_rms: CudaSlice<f32>,
+    pub(crate) logits: CudaSlice<f32>,
+    pub(crate) layers: Vec<LayerForwardCache>,
+}
+
 pub struct CudaLlmModel {
     config: ModelConfig,
-    parameters: Vec<CudaSlice<f32>>,
+    pub(crate) parameters: Vec<CudaSlice<f32>>,
 }
 
 impl CudaLlmModel {
@@ -121,6 +147,101 @@ impl CudaLlmModel {
         device.linear_forward(&final_normed, &self.parameters[0], &mut logits, t, h, vocab)
             .map_err(|e| e.to_string())?;
         device.download_f32(&logits).map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn forward_cached(
+        &self,
+        device: &CudaLlmDevice,
+        tokens: &[u32],
+    ) -> Result<ForwardCache, String> {
+        let c = &self.config;
+        if tokens.is_empty() || tokens.len() > c.context_len {
+            return Err(format!("sequence length {} is outside 1..={}", tokens.len(), c.context_len));
+        }
+        if let Some((position, token)) = tokens.iter().enumerate().find(|(_, id)| **id as usize >= c.vocab_size()) {
+            return Err(format!("token id {token} at position {position} is outside vocabulary size {}", c.vocab_size()));
+        }
+
+        let t = tokens.len();
+        let h = c.hidden_dim;
+        let kv = c.kv_dim();
+        let ffn = c.ffn_dim();
+        let vocab = c.vocab_size();
+        let heads = c.num_heads;
+        let kv_heads = c.num_kv_heads;
+        let head_dim = c.head_dim();
+        let band = t.min(c.effective_window());
+        let ids = device.upload_u32(tokens).map_err(|e| e.to_string())?;
+        let mut hidden = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+        let mut tmp = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+        let mut act = device.allocate_f32(t * ffn).map_err(|e| e.to_string())?;
+        let mut layers = Vec::with_capacity(c.num_layers);
+
+        device.embedding_gather(&self.parameters[0], &ids, &mut hidden, t, vocab, h)
+            .map_err(|e| e.to_string())?;
+
+        let layout = c.layer_layout(None);
+        for depth in 0..layout.depth() {
+            let group = layout.group(depth);
+            let base = 1 + group * 9;
+            let layer = &self.parameters[base..base + 9];
+
+            let mut h_in = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+            device.copy_f32(&hidden, &mut h_in, t * h).map_err(|e| e.to_string())?;
+            let mut normed1 = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+            let mut inv_rms1 = device.allocate_f32(t).map_err(|e| e.to_string())?;
+            let mut q = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+            let mut k = device.allocate_f32(t * kv).map_err(|e| e.to_string())?;
+            let mut v = device.allocate_f32(t * kv).map_err(|e| e.to_string())?;
+            let mut concat = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+            let mut probs = device.allocate_f32(heads * t * band).map_err(|e| e.to_string())?;
+            let mut h_after_attn = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+            let mut normed2 = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+            let mut inv_rms2 = device.allocate_f32(t).map_err(|e| e.to_string())?;
+            let mut gate = device.allocate_f32(t * ffn).map_err(|e| e.to_string())?;
+            let mut up = device.allocate_f32(t * ffn).map_err(|e| e.to_string())?;
+
+            device.rmsnorm_forward(&hidden, &layer[0], &mut normed1, &mut inv_rms1, t, h, RMS_EPSILON)
+                .map_err(|e| e.to_string())?;
+            device.linear_forward(&normed1, &layer[1], &mut q, t, h, h).map_err(|e| e.to_string())?;
+            device.linear_forward(&normed1, &layer[2], &mut k, t, h, kv).map_err(|e| e.to_string())?;
+            device.linear_forward(&normed1, &layer[3], &mut v, t, h, kv).map_err(|e| e.to_string())?;
+            device.rope(&mut q, t, heads, head_dim, 0, c.rope_theta, false).map_err(|e| e.to_string())?;
+            device.rope(&mut k, t, kv_heads, head_dim, 0, c.rope_theta, false).map_err(|e| e.to_string())?;
+            device.attention_forward(&q, &k, &v, &mut concat, &mut probs, t, heads, kv_heads, head_dim, band)
+                .map_err(|e| e.to_string())?;
+            device.linear_forward(&concat, &layer[4], &mut tmp, t, h, h).map_err(|e| e.to_string())?;
+            device.add_inplace(&mut hidden, &tmp, t * h).map_err(|e| e.to_string())?;
+            device.copy_f32(&hidden, &mut h_after_attn, t * h).map_err(|e| e.to_string())?;
+
+            device.rmsnorm_forward(&hidden, &layer[5], &mut normed2, &mut inv_rms2, t, h, RMS_EPSILON)
+                .map_err(|e| e.to_string())?;
+            device.linear_forward(&normed2, &layer[6], &mut gate, t, h, ffn).map_err(|e| e.to_string())?;
+            device.linear_forward(&normed2, &layer[7], &mut up, t, h, ffn).map_err(|e| e.to_string())?;
+            device.swiglu_forward(&gate, &up, &mut act, t * ffn).map_err(|e| e.to_string())?;
+            device.linear_forward(&act, &layer[8], &mut tmp, t, ffn, h).map_err(|e| e.to_string())?;
+            device.add_inplace(&mut hidden, &tmp, t * h).map_err(|e| e.to_string())?;
+
+            layers.push(LayerForwardCache {
+                h_in, normed1, inv_rms1, q, k, v, probs, concat,
+                h_after_attn, normed2, inv_rms2, gate, up,
+            });
+        }
+
+        let mut h_final = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+        device.copy_f32(&hidden, &mut h_final, t * h).map_err(|e| e.to_string())?;
+        let final_gain_index = 1 + c.unique_layer_count() * 9;
+        let mut final_normed = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
+        let mut final_inv_rms = device.allocate_f32(t).map_err(|e| e.to_string())?;
+        device.rmsnorm_forward(
+            &hidden, &self.parameters[final_gain_index], &mut final_normed, &mut final_inv_rms,
+            t, h, RMS_EPSILON,
+        ).map_err(|e| e.to_string())?;
+        let mut logits = device.allocate_f32(t * vocab).map_err(|e| e.to_string())?;
+        device.linear_forward(&final_normed, &self.parameters[0], &mut logits, t, h, vocab)
+            .map_err(|e| e.to_string())?;
+
+        Ok(ForwardCache { ids, h_final, final_normed, final_inv_rms, logits, layers })
     }
 
     /// The depth mapping used by the forward pass. Exposed for the
