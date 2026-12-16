@@ -182,6 +182,7 @@ impl CudaLlmDevice {
         first_moment: &mut CudaSlice<f32>,
         second_moment: &mut CudaSlice<f32>,
         count: usize,
+        gradient_scale: f32,
         learning_rate: f32,
         beta1: f32,
         beta2: f32,
@@ -195,7 +196,7 @@ impl CudaLlmDevice {
         self.check_count(count, first_moment.len())?;
         self.check_count(count, second_moment.len())?;
         if count == 0 { return Ok(()); }
-        if ![learning_rate, beta1, beta2, epsilon, weight_decay, bias_correction1, bias_correction2]
+        if ![gradient_scale, learning_rate, beta1, beta2, epsilon, weight_decay, bias_correction1, bias_correction2]
             .iter().all(|value| value.is_finite())
             || learning_rate < 0.0 || !(0.0..1.0).contains(&beta1)
             || !(0.0..1.0).contains(&beta2) || epsilon <= 0.0
@@ -211,6 +212,7 @@ impl CudaLlmDevice {
         builder.arg(first_moment);
         builder.arg(second_moment);
         builder.arg(&count_i);
+        builder.arg(&gradient_scale);
         builder.arg(&learning_rate);
         builder.arg(&beta1);
         builder.arg(&beta2);
