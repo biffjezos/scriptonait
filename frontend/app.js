@@ -172,13 +172,17 @@ const REMOTE_AUTO_LR_TRAINED = 5e-5;
 /// own caller has already ensured a local model exists (Train creates
 /// one first if there wasn't one), carrying the already-learned
 /// vocabulary the remote session has to match.
-async function startRemoteTraining(settings, { learnVocabulary = false, modelConfig = null } = {}) {
+async function startRemoteTraining(settings, {
+  learnVocabulary = false, modelConfig = null, resumeRemoteOnly = false,
+} = {}) {
   // A new remote model is described by a small manifest. Its weights and
   // training buffers are constructed on the server, never in this tab.
   let checkpointBase64;
   let peakLearningRate = settings.peakLearningRate;
   if (modelConfig) {
     if (settings.autoLearningRate) peakLearningRate = REMOTE_AUTO_LR_FROM_SCRATCH;
+  } else if (resumeRemoteOnly) {
+    if (settings.autoLearningRate) peakLearningRate = REMOTE_AUTO_LR_TRAINED;
   } else {
     // Existing local models still travel as checkpoints, preserving their
     // learned vocabulary and weights exactly.
@@ -201,7 +205,8 @@ async function startRemoteTraining(settings, { learnVocabulary = false, modelCon
     reuseFrom: (remoteConfig && remoteConfig.lastSessionId) || null,
     checkpointBase64,
     config: modelConfig,
-    remoteOnly: Boolean(modelConfig),
+    remoteOnly: Boolean(modelConfig || resumeRemoteOnly),
+    resumeRemoteOnly,
     sources: remoteSourcesPayload(await serverLibrary()),
     batchSize: settings.batchSizeTyped ? settings.batchSize : 0,
     learnVocabulary,
@@ -3210,7 +3215,9 @@ $('remote-idle-timeout').addEventListener('change', async () => {
   await db.putRemoteServerConfig({ idleTimeoutMinutes: remoteIdleTimeoutSeconds() / 60 });
 });
 
-onStream('remote-session', ({ sessionId, url, lastSessionId, remoteOnly }) => {
+onStream('remote-session', ({
+  sessionId, url, lastSessionId, remoteOnly, remoteModelConfig, remoteModelCreated,
+}) => {
   if (sessionId) {
     lastRemoteSampleStep = 0;
     lastRemoteMeasureStep = 0;
@@ -3221,6 +3228,8 @@ onStream('remote-session', ({ sessionId, url, lastSessionId, remoteOnly }) => {
   const change = sessionId
     ? { sessionId, sessionUrl: url, remoteOnly: Boolean(remoteOnly) }
     : { sessionId: null, remoteOnly: Boolean(remoteOnly), ...(lastSessionId ? { lastSessionId } : {}) };
+  if (remoteModelConfig) change.remoteModelConfig = remoteModelConfig;
+  if (remoteModelCreated) change.remoteModelCreated = remoteModelCreated;
   db.putRemoteServerConfig(change).catch(() => {});
 });
 
@@ -3264,6 +3273,31 @@ $('inference-device').addEventListener('change', async (event) => {
   });
 });
 
+/// A lightweight UI descriptor for a model whose weights stay on the
+/// remote server. It is enough to show the architecture and continue
+/// remote training, but it deliberately cannot enable local generation.
+function remoteModelInfo(config, created) {
+  const grouped = Number(config.unique_layers) > 0 && Number(config.unique_layers) !== Number(config.num_layers);
+  return {
+    layers: config.num_layers,
+    layerSharing: grouped ? 'grouped' : 'off',
+    uniqueLayers: config.unique_layers || config.num_layers,
+    hidden: config.hidden_dim,
+    heads: config.num_heads,
+    kvHeads: config.num_kv_heads,
+    contextLen: config.context_len,
+    window: config.local_window,
+    ropeTheta: config.rope_theta || 10000,
+    vocabSize: created.vocab_size,
+    params: created.params,
+    step: 0,
+    pretrained: false,
+    device: 'remote GPU',
+    usingGpu: true,
+    remoteOnly: true,
+  };
+}
+
 /// The page was closed or reloaded while a remote run was going. The
 /// server's last snapshot comes down first (so the local model is current
 /// before anything else), then, if the run is still going, the page
@@ -3272,11 +3306,16 @@ async function reattachRemoteRun() {
   await trainCall('update-training-settings', readTrainingSettings());
   $('train-stats').textContent = 'Looking for a run on the remote server…';
   const config = await db.getRemoteServerConfig();
+  if (!model && config && config.remoteOnly && config.remoteModelConfig && config.remoteModelCreated) {
+    renderModel(remoteModelInfo(config.remoteModelConfig, config.remoteModelCreated));
+  }
   const knownSessionId = config && config.sessionId && config.sessionUrl === config.url ? config.sessionId : null;
   const result = await trainCall('recover', {
     knownSessionId,
     localStep: (model && model.step) || 0,
     remoteOnly: Boolean(config && config.remoteOnly),
+    remoteModelConfig: config && config.remoteModelConfig,
+    remoteModelCreated: config && config.remoteModelCreated,
   });
   if (result.state === 'training') {
     training = true;
@@ -3421,28 +3460,12 @@ $('train-btn').addEventListener('click', async () => {
       const remoteStart = await startRemoteTraining(remoteSettings, {
         learnVocabulary: learnRemoteVocabulary,
         modelConfig: remoteModelConfig,
+        resumeRemoteOnly: Boolean(model && model.remoteOnly),
       });
       const remotePeakLr = remoteStart.peakLearningRate;
       if (remoteModelConfig && remoteStart.created) {
         const sharing = currentLayerSharingFields();
-        renderModel({
-          layers: remoteModelConfig.num_layers,
-          layerSharing: sharing.layerSharing === 'grouped' ? 'grouped' : 'off',
-          uniqueLayers: sharing.uniqueLayers || remoteModelConfig.num_layers,
-          hidden: remoteModelConfig.hidden_dim,
-          heads: remoteModelConfig.num_heads,
-          kvHeads: remoteModelConfig.num_kv_heads,
-          contextLen: remoteModelConfig.context_len,
-          window: remoteModelConfig.local_window,
-          ropeTheta: Number($('cfg-rope-theta').value) || 10000,
-          vocabSize: remoteStart.created.vocab_size,
-          params: remoteStart.created.params,
-          step: 0,
-          pretrained: false,
-          device: 'remote GPU',
-          usingGpu: true,
-          remoteOnly: true,
-        });
+        renderModel(remoteModelInfo(remoteModelConfig, remoteStart.created));
       }
       runningRemotely = true;
       await call('remote-run-start', {
