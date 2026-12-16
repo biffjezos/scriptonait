@@ -15,6 +15,15 @@ extern "C" __global__ void llm_add_inplace(
     if (index < count) destination[index] += source[index];
 }
 
+extern "C" __global__ void llm_copy(
+    const float* source,
+    float* destination,
+    int count
+) {
+    int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index < count) destination[index] = source[index];
+}
+
 // Decoupled weight decay AdamW update. Bias correction factors are passed
 // precomputed by the host; all tensor arithmetic remains on the GPU.
 extern "C" __global__ void llm_adamw(

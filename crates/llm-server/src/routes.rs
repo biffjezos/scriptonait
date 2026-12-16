@@ -44,6 +44,7 @@ pub fn router(state: AppState) -> Router {
         .route("/session/:id/train/settings", post(update_train_settings))
         .route("/session/:id/train/events", get(train_events))
         .route("/session/:id/checkpoint", get(get_checkpoint))
+        .route("/session/:id/optimizer", get(get_optimizer_state))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), touch))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), auth::require_token));
 
@@ -216,6 +217,7 @@ async fn delete_session(
 ) -> Response {
     if let Some(dir) = state.data_dir.as_ref().filter(|_| valid_id(&id)) {
         let _ = std::fs::remove_file(gpu_actor::snapshot_path(dir, &id));
+        let _ = std::fs::remove_file(gpu_actor::optimizer_state_path(dir, &id));
         // `keep_corpus`: the page may start its next run from this text.
         if query.get("keep_corpus").map(String::as_str) != Some("true") {
             let _ = std::fs::remove_dir_all(gpu_actor::sources_path(dir, &id));
@@ -402,5 +404,27 @@ async fn get_checkpoint(State(state): State<AppState>, Path(id): Path<String>) -
             (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
         }
         Err(err) => error_response(StatusCode::NOT_FOUND, err),
+    }
+}
+
+async fn get_optimizer_state(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match state.gpu.get_optimizer_state(id.clone()).await {
+        Ok(bytes) => {
+            (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
+        }
+        Err(err) => {
+            let on_disk = state
+                .data_dir
+                .as_ref()
+                .filter(|_| valid_id(&id))
+                .and_then(|dir| std::fs::read(gpu_actor::optimizer_state_path(dir, &id)).ok());
+            match on_disk {
+                Some(bytes) => {
+                    (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "application/octet-stream")], bytes)
+                        .into_response()
+                }
+                None => error_response(StatusCode::NOT_FOUND, err),
+            }
+        }
     }
 }

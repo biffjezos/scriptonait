@@ -10,14 +10,18 @@ WORKDIR /src
 COPY Cargo.toml ./Cargo.toml
 COPY crates/llm-core ./crates/llm-core
 COPY crates/llm-gpu ./crates/llm-gpu
+COPY crates/hmmly-compute ./crates/hmmly-compute
+COPY crates/hmmly-compute-cuda ./crates/hmmly-compute-cuda
+COPY crates/hmmly-ml-core ./crates/hmmly-ml-core
+COPY crates/llm-cuda ./crates/llm-cuda
+COPY crates/hmmly-ml-llm ./crates/hmmly-ml-llm
 COPY crates/llm-server ./crates/llm-server
 
 RUN cargo build --release --manifest-path crates/llm-server/Cargo.toml
 
 # The host supplies the NVIDIA driver through the container runtime.
 ARG VCS_REF=unknown
-# The image supplies the Vulkan loader; wgpu uses Vulkan for native Linux.
-FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04 AS runtime
+FROM nvidia/cuda:12.9.2-devel-ubuntu24.04 AS runtime
 ARG VCS_REF=unknown
 
 # Ubuntu mirrors can briefly publish mismatched package indexes during sync.
@@ -34,14 +38,15 @@ RUN set -eux; \
         fi; \
         sleep "$((attempt * 5))"; \
     done; \
-    apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates libvulkan1; \
+    apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates; \
     rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /src/crates/llm-server/target/release/llm-server /usr/local/bin/llm-server
 
-LABEL org.opencontainers.image.title="Scriptonait GPU server" org.opencontainers.image.description="Native wgpu/Vulkan training and inference server" org.opencontainers.image.revision="${VCS_REF}"
+LABEL org.opencontainers.image.title="Scriptonait GPU server" org.opencontainers.image.description="Native CUDA LLM training server" org.opencontainers.image.revision="${VCS_REF}"
 
-ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
+ENV LLM_SERVER_BACKEND=cuda
 ENV LLM_SERVER_BIND=0.0.0.0
 ENV LLM_SERVER_PORT=8420
 ENV LLM_SERVER_DATA_DIR=/data

@@ -20,6 +20,7 @@ pub struct CudaLlmDevice {
     _module: Arc<cudarc::driver::CudaModule>,
     zero_kernel: CudaFunction,
     add_kernel: CudaFunction,
+    copy_kernel: CudaFunction,
     adamw_kernel: CudaFunction,
     linear_forward_kernel: CudaFunction,
     linear_backward_weights_kernel: CudaFunction,
@@ -50,6 +51,8 @@ impl CudaLlmDevice {
         let zero_kernel = module.load_function("llm_zero")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
         let add_kernel = module.load_function("llm_add_inplace")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let copy_kernel = module.load_function("llm_copy")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
         let adamw_kernel = module.load_function("llm_adamw")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
@@ -92,6 +95,7 @@ impl CudaLlmDevice {
             _module: module,
             zero_kernel,
             add_kernel,
+            copy_kernel,
             adamw_kernel,
             linear_forward_kernel,
             linear_backward_weights_kernel,
@@ -128,6 +132,11 @@ impl CudaLlmDevice {
             .map_err(|error| ComputeError::Transfer(error.to_string()))
     }
 
+    pub fn upload_u32(&self, values: &[u32]) -> Result<CudaSlice<u32>, ComputeError> {
+        self.runtime.default_stream().clone_htod(values)
+            .map_err(|error| ComputeError::Transfer(error.to_string()))
+    }
+
     pub fn download_f32(&self, values: &CudaSlice<f32>) -> Result<Vec<f32>, ComputeError> {
         self.runtime.default_stream().clone_dtoh(values)
             .map_err(|error| ComputeError::Transfer(error.to_string()))
@@ -140,6 +149,28 @@ impl CudaLlmDevice {
         let stream = self.runtime.default_stream();
         let mut builder = stream.launch_builder(&self.zero_kernel);
         builder.arg(values);
+        builder.arg(&count_i);
+        unsafe {
+            builder.launch(LaunchConfig::for_num_elems(count as u32))
+                .map_err(|error| ComputeError::Launch(error.to_string()))?;
+        }
+        stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
+    }
+
+    pub fn copy_f32(
+        &self,
+        source: &CudaSlice<f32>,
+        destination: &mut CudaSlice<f32>,
+        count: usize,
+    ) -> Result<(), ComputeError> {
+        self.check_count(count, source.len())?;
+        self.check_count(count, destination.len())?;
+        if count == 0 { return Ok(()); }
+        let count_i = count as i32;
+        let stream = self.runtime.default_stream();
+        let mut builder = stream.launch_builder(&self.copy_kernel);
+        builder.arg(source);
+        builder.arg(destination);
         builder.arg(&count_i);
         unsafe {
             builder.launch(LaunchConfig::for_num_elems(count as u32))
@@ -360,6 +391,7 @@ impl CudaLlmDevice {
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn rmsnorm_forward(
         &self, x: &CudaSlice<f32>, gain: &CudaSlice<f32>, y: &mut CudaSlice<f32>,
         inv_rms: &mut CudaSlice<f32>, rows: usize, hidden: usize, epsilon: f32,
@@ -401,6 +433,7 @@ impl CudaLlmDevice {
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn rmsnorm_backward_input(
         &self, grad_y: &CudaSlice<f32>, x: &CudaSlice<f32>, gain: &CudaSlice<f32>,
         inv_rms: &CudaSlice<f32>, grad_x: &mut CudaSlice<f32>, rows: usize, hidden: usize,
@@ -419,12 +452,13 @@ impl CudaLlmDevice {
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn rope(
         &self, x: &mut CudaSlice<f32>, rows: usize, heads: usize, head_dim: usize,
         position0: u32, theta: f32, inverse: bool,
     ) -> Result<(), ComputeError> {
         Self::check_dimensions(&[rows, heads, head_dim])?;
-        if head_dim == 0 || head_dim % 2 != 0 || !theta.is_finite() || theta <= 0.0 {
+        if head_dim == 0 || !head_dim.is_multiple_of(2) || !theta.is_finite() || theta <= 0.0 {
             return Err(ComputeError::Unsupported("RoPE requires a positive even head dimension and theta".into()));
         }
         let count = self.checked_product(self.checked_product(rows, heads)?, head_dim)?;
@@ -472,6 +506,7 @@ impl CudaLlmDevice {
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn attention_forward(
         &self, q: &CudaSlice<f32>, k: &CudaSlice<f32>, v: &CudaSlice<f32>,
         output: &mut CudaSlice<f32>, probs: &mut CudaSlice<f32>,
@@ -483,7 +518,7 @@ impl CudaLlmDevice {
         let pn = self.checked_product(self.checked_product(heads, rows)?, band)?;
         self.check_count(qn, q.len())?; self.check_count(kn, k.len())?; self.check_count(kn, v.len())?;
         self.check_count(qn, output.len())?; self.check_count(pn, probs.len())?;
-        if heads == 0 || kv_heads == 0 || head_dim == 0 || heads % kv_heads != 0 || band == 0 {
+        if heads == 0 || kv_heads == 0 || head_dim == 0 || !heads.is_multiple_of(kv_heads) || band == 0 {
             return Err(ComputeError::Unsupported("invalid grouped-query attention dimensions".into()));
         }
         let tasks = self.checked_product(rows, heads)?;
@@ -498,6 +533,7 @@ impl CudaLlmDevice {
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn attention_backward(
         &self, grad_out: &CudaSlice<f32>, q: &CudaSlice<f32>, k: &CudaSlice<f32>, v: &CudaSlice<f32>,
         probs: &CudaSlice<f32>, grad_q: &mut CudaSlice<f32>, grad_k: &mut CudaSlice<f32>,
@@ -511,7 +547,7 @@ impl CudaLlmDevice {
             (pn,probs.len()),(qn,grad_q.len()),(kn,grad_k.len()),(kn,grad_v.len())] {
             self.check_count(need,have)?;
         }
-        if heads == 0 || kv_heads == 0 || heads % kv_heads != 0 || band == 0 {
+        if heads == 0 || kv_heads == 0 || !heads.is_multiple_of(kv_heads) || band == 0 {
             return Err(ComputeError::Unsupported("invalid grouped-query attention dimensions".into()));
         }
         let tasks = self.checked_product(rows, heads)?;

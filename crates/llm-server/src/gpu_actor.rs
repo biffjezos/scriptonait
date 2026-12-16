@@ -22,6 +22,8 @@ use std::time::Instant;
 
 use tokio::sync::{broadcast, oneshot};
 
+use hmmly_compute::ComputeDevice;
+use hmmly_ml_llm::CudaLlmTrainer;
 use llm_core::checkpoint::{Checkpoint, WeightDtype};
 use llm_core::config::ModelConfig;
 use llm_core::corpus::Corpus;
@@ -29,7 +31,117 @@ use llm_core::model::ModelWeights;
 use llm_core::rng::Rng;
 use llm_core::tokenizer::Tokenizer;
 use llm_core::train::TrainConfig;
+use llm_cuda::CudaLlmDevice;
 use llm_gpu::{GpuContext, GpuTrainer};
+
+pub enum Backend {
+    Wgpu,
+    Cuda { ordinal: u32 },
+}
+enum GpuBackend {
+    Wgpu(GpuContext),
+    Cuda(CudaLlmDevice),
+}
+
+#[derive(Clone, Copy)]
+struct StepReport {
+    loss: f32,
+    grad_norm: f32,
+    lr: f32,
+    tokens: usize,
+}
+
+enum SessionTrainer {
+    Wgpu(Box<GpuTrainer>),
+    Cuda(Box<CudaLlmTrainer>),
+}
+
+struct StepOptions {
+    lr: f32,
+    weight_decay: f32,
+    grad_clip: f32,
+    core_loops: Option<usize>,
+}
+impl SessionTrainer {
+    fn new(
+        backend: &GpuBackend,
+        config: &ModelConfig,
+        weights: &ModelWeights,
+        context_len: usize,
+    ) -> Result<Self, String> {
+        match backend {
+            GpuBackend::Wgpu(device) => GpuTrainer::new(device, config, weights, context_len)
+                .map(Box::new)
+                .map(Self::Wgpu)
+                .map_err(|error| error.to_string()),
+            GpuBackend::Cuda(device) => CudaLlmTrainer::new(device, *config, weights).map(Box::new).map(Self::Cuda),
+        }
+    }
+    fn train_step(
+        &mut self,
+        backend: &GpuBackend,
+        inputs: &[u32],
+        targets: &[u32],
+        options: StepOptions,
+    ) -> Result<StepReport, String> {
+        let StepOptions { lr, weight_decay, grad_clip, core_loops } = options;
+        match (self, backend) {
+            (Self::Wgpu(trainer), GpuBackend::Wgpu(device)) => {
+                let report = pollster::block_on(trainer.train_step(
+                    device,
+                    inputs,
+                    targets,
+                    lr,
+                    weight_decay,
+                    grad_clip,
+                    core_loops,
+                ))
+                .map_err(|error| error.to_string())?;
+                Ok(StepReport { loss: report.loss, grad_norm: report.grad_norm, lr: report.lr, tokens: report.tokens })
+            }
+            (Self::Cuda(trainer), GpuBackend::Cuda(device)) => {
+                let report = trainer.train_batch_with_core_loops(
+                    device,
+                    inputs,
+                    targets,
+                    lr,
+                    weight_decay,
+                    grad_clip,
+                    core_loops,
+                )?;
+                Ok(StepReport { loss: report.loss, grad_norm: report.grad_norm, lr, tokens: report.tokens })
+            }
+            _ => Err("session trainer does not match the selected GPU backend".into()),
+        }
+    }
+    fn optimizer_state_bytes(&self, backend: &GpuBackend) -> Result<Option<Vec<u8>>, String> {
+        match (self, backend) {
+            (Self::Cuda(trainer), GpuBackend::Cuda(device)) => trainer.optimizer_state_bytes(device).map(Some),
+            (Self::Wgpu(_), GpuBackend::Wgpu(_)) => Ok(None),
+            _ => Err("session trainer does not match the selected GPU backend".into()),
+        }
+    }
+
+    fn restore_optimizer_state_bytes(&mut self, backend: &GpuBackend, bytes: &[u8]) -> Result<(), String> {
+        match (self, backend) {
+            (Self::Cuda(trainer), GpuBackend::Cuda(device)) => trainer.restore_optimizer_state_bytes(device, bytes),
+            // wgpu has its own optimizer state representation; ignore a
+            // CUDA sidecar when a session is deliberately moved back to wgpu.
+            (Self::Wgpu(_), GpuBackend::Wgpu(_)) => Ok(()),
+            _ => Err("session trainer does not match the selected GPU backend".into()),
+        }
+    }
+
+    fn download_weights(&self, backend: &GpuBackend) -> Result<ModelWeights, String> {
+        match (self, backend) {
+            (Self::Wgpu(trainer), GpuBackend::Wgpu(device)) => {
+                pollster::block_on(trainer.download_weights(device)).map_err(|error| error.to_string())
+            }
+            (Self::Cuda(trainer), GpuBackend::Cuda(device)) => trainer.download_weights(device),
+            _ => Err("session trainer does not match the selected GPU backend".into()),
+        }
+    }
+}
 
 use crate::activity::Activity;
 use crate::protocol::{SourceHave, TrainEvent, TrainSettingsPatch};
@@ -122,7 +234,8 @@ struct Session {
     weights: ModelWeights,
     corpus: Corpus,
     rng: Rng,
-    trainer: Option<GpuTrainer>,
+    trainer: Option<SessionTrainer>,
+    cuda_optimizer_state: Option<Vec<u8>>,
     step: u64,
     tokens_seen: u64,
     /// The corpus is text on the server's volume, brought into memory only
@@ -186,7 +299,8 @@ fn write_stored(dir: &Path, id: &str, chunk: u32, stored: &[StoredSource]) -> Re
     let path = folder.join(format!("{chunk:06}.json"));
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, json).map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("could not move {}: {e}", path.display()))
+    std::fs::rename(&tmp, &path).map_err(|e| format!("could not move {}: {e}", path.display()))?;
+    Ok(())
 }
 
 fn chunk_files(folder: &Path) -> Vec<PathBuf> {
@@ -252,6 +366,7 @@ fn prune_old(dir: &Path, sessions: &HashMap<SessionId, Session>, current: &str) 
     ids.sort_by_key(|id| std::cmp::Reverse(id.1));
     for (id, _) in ids.into_iter().skip(1) {
         let _ = std::fs::remove_file(snapshot_path(dir, &id));
+        let _ = std::fs::remove_file(optimizer_state_path(dir, &id));
         let _ = std::fs::remove_dir_all(sources_path(dir, &id));
         println!("removed the stored files of old session {id}");
     }
@@ -459,6 +574,10 @@ pub struct Persist {
     pub activity: Arc<Activity>,
 }
 
+pub fn optimizer_state_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.cudaopt"))
+}
+
 pub fn snapshot_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.ckpt"))
 }
@@ -490,10 +609,18 @@ fn checkpoint_bytes(session: &Session) -> Vec<u8> {
 
 /// Copy the trained weights from the device into the session's own copy.
 /// Mid-run they live only on the GPU.
-fn pull_weights(ctx: &GpuContext, session: &mut Session) {
+fn pull_weights(ctx: &GpuBackend, session: &mut Session) {
     if let Some(trainer) = &session.trainer {
-        if let Ok(weights) = pollster::block_on(trainer.download_weights(ctx)) {
+        if let Ok(weights) = trainer.download_weights(ctx) {
             session.weights = weights;
+        }
+    }
+}
+
+fn pull_optimizer_state(ctx: &GpuBackend, session: &mut Session) {
+    if let Some(trainer) = &session.trainer {
+        if let Ok(state) = trainer.optimizer_state_bytes(ctx) {
+            session.cuda_optimizer_state = state;
         }
     }
 }
@@ -505,15 +632,37 @@ fn save_snapshot(dir: &Path, id: &str, session: &Session) -> Result<(), String> 
     let path = snapshot_path(dir, id);
     let tmp = path.with_extension("ckpt.tmp");
     std::fs::write(&tmp, checkpoint_bytes(session)).map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("could not move {}: {e}", path.display()))
+    std::fs::rename(&tmp, &path).map_err(|e| format!("could not move {}: {e}", path.display()))?;
+    let optimizer = optimizer_state_path(dir, id);
+    if let Some(state) = &session.cuda_optimizer_state {
+        let optimizer_tmp = optimizer.with_extension("cudaopt.tmp");
+        std::fs::write(&optimizer_tmp, state)
+            .map_err(|e| format!("could not write {}: {e}", optimizer_tmp.display()))?;
+        std::fs::rename(&optimizer_tmp, &optimizer)
+            .map_err(|e| format!("could not move {}: {e}", optimizer.display()))?;
+    } else {
+        let _ = std::fs::remove_file(optimizer);
+    }
+    Ok(())
 }
 
-fn health_info(ctx: &GpuContext) -> HealthInfo {
-    HealthInfo {
-        adapter: ctx.adapter_name.clone(),
-        backend: ctx.backend.clone(),
-        device_type: ctx.device_type.clone(),
-        is_software: ctx.is_software,
+fn health_info(ctx: &GpuBackend) -> HealthInfo {
+    match ctx {
+        GpuBackend::Wgpu(device) => HealthInfo {
+            adapter: device.adapter_name.clone(),
+            backend: device.backend.clone(),
+            device_type: device.device_type.clone(),
+            is_software: device.is_software,
+        },
+        GpuBackend::Cuda(device) => {
+            let info = device.info();
+            HealthInfo {
+                adapter: info.name.clone(),
+                backend: "CUDA".into(),
+                device_type: "DiscreteGpu".into(),
+                is_software: false,
+            }
+        }
     }
 }
 
@@ -571,6 +720,10 @@ enum Command {
         session_id: SessionId,
         reply: oneshot::Sender<Result<Vec<u8>, String>>,
     },
+    GetOptimizerState {
+        session_id: SessionId,
+        reply: oneshot::Sender<Result<Vec<u8>, String>>,
+    },
     DeleteSession {
         session_id: SessionId,
         reply: oneshot::Sender<Result<(), String>>,
@@ -620,6 +773,9 @@ fn reject_busy(cmd: Command) {
             let _ = reply.send(Err("no run is going on that session".to_string()));
         }
         Command::GetCheckpoint { reply, .. } => {
+            let _ = reply.send(Err(busy));
+        }
+        Command::GetOptimizerState { reply, .. } => {
             let _ = reply.send(Err(busy));
         }
         Command::DeleteSession { reply, .. } => {
@@ -686,6 +842,10 @@ impl GpuActorHandle {
         self.call(|reply| Command::GetCheckpoint { session_id, reply }).await?
     }
 
+    pub async fn get_optimizer_state(&self, session_id: SessionId) -> Result<Vec<u8>, String> {
+        self.call(|reply| Command::GetOptimizerState { session_id, reply }).await?
+    }
+
     pub async fn status(&self, session_id: SessionId) -> Result<SessionStatus, String> {
         self.call(|reply| Command::Status { session_id, reply }).await?
     }
@@ -734,7 +894,7 @@ impl GpuActorHandle {
 /// returning — a server with no GPU has nothing to serve, and finding
 /// that out on the first request instead of at startup would be a worse
 /// failure mode than refusing to start at all.
-pub fn spawn(persist: Persist) -> Result<GpuActorHandle, String> {
+pub fn spawn(persist: Persist, backend: Backend) -> Result<GpuActorHandle, String> {
     let (tx, rx) = std_mpsc::channel::<Command>();
     let (ready_tx, ready_rx) = std_mpsc::channel::<Result<(), String>>();
     let events: EventRegistry = Arc::new(Mutex::new(HashMap::new()));
@@ -742,7 +902,13 @@ pub fn spawn(persist: Persist) -> Result<GpuActorHandle, String> {
     thread::Builder::new()
         .name("gpu-actor".to_string())
         .spawn(move || {
-            let ctx = match pollster::block_on(GpuContext::new()) {
+            let ctx = match backend {
+                Backend::Wgpu => pollster::block_on(GpuContext::new()).map(GpuBackend::Wgpu),
+                Backend::Cuda { ordinal } => {
+                    CudaLlmDevice::new(ordinal).map(GpuBackend::Cuda).map_err(|e| e.to_string())
+                }
+            };
+            let ctx = match ctx {
                 Ok(ctx) => ctx,
                 Err(err) => {
                     let _ = ready_tx.send(Err(err));
@@ -757,7 +923,7 @@ pub fn spawn(persist: Persist) -> Result<GpuActorHandle, String> {
     Ok(GpuActorHandle { tx, events })
 }
 
-fn run(ctx: GpuContext, rx: std_mpsc::Receiver<Command>, events: EventRegistry, persist: Persist) {
+fn run(ctx: GpuBackend, rx: std_mpsc::Receiver<Command>, events: EventRegistry, persist: Persist) {
     let mut sessions: HashMap<SessionId, Session> = HashMap::new();
     let mut next_id: u64 = 1;
     loop {
@@ -797,7 +963,7 @@ fn evict_idle(sessions: &mut HashMap<SessionId, Session>, events: &EventRegistry
 }
 
 fn handle(
-    ctx: &GpuContext,
+    ctx: &GpuBackend,
     sessions: &mut HashMap<SessionId, Session>,
     next_id: &mut u64,
     rx: &std_mpsc::Receiver<Command>,
@@ -825,6 +991,11 @@ fn handle(
             let id = format!("{started:x}-{}", *next_id);
             *next_id += 1;
             let mut chunks = 0;
+            let resume_optimizer_state = spec.reuse.as_ref().and_then(|(from, _)| {
+                sessions.get(from).and_then(|session| session.cuda_optimizer_state.clone()).or_else(|| {
+                    persist.data_dir.as_ref().and_then(|dir| std::fs::read(optimizer_state_path(dir, from)).ok())
+                })
+            });
             let mut source_ids: std::collections::HashSet<String> = spec.sources.iter().map(|s| s.id.clone()).collect();
             let mut have: Vec<SourceHave> = Vec::new();
             if let (Some(dir), Some((from, keep))) = (&persist.data_dir, &spec.reuse) {
@@ -850,13 +1021,16 @@ fn handle(
                 }
                 chunks += 1;
             }
-            let built = match build_session(spec) {
+            let mut built = match build_session(spec) {
                 Ok(built) => built,
                 Err(err) => {
                     let _ = reply.send(Err(err));
                     return;
                 }
             };
+            if built.cuda_optimizer_state.is_none() {
+                built.cuda_optimizer_state = resume_optimizer_state;
+            }
             let vocab_size = built.config.vocab_size as u32;
             let params = built.config.param_count() as f64;
             let rng = Rng::seed_from_u64(1);
@@ -868,6 +1042,7 @@ fn handle(
                     corpus: built.corpus,
                     rng,
                     trainer: None,
+                    cuda_optimizer_state: built.cuda_optimizer_state,
                     step: built.step,
                     tokens_seen: built.tokens_seen,
                     loaded: true,
@@ -963,6 +1138,14 @@ fn handle(
             let _ = reply.send(result);
         }
 
+        Command::GetOptimizerState { session_id, reply } => {
+            let result = sessions
+                .get(&session_id)
+                .and_then(|session| session.cuda_optimizer_state.clone())
+                .ok_or_else(|| format!("no CUDA optimizer state for session {session_id}"));
+            let _ = reply.send(result);
+        }
+
         Command::GetCheckpoint { session_id, reply } => {
             let Some(session) = sessions.get(&session_id) else {
                 let _ = reply.send(Err(format!("no such session {session_id}")));
@@ -1000,7 +1183,7 @@ fn handle(
 /// ends the run, anything else is told the GPU is busy.
 #[allow(clippy::too_many_arguments)]
 fn run_training(
-    ctx: &GpuContext,
+    ctx: &GpuBackend,
     sessions: &mut HashMap<SessionId, Session>,
     rx: &std_mpsc::Receiver<Command>,
     events: &EventRegistry,
@@ -1022,8 +1205,16 @@ fn run_training(
         session.corpus.set_boundary_sample_rate(rate);
     }
     if session.trainer.is_none() {
-        match GpuTrainer::new(ctx, &session.config, &session.weights, t_len) {
-            Ok(trainer) => session.trainer = Some(trainer),
+        match SessionTrainer::new(ctx, &session.config, &session.weights, t_len) {
+            Ok(mut trainer) => {
+                if let Some(state) = &session.cuda_optimizer_state {
+                    if let Err(err) = trainer.restore_optimizer_state_bytes(ctx, state) {
+                        let _ = reply.send(Err(format!("could not restore CUDA optimizer state: {err}")));
+                        return;
+                    }
+                }
+                session.trainer = Some(trainer);
+            }
             Err(err) => {
                 let _ = reply.send(Err(format!("could not start training: {err}")));
                 return;
@@ -1134,15 +1325,12 @@ fn run_training(
         // A recurrent-core model's loop count is sampled each step, as the
         // page does; any other layer sharing gets `None`.
         let core_loops = session.config.sample_core_loops(&mut session.rng);
-        let result = pollster::block_on(trainer.train_step(
+        let result = trainer.train_step(
             ctx,
             &batch.inputs,
             &batch.targets,
-            lr,
-            train.weight_decay,
-            train.grad_clip,
-            core_loops,
-        ));
+            StepOptions { lr, weight_decay: train.weight_decay, grad_clip: train.grad_clip, core_loops },
+        );
         let report = match result {
             Ok(report) => report,
             Err(err) => {
@@ -1178,17 +1366,17 @@ fn run_training(
     // a checkpoint download or a later resumed run needs them here, not
     // still sitting on the device.
     pull_weights(ctx, session);
+    pull_optimizer_state(ctx, session);
     unload_corpus(session, persist);
 
-    // A run stopped for silence is saved to the volume and dropped from
-    // memory; the page fetches the snapshot when it comes back.
+    // Persist weights and CUDA Adam moments together at the end of every
+    // run. This leaves a resumable server-side snapshot even if the
+    // process is restarted before the idle timeout fires.
     let mut saved = false;
-    if idle {
-        if let Some(dir) = &persist.data_dir {
-            match save_snapshot(dir, &session_id, session) {
-                Ok(()) => saved = true,
-                Err(err) => eprintln!("session {session_id} stopped for silence but could not be saved: {err}"),
-            }
+    if let Some(dir) = &persist.data_dir {
+        match save_snapshot(dir, &session_id, session) {
+            Ok(()) => saved = true,
+            Err(err) => eprintln!("session {session_id} ended but could not be saved: {err}"),
         }
     }
 
@@ -1203,7 +1391,7 @@ fn run_training(
         }
         let _ = event_tx.send(closing);
     }
-    if saved {
+    if saved && idle {
         println!("session {session_id} stopped for silence: saved a snapshot and freed its memory");
         sessions.remove(&session_id);
         events.lock().unwrap().remove(&session_id);
@@ -1216,14 +1404,14 @@ fn run_training(
 /// takes longer than `ceiling_ms` (a long step makes Stop slow to land),
 /// and stopping once a bigger batch is no faster per token. The same rule
 /// the page's local benchmark follows.
-fn benchmark_session(ctx: &GpuContext, session: &mut Session, ceiling_ms: f64) -> Result<BenchmarkResult, String> {
+fn benchmark_session(ctx: &GpuBackend, session: &mut Session, ceiling_ms: f64) -> Result<BenchmarkResult, String> {
     // Total time this may take, so a slow device cannot sit in it for long.
     const BUDGET_SECONDS: f64 = 90.0;
     const CANDIDATES: [usize; 7] = [1, 2, 4, 8, 16, 32, 64];
     const MIN_GAIN: f64 = 1.05;
 
     let t_len = session.config.context_len;
-    let mut trainer = GpuTrainer::new(ctx, &session.config, &session.weights, t_len)
+    let mut trainer = SessionTrainer::new(ctx, &session.config, &session.weights, t_len)
         .map_err(|err| format!("could not allocate training state: {err}"))?;
     let mut rng = Rng::seed_from_u64(7);
     let started = Instant::now();
@@ -1236,8 +1424,13 @@ fn benchmark_session(ctx: &GpuContext, session: &mut Session, ceiling_ms: f64) -
         }
         let Some(batch) = session.corpus.sample_batch(candidate, t_len, &mut rng) else { break };
         // lr 0: the numbers matter, not what the step learns.
-        let step = |trainer: &mut GpuTrainer| {
-            pollster::block_on(trainer.train_step(ctx, &batch.inputs, &batch.targets, 0.0, 0.0, 1.0, None))
+        let step = |trainer: &mut SessionTrainer| {
+            trainer.train_step(
+                ctx,
+                &batch.inputs,
+                &batch.targets,
+                StepOptions { lr: 0.0, weight_decay: 0.0, grad_clip: 1.0, core_loops: None },
+            )
         };
         // The first step compiles pipelines and allocates; it is not timed.
         if candidate == CANDIDATES[0] {
@@ -1274,6 +1467,7 @@ struct BuiltSession {
     corpus: Corpus,
     step: u64,
     tokens_seen: u64,
+    cuda_optimizer_state: Option<Vec<u8>>,
 }
 
 /// Turns a `SessionSpec` into an actual session — including the `Corpus`
@@ -1292,6 +1486,7 @@ fn build_session(spec: SessionSpec) -> Result<BuiltSession, String> {
             corpus: Corpus::with_tokenizer(Tokenizer::byte_level()),
             step: 0,
             tokens_seen: 0,
+            cuda_optimizer_state: None,
         },
         SessionOrigin::Checkpoint { bytes } => {
             let checkpoint = Checkpoint::from_bytes(&bytes)?;
@@ -1301,6 +1496,7 @@ fn build_session(spec: SessionSpec) -> Result<BuiltSession, String> {
                 corpus: Corpus::with_tokenizer(checkpoint.tokenizer),
                 step: checkpoint.step,
                 tokens_seen: checkpoint.tokens_seen,
+                cuda_optimizer_state: None,
             }
         }
     };

@@ -278,11 +278,16 @@ export class RemoteBackend extends Backend {
       this.connectEvents(sessionId);
       return { state: 'training', step: status.step };
     }
+    if (status.state === 'snapshot') {
+      // Retain the checkpoint and CUDA optimizer sidecar for the next run.
+      this.emit('remote-session', { sessionId: null, lastSessionId: sessionId, url: this.baseUrl });
+      return { state: 'snapshot', step: status.step };
+    }
     if (this.remoteOnly && status.state === 'ready') {
       this.setSession(sessionId);
       return { state: 'ready', step: status.step };
     }
-    await this.deleteSession(sessionId, { keepCorpus: true }).catch(() => {});
+    // Keep a finished session available until the next session has reused it.
     this.emit('remote-session', { sessionId: null, lastSessionId: sessionId, url: this.baseUrl });
     return { state: status.state, step: status.step };
   }
@@ -333,6 +338,7 @@ export class RemoteBackend extends Backend {
       keep_ids: sources.map((s) => s.id),
     });
     if (config) this.remoteModelCreated = { vocab_size: created.vocab_size, params: created.params };
+    if (reuseFrom) await this.deleteSession(reuseFrom, { keepCorpus: true }).catch(() => {});
     const have = new Map((created.have || []).map((h) => [h.id, h]));
     this.setSession(created.sessionId);
     try {
