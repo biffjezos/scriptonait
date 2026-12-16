@@ -66,7 +66,7 @@ impl CudaLlmModel {
         let kv_heads = c.num_kv_heads;
         let head_dim = c.head_dim();
         let band = t.min(c.effective_window());
-        let ids = device.runtime_upload_ids(tokens)?;
+        let ids = device.upload_u32(tokens).map_err(|e| e.to_string())?;
         let mut hidden = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
         let mut normed = device.allocate_f32(t * h).map_err(|e| e.to_string())?;
         let mut inv_rms = device.allocate_f32(t).map_err(|e| e.to_string())?;
@@ -130,8 +130,3 @@ impl CudaLlmModel {
     }
 }
 
-// Kept private to this module's model API: token IDs are uploaded through
-// the same CUDA stream/runtime as the floating-point tensors.
-trait UploadTokenIds {
-    fn runtime_upload_ids(&self, tokens: &[u32]) -> Result<CudaSlice<u32>, llm_core::config::ConfigError>;
-}
