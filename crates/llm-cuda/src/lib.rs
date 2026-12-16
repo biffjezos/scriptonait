@@ -11,11 +11,12 @@ use std::sync::Arc;
 
 use cudarc::{
     driver::{CudaContext, CudaFunction, CudaSlice, LaunchConfig, PushKernelArg},
-    nvrtc::compile_ptx,
 };
 use hmmly_compute::{ComputeBackend, ComputeDevice, ComputeError, DeviceInfo};
+use hmmly_compute_cuda::CudaRuntime;
 
 pub struct CudaLlmDevice {
+    runtime: CudaRuntime,
     context: Arc<CudaContext>,
     _module: Arc<cudarc::driver::CudaModule>,
     zero_kernel: CudaFunction,
@@ -44,12 +45,9 @@ impl CudaLlmDevice {
     /// Initialize a real CUDA device and compile the LLM kernels with NVRTC.
     /// This deliberately has no CPU or wgpu fallback.
     pub fn new(ordinal: u32) -> Result<Self, ComputeError> {
-        let context = CudaContext::new(ordinal as usize)
-            .map_err(|error| ComputeError::Initialization(error.to_string()))?;
-        let ptx = compile_ptx(include_str!("kernels.cu"))
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let module = context.load_module(ptx)
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let runtime = CudaRuntime::new(ordinal)?;
+        let context = Arc::clone(runtime.context());
+        let module = runtime.compile_module(include_str!("kernels.cu"))?;
 
         let zero_kernel = module.load_function("llm_zero")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
@@ -92,6 +90,7 @@ impl CudaLlmDevice {
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
 
         Ok(Self {
+            runtime,
             context,
             _module: module,
             zero_kernel,
