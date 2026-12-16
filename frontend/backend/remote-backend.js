@@ -312,6 +312,9 @@ export class RemoteBackend extends Backend {
       stageStartStep = 0,
     } = payload;
     this.remoteOnly = Boolean(remoteOnly);
+    if (resumeRemoteOnly && !this.sessionId) {
+      throw new Error('The server-side model session is no longer available. Reconnect to the server that owns this model before continuing.');
+    }
     this.idleTimeoutSeconds = Math.max(0, Math.floor(Number(idleTimeoutSeconds) || 0));
     this.syncEveryStep = Math.max(1, Number(autosaveFrequencySteps) || 1000);
     this.lastSyncStep = 0;
