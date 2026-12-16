@@ -152,14 +152,7 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
             Ok(bytes) => bytes,
             Err(err) => return error_response(StatusCode::BAD_REQUEST, format!("bad base64: {err}")),
         };
-        let optimizer_state = match req.optimizer_state_base64.as_ref() {
-            Some(encoded) => match base64::engine::general_purpose::STANDARD.decode(encoded) {
-                Ok(bytes) => Some(bytes),
-                Err(err) => return error_response(StatusCode::BAD_REQUEST, format!("bad optimizer-state base64: {err}")),
-            },
-            None => None,
-        };
-        gpu_actor::SessionOrigin::Checkpoint { bytes, optimizer_state }
+        gpu_actor::SessionOrigin::Checkpoint { bytes }
     } else if let Some(cfg) = &req.config {
         let vocab_size = Tokenizer::byte_level().vocab_size();
         let config = ModelConfig {
