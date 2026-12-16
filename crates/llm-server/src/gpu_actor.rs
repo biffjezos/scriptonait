@@ -586,7 +586,18 @@ fn save_snapshot(dir: &Path, id: &str, session: &Session) -> Result<(), String> 
     let path = snapshot_path(dir, id);
     let tmp = path.with_extension("ckpt.tmp");
     std::fs::write(&tmp, checkpoint_bytes(session)).map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("could not move {}: {e}", path.display()))
+    std::fs::rename(&tmp, &path).map_err(|e| format!("could not move {}: {e}", path.display()))?;
+    let optimizer = optimizer_state_path(dir, id);
+    if let Some(state) = &session.cuda_optimizer_state {
+        let optimizer_tmp = optimizer.with_extension("cudaopt.tmp");
+        std::fs::write(&optimizer_tmp, state)
+            .map_err(|e| format!("could not write {}: {e}", optimizer_tmp.display()))?;
+        std::fs::rename(&optimizer_tmp, &optimizer)
+            .map_err(|e| format!("could not move {}: {e}", optimizer.display()))?;
+    } else {
+        let _ = std::fs::remove_file(optimizer);
+    }
+    Ok(())
 }
 
 fn health_info(ctx: &GpuBackend) -> HealthInfo {
