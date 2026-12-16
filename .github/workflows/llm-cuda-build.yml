@@ -53,3 +53,11 @@ jobs:
 
       - name: Test LLM-specific parameter contracts
         run: cargo test --manifest-path crates/hmmly-ml-llm/Cargo.toml
+
+      - name: Clippy shared compute and ML crates
+        run: |
+          cargo clippy --manifest-path crates/hmmly-compute/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path crates/hmmly-compute-cuda/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path crates/hmmly-ml-core/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path crates/llm-cuda/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path crates/hmmly-ml-llm/Cargo.toml --all-targets -- -D warnings
