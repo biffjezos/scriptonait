@@ -1,0 +1,395 @@
+//! CUDA-backed LLM training orchestration.
+//!
+//! The sequence-level schedule follows `llm-gpu::trainer`: clear
+//! parameter gradients once per batch, run each sequence through forward
+//! and backward while accumulating into shared gradient buffers, compute
+//! the global norm of the batch-summed gradients, then apply one AdamW
+//! update with batch averaging and clipping folded into its scale.
+
+use cudarc::driver::CudaSlice;
+use llm_core::{config::ModelConfig, model::{ModelWeights, ADAM_BETA1, ADAM_BETA2, ADAM_EPS}};
+use llm_cuda::CudaLlmDevice;
+
+use crate::{cuda_model::{CudaLlmModel, ForwardCache}, ParameterLayout};
+
+const ADAM_EPSILON: f32 = ADAM_EPS;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CudaStepReport {
+    pub step: i32,
+    pub loss: f32,
+    pub grad_norm: f32,
+    pub tokens: usize,
+}
+
+pub struct CudaLlmTrainer {
+    model: CudaLlmModel,
+    layout: ParameterLayout,
+    gradients: Vec<CudaSlice<f32>>,
+    first_moment: Vec<CudaSlice<f32>>,
+    second_moment: Vec<CudaSlice<f32>>,
+    step: i32,
+}
+
+struct BackwardScratch {
+    d_hidden: CudaSlice<f32>,
+    d_a: CudaSlice<f32>,
+    d_b: CudaSlice<f32>,
+    d_c: CudaSlice<f32>,
+    d_q: CudaSlice<f32>,
+    d_k: CudaSlice<f32>,
+    d_v: CudaSlice<f32>,
+    act: CudaSlice<f32>,
+    d_act: CudaSlice<f32>,
+    d_gate: CudaSlice<f32>,
+    d_up: CudaSlice<f32>,
+}
+
+impl BackwardScratch {
+    fn new(device: &CudaLlmDevice, config: &ModelConfig, rows: usize) -> Result<Self, String> {
+        let h = config.hidden_dim;
+        let kv = config.kv_dim();
+        let ffn = config.ffn_dim();
+        let alloc = |n| device.allocate_f32(n).map_err(|e| e.to_string());
+        Ok(Self {
+            d_hidden: alloc(rows * h)?,
+            d_a: alloc(rows * h)?,
+            d_b: alloc(rows * h)?,
+            d_c: alloc(rows * h)?,
+            d_q: alloc(rows * h)?,
+            d_k: alloc(rows * kv)?,
+            d_v: alloc(rows * kv)?,
+            act: alloc(rows * ffn)?,
+            d_act: alloc(rows * ffn)?,
+            d_gate: alloc(rows * ffn)?,
+            d_up: alloc(rows * ffn)?,
+        })
+    }
+}
+
+impl CudaLlmTrainer {
+    pub fn new(
+        device: &CudaLlmDevice,
+        config: ModelConfig,
+        weights: &ModelWeights,
+    ) -> Result<Self, String> {
+        let layout = ParameterLayout::for_config(&config)?;
+        layout.validate_weights(weights)?;
+        let model = CudaLlmModel::new(device, config, weights)?;
+        let mut gradients = Vec::with_capacity(layout.tensors().len());
+        let mut first_moment = Vec::with_capacity(layout.tensors().len());
+        let mut second_moment = Vec::with_capacity(layout.tensors().len());
+        for tensor in layout.tensors() {
+            gradients.push(device.allocate_f32(tensor.elements).map_err(|e| e.to_string())?);
+            first_moment.push(device.allocate_f32(tensor.elements).map_err(|e| e.to_string())?);
+            second_moment.push(device.allocate_f32(tensor.elements).map_err(|e| e.to_string())?);
+        }
+        Ok(Self { model, layout, gradients, first_moment, second_moment, step: 0 })
+    }
+
+    pub fn config(&self) -> &ModelConfig {
+        self.model.config()
+    }
+
+    pub fn step(&self) -> i32 {
+        self.step
+    }
+
+    /// Train one batch. Inputs and targets are concatenated sequences of
+    /// equal length; every sequence contributes an unaveraged gradient,
+    /// and the batch average is applied once in the AdamW update.
+    pub fn train_batch(
+        &mut self,
+        device: &CudaLlmDevice,
+        inputs: &[u32],
+        targets: &[u32],
+        learning_rate: f32,
+        weight_decay: f32,
+        grad_clip: f32,
+    ) -> Result<CudaStepReport, String> {
+        let context = self.model.config().context_len;
+        if inputs.is_empty() || inputs.len() != targets.len() {
+            return Err("training inputs and targets must be nonempty and have equal lengths".into());
+        }
+        if !learning_rate.is_finite() || learning_rate < 0.0
+            || !weight_decay.is_finite() || weight_decay < 0.0
+            || !grad_clip.is_finite() || grad_clip <= 0.0
+        {
+            return Err("learning rate, weight decay, or gradient clip is invalid".into());
+        }
+        // The current trainer consumes fixed-length sequences. Infer the
+        // row count from the caller's batch shape by requiring one full
+        // context sequence per item; shorter sequence support is exposed
+        // through train_sequence below.
+        if inputs.len() > context && !inputs.len().is_multiple_of(context) {
+            return Err(format!("batch length must be a multiple of context length {context}"));
+        }
+        let rows = if inputs.len() <= context { inputs.len() } else { context };
+        if !inputs.len().is_multiple_of(rows) {
+            return Err("batch cannot be split into equal sequences".into());
+        }
+        let batch_size = inputs.len() / rows;
+
+        for gradient in &mut self.gradients {
+            device.zero(gradient, gradient.len()).map_err(|e| e.to_string())?;
+        }
+
+        let mut total_loss = 0.0f64;
+        for batch_index in 0..batch_size {
+            let start = batch_index * rows;
+            let seq_inputs = &inputs[start..start + rows];
+            let seq_targets = &targets[start..start + rows];
+            let cache = self.model.forward_cached(device, seq_inputs)?;
+            let target_device = device.upload_u32(seq_targets).map_err(|e| e.to_string())?;
+            let mut d_logits = device.allocate_f32(rows * self.model.config().vocab_size())
+                .map_err(|e| e.to_string())?;
+            let mut loss_rows = device.allocate_f32(rows).map_err(|e| e.to_string())?;
+            device.cross_entropy(
+                &cache.logits, &target_device, &mut d_logits, &mut loss_rows,
+                rows, self.model.config().vocab_size(),
+            ).map_err(|e| e.to_string())?;
+            total_loss += device.download_f32(&loss_rows).map_err(|e| e.to_string())?
+                .iter().map(|value| *value as f64).sum::<f64>();
+            let mut scratch = BackwardScratch::new(device, self.model.config(), rows)?;
+            self.backward_sequence(device, &cache, &d_logits, &mut scratch)?;
+        }
+
+        // Match llm-gpu: the norm is computed from summed gradients and
+        // scaled by 1/batch before clipping and AdamW.
+        let mut scalar = device.allocate_f32(1).map_err(|e| e.to_string())?;
+        let mut sum_sq = 0.0f64;
+        for gradient in &self.gradients {
+            device.reduce_sumsq(gradient, &mut scalar, gradient.len()).map_err(|e| e.to_string())?;
+            sum_sq += device.download_f32(&scalar).map_err(|e| e.to_string())?[0] as f64;
+        }
+        let grad_norm = (sum_sq.sqrt() as f32) / batch_size as f32;
+        let clip_scale = if grad_norm.is_finite() && grad_norm > grad_clip && grad_norm > 0.0 {
+            grad_clip / grad_norm
+        } else {
+            1.0
+        };
+        let grad_scale = clip_scale / batch_size as f32;
+
+        self.step = self.step.checked_add(1).ok_or_else(|| "optimizer step overflow".to_string())?;
+        let bias1 = 1.0 - ADAM_BETA1.powi(self.step);
+        let bias2 = 1.0 - ADAM_BETA2.powi(self.step);
+        for index in 0..self.gradients.len() {
+            let decay = if self.layout.tensors()[index].weight_decay { weight_decay } else { 0.0 };
+            let count = self.layout.tensors()[index].elements;
+            device.adamw(
+                &mut self.model.parameters[index],
+                &self.gradients[index],
+                &mut self.first_moment[index],
+                &mut self.second_moment[index],
+                count,
+                grad_scale,
+                learning_rate,
+                ADAM_BETA1,
+                ADAM_BETA2,
+                ADAM_EPSILON,
+                decay,
+                bias1,
+                bias2,
+            ).map_err(|e| e.to_string())?;
+        }
+
+        Ok(CudaStepReport {
+            step: self.step,
+            loss: (total_loss / (batch_size * rows) as f64) as f32,
+            grad_norm,
+            tokens: batch_size * rows,
+        })
+    }
+
+    fn backward_sequence(
+        &mut self,
+        device: &CudaLlmDevice,
+        cache: &ForwardCache,
+        d_logits: &CudaSlice<f32>,
+        scratch: &mut BackwardScratch,
+    ) -> Result<(), String> {
+        let c = self.model.config();
+        let t = cache.ids.len();
+        let h = c.hidden_dim;
+        let kv = c.kv_dim();
+        let ffn = c.ffn_dim();
+        let vocab = c.vocab_size();
+        let heads = c.num_heads;
+        let kv_heads = c.num_kv_heads;
+        let head_dim = c.head_dim();
+        let band = t.min(c.effective_window());
+        let final_gain = 1 + c.unique_layer_count() * 9;
+
+        // Tied output projection contributes to the same embedding
+        // gradient later updated by the input-embedding scatter.
+        device.linear_backward_weights(
+            d_logits, &cache.final_normed, &mut self.gradients[0], t, h, vocab,
+        ).map_err(|e| e.to_string())?;
+        device.linear_backward_input(
+            d_logits, &self.model.parameters[0], &mut scratch.d_a, t, h, vocab,
+        ).map_err(|e| e.to_string())?;
+        device.rmsnorm_backward_gain(
+            &scratch.d_a, &cache.h_final, &cache.final_inv_rms,
+            &mut self.gradients[final_gain], t, h,
+        ).map_err(|e| e.to_string())?;
+        device.rmsnorm_backward_input(
+            &scratch.d_a, &cache.h_final, &self.model.parameters[final_gain],
+            &cache.final_inv_rms, &mut scratch.d_hidden, t, h,
+        ).map_err(|e| e.to_string())?;
+
+        let layout = self.model.layer_layout();
+        for depth in (0..layout.depth()).rev() {
+            let group = layout.group(depth);
+            let base = 1 + group * 9;
+            let weights = &self.model.parameters[base..base + 9];
+            let grads = base;
+
+            let layer = &cache.layers[depth];
+            // MLP branch.
+            device.swiglu_forward(&layer.gate, &layer.up, &mut scratch.act, t * ffn)
+                .map_err(|e| e.to_string())?;
+            device.linear_backward_weights(
+                &scratch.d_hidden, &scratch.act, &mut self.gradients[grads + 8], t, ffn, h,
+            ).map_err(|e| e.to_string())?;
+            device.linear_backward_input(
+                &scratch.d_hidden, &weights[8], &mut scratch.d_act, t, ffn, h,
+            ).map_err(|e| e.to_string())?;
+            device.swiglu_backward(
+                &scratch.d_act, &layer.gate, &layer.up, &mut scratch.d_gate, &mut scratch.d_up, t * ffn,
+            ).map_err(|e| e.to_string())?;
+            device.linear_backward_weights(
+                &scratch.d_gate, &layer.normed2, &mut self.gradients[grads + 6], t, h, ffn,
+            ).map_err(|e| e.to_string())?;
+            device.linear_backward_weights(
+                &scratch.d_up, &layer.normed2, &mut self.gradients[grads + 7], t, h, ffn,
+            ).map_err(|e| e.to_string())?;
+            device.linear_backward_input(
+                &scratch.d_gate, &weights[6], &mut scratch.d_a, t, h, ffn,
+            ).map_err(|e| e.to_string())?;
+            device.linear_backward_input(
+                &scratch.d_up, &weights[7], &mut scratch.d_b, t, h, ffn,
+            ).map_err(|e| e.to_string())?;
+            device.add_inplace(&mut scratch.d_a, &scratch.d_b, t * h).map_err(|e| e.to_string())?;
+            device.rmsnorm_backward_gain(
+                &scratch.d_a, &layer.h_after_attn, &layer.inv_rms2,
+                &mut self.gradients[grads + 5], t, h,
+            ).map_err(|e| e.to_string())?;
+            device.rmsnorm_backward_input(
+                &scratch.d_a, &layer.h_after_attn, &weights[5], &layer.inv_rms2,
+                &mut scratch.d_c, t, h,
+            ).map_err(|e| e.to_string())?;
+            device.add_inplace(&mut scratch.d_hidden, &scratch.d_c, t * h)
+                .map_err(|e| e.to_string())?;
+
+            // Attention branch.
+            device.linear_backward_weights(
+                &scratch.d_hidden, &layer.concat, &mut self.gradients[grads + 4], t, h, h,
+            ).map_err(|e| e.to_string())?;
+            device.linear_backward_input(
+                &scratch.d_hidden, &weights[4], &mut scratch.d_a, t, h, h,
+            ).map_err(|e| e.to_string())?;
+            device.attention_backward(
+                &scratch.d_a, &layer.q, &layer.k, &layer.v, &layer.probs,
+                &mut scratch.d_q, &mut scratch.d_k, &mut scratch.d_v,
+                t, heads, kv_heads, head_dim, band,
+            ).map_err(|e| e.to_string())?;
+            device.rope(&mut scratch.d_q, t, heads, head_dim, 0, c.rope_theta, true)
+                .map_err(|e| e.to_string())?;
+            device.rope(&mut scratch.d_k, t, kv_heads, head_dim, 0, c.rope_theta, true)
+                .map_err(|e| e.to_string())?;
+            device.linear_backward_weights(
+                &scratch.d_q, &layer.normed1, &mut self.gradients[grads + 1], t, h, h,
+            ).map_err(|e| e.to_string())?;
+            device.linear_backward_weights(
+                &scratch.d_k, &layer.normed1, &mut self.gradients[grads + 2], t, h, kv,
+            ).map_err(|e| e.to_string())?;
+            device.linear_backward_weights(
+                &scratch.d_v, &layer.normed1, &mut self.gradients[grads + 3], t, h, kv,
+            ).map_err(|e| e.to_string())?;
+            device.linear_backward_input(
+                &scratch.d_q, &weights[1], &mut scratch.d_a, t, h, h,
+            ).map_err(|e| e.to_string())?;
+            device.linear_backward_input(
+                &scratch.d_k, &weights[2], &mut scratch.d_b, t, h, kv,
+            ).map_err(|e| e.to_string())?;
+            device.linear_backward_input(
+                &scratch.d_v, &weights[3], &mut scratch.d_c, t, h, kv,
+            ).map_err(|e| e.to_string())?;
+            device.add_inplace(&mut scratch.d_a, &scratch.d_b, t * h).map_err(|e| e.to_string())?;
+            device.add_inplace(&mut scratch.d_a, &scratch.d_c, t * h).map_err(|e| e.to_string())?;
+            device.rmsnorm_backward_gain(
+                &scratch.d_a, &layer.h_in, &layer.inv_rms1,
+                &mut self.gradients[grads], t, h,
+            ).map_err(|e| e.to_string())?;
+            device.rmsnorm_backward_input(
+                &scratch.d_a, &layer.h_in, &weights[0], &layer.inv_rms1,
+                &mut scratch.d_c, t, h,
+            ).map_err(|e| e.to_string())?;
+            device.add_inplace(&mut scratch.d_hidden, &scratch.d_c, t * h)
+                .map_err(|e| e.to_string())?;
+        }
+
+        device.embedding_scatter_add(&cache.ids, &scratch.d_hidden, &mut self.gradients[0], t, vocab, h)
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn download_weights(&self, device: &CudaLlmDevice) -> Result<ModelWeights, String> {
+        let mut flat = Vec::with_capacity(self.layout.total_elements());
+        for parameter in &self.model.parameters {
+            flat.extend(device.download_f32(parameter).map_err(|e| e.to_string())?);
+        }
+        self.layout.restore(&flat, self.model.config())
+    }
+
+    /// Export Adam moments in the same canonical parameter order, along
+    /// with the update count needed for bias correction after resume.
+    pub fn download_optimizer_state(
+        &self,
+        device: &CudaLlmDevice,
+    ) -> Result<(ModelWeights, ModelWeights, i32), String> {
+        let mut first = Vec::with_capacity(self.layout.total_elements());
+        let mut second = Vec::with_capacity(self.layout.total_elements());
+        for tensor in &self.first_moment {
+            first.extend(device.download_f32(tensor).map_err(|e| e.to_string())?);
+        }
+        for tensor in &self.second_moment {
+            second.extend(device.download_f32(tensor).map_err(|e| e.to_string())?);
+        }
+        Ok((
+            self.layout.restore(&first, self.model.config())?,
+            self.layout.restore(&second, self.model.config())?,
+            self.step,
+        ))
+    }
+
+    pub fn restore_optimizer_state(
+        &mut self,
+        device: &CudaLlmDevice,
+        first: &ModelWeights,
+        second: &ModelWeights,
+        step: i32,
+    ) -> Result<(), String> {
+        if step < 0 {
+            return Err("optimizer step cannot be negative".into());
+        }
+        let first = self.layout.flatten(first)?;
+        let second = self.layout.flatten(second)?;
+        for (index, tensor) in self.layout.tensors().iter().enumerate() {
+            let start: usize = self.layout.tensors()[..index].iter().map(|item| item.elements).sum();
+            let end = start + tensor.elements;
+            let first_device = device.upload_f32(&first[start..end]).map_err(|e| e.to_string())?;
+            let second_device = device.upload_f32(&second[start..end]).map_err(|e| e.to_string())?;
+            device.copy_f32(&first_device, &mut self.first_moment[index], tensor.elements)
+                .map_err(|e| e.to_string())?;
+            device.copy_f32(&second_device, &mut self.second_moment[index], tensor.elements)
+                .map_err(|e| e.to_string())?;
+        }
+        self.step = step;
+        Ok(())
+    }
+
+    pub fn forward(&self, device: &CudaLlmDevice, tokens: &[u32]) -> Result<Vec<f32>, String> {
+        self.model.forward(device, tokens)
+    }
+}
