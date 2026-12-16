@@ -58,7 +58,10 @@ fn main() {
         }
     };
     println!("Opening native GPU device using {backend_name} (no backend fallback)...");
-    let gpu = match gpu_actor::spawn(gpu_actor::Persist { data_dir: data_dir.clone(), activity: activity.clone() }, backend) {
+    let gpu = match gpu_actor::spawn(
+        gpu_actor::Persist { data_dir: data_dir.clone(), activity: activity.clone() },
+        backend,
+    ) {
         Ok(gpu) => gpu,
         Err(err) => {
             eprintln!("could not open a usable GPU device: {err}");

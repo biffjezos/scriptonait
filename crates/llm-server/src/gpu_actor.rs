@@ -22,6 +22,8 @@ use std::time::Instant;
 
 use tokio::sync::{broadcast, oneshot};
 
+use hmmly_compute::ComputeDevice;
+use hmmly_ml_llm::CudaLlmTrainer;
 use llm_core::checkpoint::{Checkpoint, WeightDtype};
 use llm_core::config::ModelConfig;
 use llm_core::corpus::Corpus;
@@ -29,36 +31,78 @@ use llm_core::model::ModelWeights;
 use llm_core::rng::Rng;
 use llm_core::tokenizer::Tokenizer;
 use llm_core::train::TrainConfig;
-use llm_gpu::{GpuContext, GpuTrainer};
-use hmmly_ml_llm::CudaLlmTrainer;
 use llm_cuda::CudaLlmDevice;
-use hmmly_compute::ComputeDevice;
+use llm_gpu::{GpuContext, GpuTrainer};
 
-pub enum Backend { Wgpu, Cuda { ordinal: u32 } }
-enum GpuBackend { Wgpu(GpuContext), Cuda(CudaLlmDevice) }
+pub enum Backend {
+    Wgpu,
+    Cuda { ordinal: u32 },
+}
+enum GpuBackend {
+    Wgpu(GpuContext),
+    Cuda(CudaLlmDevice),
+}
 
 #[derive(Clone, Copy)]
-struct StepReport { loss: f32, grad_norm: f32, lr: f32, tokens: usize }
+struct StepReport {
+    loss: f32,
+    grad_norm: f32,
+    lr: f32,
+    tokens: usize,
+}
 
-enum SessionTrainer { Wgpu(GpuTrainer), Cuda(CudaLlmTrainer) }
+enum SessionTrainer {
+    Wgpu(GpuTrainer),
+    Cuda(CudaLlmTrainer),
+}
 impl SessionTrainer {
-    fn new(backend: &GpuBackend, config: &ModelConfig, weights: &ModelWeights, context_len: usize) -> Result<Self, String> {
+    fn new(
+        backend: &GpuBackend,
+        config: &ModelConfig,
+        weights: &ModelWeights,
+        context_len: usize,
+    ) -> Result<Self, String> {
         match backend {
-            GpuBackend::Wgpu(device) => GpuTrainer::new(device, config, weights, context_len)
-                .map(Self::Wgpu).map_err(|error| error.to_string()),
+            GpuBackend::Wgpu(device) => {
+                GpuTrainer::new(device, config, weights, context_len).map(Self::Wgpu).map_err(|error| error.to_string())
+            }
             GpuBackend::Cuda(device) => CudaLlmTrainer::new(device, config.clone(), weights).map(Self::Cuda),
         }
     }
-    fn train_step(&mut self, backend: &GpuBackend, inputs: &[u32], targets: &[u32], lr: f32,
-        weight_decay: f32, grad_clip: f32, core_loops: Option<usize>) -> Result<StepReport, String> {
+    fn train_step(
+        &mut self,
+        backend: &GpuBackend,
+        inputs: &[u32],
+        targets: &[u32],
+        lr: f32,
+        weight_decay: f32,
+        grad_clip: f32,
+        core_loops: Option<usize>,
+    ) -> Result<StepReport, String> {
         match (self, backend) {
             (Self::Wgpu(trainer), GpuBackend::Wgpu(device)) => {
-                let report = pollster::block_on(trainer.train_step(device, inputs, targets, lr, weight_decay, grad_clip, core_loops))
-                    .map_err(|error| error.to_string())?;
+                let report = pollster::block_on(trainer.train_step(
+                    device,
+                    inputs,
+                    targets,
+                    lr,
+                    weight_decay,
+                    grad_clip,
+                    core_loops,
+                ))
+                .map_err(|error| error.to_string())?;
                 Ok(StepReport { loss: report.loss, grad_norm: report.grad_norm, lr: report.lr, tokens: report.tokens })
             }
             (Self::Cuda(trainer), GpuBackend::Cuda(device)) => {
-                let report = trainer.train_batch_with_core_loops(device, inputs, targets, lr, weight_decay, grad_clip, core_loops)?;
+                let report = trainer.train_batch_with_core_loops(
+                    device,
+                    inputs,
+                    targets,
+                    lr,
+                    weight_decay,
+                    grad_clip,
+                    core_loops,
+                )?;
                 Ok(StepReport { loss: report.loss, grad_norm: report.grad_norm, lr, tokens: report.tokens })
             }
             _ => Err("session trainer does not match the selected GPU backend".into()),
@@ -84,8 +128,9 @@ impl SessionTrainer {
 
     fn download_weights(&self, backend: &GpuBackend) -> Result<ModelWeights, String> {
         match (self, backend) {
-            (Self::Wgpu(trainer), GpuBackend::Wgpu(device)) =>
-                pollster::block_on(trainer.download_weights(device)).map_err(|error| error.to_string()),
+            (Self::Wgpu(trainer), GpuBackend::Wgpu(device)) => {
+                pollster::block_on(trainer.download_weights(device)).map_err(|error| error.to_string())
+            }
             (Self::Cuda(trainer), GpuBackend::Cuda(device)) => trainer.download_weights(device),
             _ => Err("session trainer does not match the selected GPU backend".into()),
         }
@@ -853,11 +898,16 @@ pub fn spawn(persist: Persist, backend: Backend) -> Result<GpuActorHandle, Strin
         .spawn(move || {
             let ctx = match backend {
                 Backend::Wgpu => pollster::block_on(GpuContext::new()).map(GpuBackend::Wgpu),
-                Backend::Cuda { ordinal } => CudaLlmDevice::new(ordinal).map(GpuBackend::Cuda).map_err(|e| e.to_string()),
+                Backend::Cuda { ordinal } => {
+                    CudaLlmDevice::new(ordinal).map(GpuBackend::Cuda).map_err(|e| e.to_string())
+                }
             };
             let ctx = match ctx {
                 Ok(ctx) => ctx,
-                Err(err) => { let _ = ready_tx.send(Err(err)); return; }
+                Err(err) => {
+                    let _ = ready_tx.send(Err(err));
+                    return;
+                }
             };
             let _ = ready_tx.send(Ok(()));
             run(ctx, rx, events_for_actor, persist);
@@ -936,9 +986,9 @@ fn handle(
             *next_id += 1;
             let mut chunks = 0;
             let resume_optimizer_state = spec.reuse.as_ref().and_then(|(from, _)| {
-                sessions.get(from).and_then(|session| session.cuda_optimizer_state.clone())
-                    .or_else(|| persist.data_dir.as_ref()
-                        .and_then(|dir| std::fs::read(optimizer_state_path(dir, from)).ok()))
+                sessions.get(from).and_then(|session| session.cuda_optimizer_state.clone()).or_else(|| {
+                    persist.data_dir.as_ref().and_then(|dir| std::fs::read(optimizer_state_path(dir, from)).ok())
+                })
             });
             let mut source_ids: std::collections::HashSet<String> = spec.sources.iter().map(|s| s.id.clone()).collect();
             let mut have: Vec<SourceHave> = Vec::new();
@@ -1083,7 +1133,8 @@ fn handle(
         }
 
         Command::GetOptimizerState { session_id, reply } => {
-            let result = sessions.get(&session_id)
+            let result = sessions
+                .get(&session_id)
                 .and_then(|session| session.cuda_optimizer_state.clone())
                 .ok_or_else(|| format!("no CUDA optimizer state for session {session_id}"));
             let _ = reply.send(result);
@@ -1157,7 +1208,7 @@ fn run_training(
                     }
                 }
                 session.trainer = Some(trainer);
-            },
+            }
             Err(err) => {
                 let _ = reply.send(Err(format!("could not start training: {err}")));
                 return;
@@ -1268,9 +1319,8 @@ fn run_training(
         // A recurrent-core model's loop count is sampled each step, as the
         // page does; any other layer sharing gets `None`.
         let core_loops = session.config.sample_core_loops(&mut session.rng);
-        let result = trainer.train_step(
-            ctx, &batch.inputs, &batch.targets, lr, train.weight_decay, train.grad_clip, core_loops,
-        );
+        let result =
+            trainer.train_step(ctx, &batch.inputs, &batch.targets, lr, train.weight_decay, train.grad_clip, core_loops);
         let report = match result {
             Ok(report) => report,
             Err(err) => {
@@ -1364,9 +1414,8 @@ fn benchmark_session(ctx: &GpuBackend, session: &mut Session, ceiling_ms: f64) -
         }
         let Some(batch) = session.corpus.sample_batch(candidate, t_len, &mut rng) else { break };
         // lr 0: the numbers matter, not what the step learns.
-        let step = |trainer: &mut SessionTrainer| {
-            trainer.train_step(ctx, &batch.inputs, &batch.targets, 0.0, 0.0, 1.0, None)
-        };
+        let step =
+            |trainer: &mut SessionTrainer| trainer.train_step(ctx, &batch.inputs, &batch.targets, 0.0, 0.0, 1.0, None);
         // The first step compiles pipelines and allocates; it is not timed.
         if candidate == CANDIDATES[0] {
             step(&mut trainer).map_err(|err| format!("benchmark step failed: {err}"))?;

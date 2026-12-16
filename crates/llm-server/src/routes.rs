@@ -409,13 +409,20 @@ async fn get_checkpoint(State(state): State<AppState>, Path(id): Path<String>) -
 
 async fn get_optimizer_state(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match state.gpu.get_optimizer_state(id.clone()).await {
-        Ok(bytes) => (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response(),
+        Ok(bytes) => {
+            (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
+        }
         Err(err) => {
-            let on_disk = state.data_dir.as_ref()
+            let on_disk = state
+                .data_dir
+                .as_ref()
                 .filter(|_| valid_id(&id))
                 .and_then(|dir| std::fs::read(gpu_actor::optimizer_state_path(dir, &id)).ok());
             match on_disk {
-                Some(bytes) => (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response(),
+                Some(bytes) => {
+                    (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "application/octet-stream")], bytes)
+                        .into_response()
+                }
                 None => error_response(StatusCode::NOT_FOUND, err),
             }
         }
