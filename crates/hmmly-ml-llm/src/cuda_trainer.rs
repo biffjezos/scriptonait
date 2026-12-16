@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use cudarc::driver::CudaSlice;
 use hmmly_ml_core::ModelArtifact;
-use llm_core::{config::{LayerSharing, ModelConfig}, model::{ModelWeights, ADAM_BETA1, ADAM_BETA2, ADAM_EPS}};
+use llm_core::{config::{LayerSharing, ModelConfig}, model::{ModelWeights, ADAM_BETA1, ADAM_BETA2, ADAM_EPS}, rng::Rng};
 use llm_cuda::CudaLlmDevice;
 
 use crate::{cuda_model::{CudaLlmModel, ForwardCache}, ParameterLayout};
