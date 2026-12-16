@@ -178,6 +178,17 @@ impl GpuContext {
             .await
             .map_err(|e| format!("No WebGPU adapter available in this browser: {e}"))?;
 
+        // Software Vulkan implementations (for example lavapipe) are
+        // useful for shader development but are not valid training devices.
+        // This backend is GPU-only: fail early instead of silently using CPU.
+        let info = adapter.get_info();
+        if info.device_type == wgpu::DeviceType::Cpu {
+            return Err(format!(
+                "refusing software/CPU adapter {:?} ({:?}); a hardware GPU is required",
+                info.name, info.backend
+            ));
+        }
+
         // `adapter.limits()`, not `Limits::default()` or any other
         // Rust-side constant: those are fixed sets of limit fields baked
         // into whatever wgpu version this was built against, and browsers
@@ -251,7 +262,6 @@ impl GpuContext {
             reduce_finish: make_pipeline(&device, "reduce_finish", include_str!("shaders/reduce_finish.wgsl")),
         };
 
-        let info = adapter.get_info();
         let limits = device.limits();
         let is_software = info.device_type == wgpu::DeviceType::Cpu;
         let adapter_summary = format!(
