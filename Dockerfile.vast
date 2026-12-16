@@ -1,0 +1,32 @@
+# Dedicated native GPU training server image.
+# Build from the repository root:
+#   docker build -f Dockerfile.vast -t <registry>/scriptonait-server:latest .
+
+FROM rust:1-bookworm AS builder
+WORKDIR /src
+
+COPY crates/llm-core ./crates/llm-core
+COPY crates/llm-gpu ./crates/llm-gpu
+COPY crates/llm-server ./crates/llm-server
+
+RUN cargo build --release --manifest-path crates/llm-server/Cargo.toml
+
+# The host supplies the NVIDIA driver through the container runtime.
+# The image supplies the Vulkan loader; wgpu uses Vulkan for native Linux.
+FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04 AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libvulkan1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /src/crates/llm-server/target/release/llm-server /usr/local/bin/llm-server
+
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
+ENV LLM_SERVER_BIND=0.0.0.0
+ENV LLM_SERVER_PORT=8420
+ENV LLM_SERVER_DATA_DIR=/data
+
+EXPOSE 8420/tcp
+VOLUME ["/data"]
+
+ENTRYPOINT ["/usr/local/bin/llm-server", "--bind", "0.0.0.0", "--port", "8420", "--data-dir", "/data"]
