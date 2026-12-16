@@ -130,3 +130,31 @@ impl CudaLlmModel {
     }
 }
 
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Run on a CUDA host with:
+    /// cargo test --manifest-path crates/hmmly-ml-llm/Cargo.toml cuda_model_forward_matches_llm_core -- --ignored
+    #[test]
+    #[ignore = "requires an NVIDIA CUDA device, driver, and NVRTC"]
+    fn cuda_model_forward_matches_llm_core() {
+        let config = ModelConfig::default();
+        let weights = ModelWeights::init(&config, 0x5EED);
+        let tokens: Vec<u32> = (0..32).map(|i| (i * 7 % config.vocab_size()) as u32).collect();
+        let layout = config.layer_layout(None);
+        let (expected, _) = llm_core::model::forward(&weights, &config, &tokens, &layout);
+
+        let device = CudaLlmDevice::new(0).expect("CUDA device and NVRTC must initialize");
+        let model = CudaLlmModel::new(&device, config, &weights).unwrap();
+        let actual = model.forward(&device, &tokens).unwrap();
+
+        assert_eq!(actual.len(), expected.len());
+        let max_diff = actual.iter().zip(&expected)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(max_diff <= 1e-3, "full-model CUDA forward max difference {max_diff}");
+    }
+}
