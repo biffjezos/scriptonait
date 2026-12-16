@@ -74,9 +74,7 @@ impl SessionTrainer {
                 .map(Box::new)
                 .map(Self::Wgpu)
                 .map_err(|error| error.to_string()),
-            GpuBackend::Cuda(device) => CudaLlmTrainer::new(device, *config, weights)
-                .map(Box::new)
-                .map(Self::Cuda),
+            GpuBackend::Cuda(device) => CudaLlmTrainer::new(device, *config, weights).map(Box::new).map(Self::Cuda),
         }
     }
     fn train_step(
