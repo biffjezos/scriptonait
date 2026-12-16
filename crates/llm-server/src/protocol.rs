@@ -45,6 +45,8 @@ pub struct ModelConfigUpload {
     pub num_kv_heads: usize,
     pub context_len: usize,
     pub local_window: usize,
+    #[serde(default)]
+    pub rope_theta: Option<f32>,
     pub seed: u64,
     /// How many of `num_layers` depth positions are distinct weight sets
     /// (ALBERT-style static layer sharing — see
