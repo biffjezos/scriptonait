@@ -1,10 +1,10 @@
 # Prompt: build more Scriptonait source lists
 
-You are adding source lists for Scriptonait, a trainer for small language models (30M–125M parameters) that write stories, short stories, novels and screenplays. The target style is psychological and mind-bending fiction: unreliable narrators, non-linear timelines, nested stories, dream logic, madness, the uncanny. Your output is YAML files that Scriptonait downloads and trains on.
+You are maintaining source lists for Scriptonait, a trainer for small language models (start with roughly 30M–60M parameters on a 12 GB Titan Xp-class GPU; consider up to 125M only if the app's live GPU memory estimate and benchmark allow it) that write stories, short stories, novels and screenplays. The current curated corpus is already about 39M tokens; keep the starter corpus in the 35M–45M token range rather than expanding toward billions. The target style is psychological and mind-bending fiction: unreliable narrators, non-linear timelines, nested stories, dream logic, madness, the uncanny. Your output is YAML files that Scriptonait downloads and trains on.
 
 ## Deliverable
 
-Create `scriptonait-sources-03.yaml`, `scriptonait-sources-04.yaml`, and so on in this folder. Each file holds exactly 250 entries. Continue until you run out of good, verified sources; a last file with fewer than 250 entries is allowed only if you say why. Work in order of value, so the best sources land in the earliest file.
+Do not create another source file unless the verified, rights-screened corpus falls below the 35M-token floor. The current two files already meet the target. If a future replacement or addition is needed, keep the total in the 35M–45M-token range; a short final file is preferable to padding. Work in order of value, so the best sources land in the earliest file.
 
 Read `scriptonait-sources-01.yaml` and `scriptonait-sources-02.yaml` first. They define the format and the sources that already exist. Never repeat a URL, and avoid a second edition of a work that is already listed (same title and author).
 
@@ -47,7 +47,7 @@ The training mix is about 70% narrative fiction, 15% plays and screenplays, 10% 
    - Prefer complete works. Short-story collections are good: each story is a clean unit.
 2. **Plays and screenplays.** Public-domain plays with strong dialogue and structure. For screenplays, only scripts that are public domain or openly licensed: silent-film scenarios and intertitle scripts, Project Gutenberg and Wikisource screenplays, scripts published under Creative Commons, amateur scripts whose author allows reuse. State the licence in the tags. If you cannot establish the right to use it, leave it out.
 3. **Non-fiction on mind, memory, time and narrative.** Public-domain psychology, philosophy and cognitive-science books: William James (*The Principles of Psychology*), Freud in the older public-domain translations, Jung's early work, Pierre Janet, Morton Prince (*The Dissociation of a Personality*), Théodule Ribot (*Diseases of Memory*), Bergson (*Time and Free Will*), Hume, Schopenhauer, Nietzsche. Keep these to the 10% share; weight `1`, tag `essay` or `non-fiction`.
-4. **Reference.** A few dozen Wikipedia articles on: consciousness, memory, dissociative identity disorder, dreaming, narrative, unreliable narrator, non-linear narrative, psychoanalysis, perception, time. Use the REST HTML endpoint, `https://en.wikipedia.org/api/rest_v1/page/html/<Title>`. Tag `reference`, `wikipedia`, `cc-by-sa`; weight `0.5`.
+4. **Reference.** Only include reference works when a direct `.txt` or `.md` full-text file is available under a clearly reusable licence. Do not use HTML endpoints or scraped web pages.
 
 ## Do not include
 
@@ -58,10 +58,10 @@ The training mix is about 70% narrative fiction, 15% plays and screenplays, 10% 
 
 ## Verification (do this for every entry)
 
-1. Fetch the URL. It must return HTTP 200 with plain text, or HTML for Wikipedia. Record the real size.
+1. Fetch the URL. It must return HTTP 200 with plain text in a `.txt` or `.md` file. Record the real size.
 2. Confirm the text is English, is the work named in `title`, and is not an error page, a redirect page, or a truncated file. Open the first and last few hundred characters.
 3. Confirm the size is plausible for the work. A novel under 20k characters is a stub; drop it.
-4. Hosts: prefer `raw.githubusercontent.com` (the GITenberg repositories), which allows direct browser downloads. Other hosts are acceptable when they are the best copy, because Scriptonait can download through its own server: `www.gutenberg.org` plain-text files (`/cache/epub/<id>/pg<id>.txt` or `/files/...`), `en.wikisource.org`, `archive.org` full-text links, `en.wikipedia.org`. Do not list a URL you have not fetched yourself.
+4. Formats and hosts: include only direct `.txt` or `.md` files. Prefer `raw.githubusercontent.com` (GITenberg repositories) and Project Gutenberg plain-text downloads (`www.gutenberg.org` `/cache/epub/<id>/pg<id>.txt` or `/files/...`). Do not include HTML pages, Wikipedia REST HTML, PDFs, EPUBs, ZIPs, catalogue pages, or repository landing pages. Do not list a URL you have not fetched yourself.
 5. Do not guess GITenberg repository names. Find them through GitHub search or the Project Gutenberg catalogue and open the file.
 
 ## Report
