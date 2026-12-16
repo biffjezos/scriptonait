@@ -817,6 +817,21 @@ mod tests {
             close(&device.download_f32(&first_moment).unwrap(), &expected_m, 3e-5, "AdamW first moment");
             close(&device.download_f32(&second_moment).unwrap(), &expected_v, 3e-5, "AdamW second moment");
         }
+
+        let reduction_input = device.upload_f32(&[1.0, -2.0, 3.0, 4.0]).unwrap();
+        let mut sum = device.upload_f32(&[99.0]).unwrap();
+        let mut sumsq = device.upload_f32(&[99.0]).unwrap();
+        device.reduce_sum(&reduction_input, &mut sum, 4).unwrap();
+        device.reduce_sumsq(&reduction_input, &mut sumsq, 4).unwrap();
+        close(&device.download_f32(&sum).unwrap(), &[6.0], 1e-6, "sum reduction");
+        close(&device.download_f32(&sumsq).unwrap(), &[30.0], 1e-6, "sum-square reduction");
+
+        let invalid_targets_data = vec![1u32, 0, 3];
+        let invalid_targets = device.runtime.default_stream().clone_htod(&invalid_targets_data).unwrap();
+        assert!(matches!(
+            device.cross_entropy(&logits, &invalid_targets, &mut grad_logits, &mut loss_rows, 3, 3),
+            Err(ComputeError::Unsupported(_))
+        ));
     }
 
     // This test is intentionally opt-in: CI without an NVIDIA driver can
