@@ -365,7 +365,11 @@ export class RemoteBackend extends Backend {
         this.emit('remote-phase', { text: 'Learning the vocabulary on the server…' });
         const learned = await this.postJson(`/session/${this.sessionId}/vocabulary`, { vocab_size: vocabSize });
         console.info('[scriptonait] vocabulary learned on the server', learned);
-        if (!this.remoteOnly) await this.syncCheckpoint(this.sessionId, 0);
+        created.vocab_size = learned.vocab_size;
+        created.params = learned.params;
+        this.remoteModelCreated = { vocab_size: learned.vocab_size, params: learned.params };
+        if (this.remoteOnly) this.setSession(this.sessionId);
+        else await this.syncCheckpoint(this.sessionId, 0);
       }
       // A batch size of 0 asks the server to measure its own device and
       // choose; anything else is the one the page was given.
