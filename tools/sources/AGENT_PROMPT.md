@@ -1,10 +1,10 @@
 # Prompt: build more Scriptonait source lists
 
-You are maintaining source lists for Scriptonait, a trainer for small language models (start with roughly 30M–60M parameters on a 12 GB Titan Xp-class GPU; consider up to 125M only if the app's live GPU memory estimate and benchmark allow it) that write stories, short stories, novels and screenplays. The current curated corpus is already about 39M tokens; keep the starter corpus in the 35M–45M token range rather than expanding toward billions. The target style is psychological and mind-bending fiction: unreliable narrators, non-linear timelines, nested stories, dream logic, madness, the uncanny. Your output is YAML files that Scriptonait downloads and trains on.
+You are maintaining source lists for Scriptonait, a trainer for small language models (start with roughly 30M–60M parameters on a 12 GB Titan Xp-class GPU; consider up to 125M only if the app's live GPU memory estimate and benchmark allow it) that write stories, short stories, novels and screenplays. The current two curated files are only about 39M estimated tokens and are merely a seed set. The first large-corpus target is 500M–1B English tokens (aim for 750M), with 5B and 20B only as later expansion targets after evaluation. Do not confuse corpus size with VRAM: a Titan Xp-class 12 GB GPU can train a small model on a much larger corpus over time. Begin around 30M–60M parameters and use the app's live GPU memory estimate and benchmark. The target style is psychological and mind-bending fiction: unreliable narrators, non-linear timelines, nested stories, dream logic, madness, the uncanny. Your output is YAML files that Scriptonait downloads and trains on.
 
 ## Deliverable
 
-Do not create another source file unless the verified, rights-screened corpus falls below the 35M-token floor. The current two files already meet the target. If a future replacement or addition is needed, keep the total in the 35M–45M-token range; a short final file is preferable to padding. Work in order of value, so the best sources land in the earliest file.
+Build toward 500M–1B estimated English tokens. Use the Gutenberg bulk workflow in GUTENBERG_BULK.md and build_gutenberg_manifest.py as the primary expansion route; do not try to reach the target by manually adding a few dozen books. Split generated URL lists into manageable YAML files only if the Corpus importer requires it. Never claim the target is met until token estimates are calculated from the cleaned texts. Work in order of value, so the best sources land in the earliest file.
 
 Read `scriptonait-sources-01.yaml` and `scriptonait-sources-02.yaml` first. They define the format and the sources that already exist. Never repeat a URL, and avoid a second edition of a work that is already listed (same title and author).
 
@@ -33,14 +33,14 @@ Field rules:
 
 - `title`: the work's title only. No edition text, no "Project Gutenberg", no volume noise unless it is part of the real title.
 - `description`: a short phrase, form then author, such as `"short story by Edgar Allan Poe"`, `"play by Henrik Ibsen"`, `"screenplay by <writer>"`, `"encyclopedia article"`. Scriptonait uses it as the subject of the training instruction, so no licence text, no "plain text", no marketing.
-- `author`, `date`, `language`: `en` only. Translations into English are fine; the original language is not.
-- `# ~Nk tokens`: an estimate, characters divided by 4. Measure it from the real download.
+- `author`, `date`, `language`: `en` only. Translations into English are fine only when the translator's rights are cleared for the user's territory.
+- `# ~Nk tokens`: estimate from the cleaned text (word count × 1.35 is acceptable for planning); mark estimates as estimates and never invent a corpus total.
 - `weight`: how often the source is sampled in training. `2` for a core source (unreliable narrator, psychological, weird, surreal, strong screenplays), `1` for ordinary fiction and plays, `0.5` for reference text.
 - `tags`: a form tag first (`novel`, `short-story`, `play`, `screenplay`, `essay`, `reference`), then `fiction` or `non-fiction`, then `public-domain` (or the licence, such as `cc-by-sa`), then technique labels from this fixed list only: `unreliable-narrator`, `nonlinear-time`, `frame-narrative`, `multiple-narrators`, `epistolary`, `stream-of-consciousness`, `dream-logic`, `madness`, `psychological`, `gothic`, `weird`, `surreal`, `mystery`, `doppelganger`, `time-travel`. Add a label only when you are confident the work really uses the technique. A missing label is better than a wrong one.
 
 ## What to collect
 
-The training mix is about 70% narrative fiction, 15% plays and screenplays, 10% non-fiction on mind and narrative, 5% reference.
+The target training mix is about 60% narrative fiction, 10% plays, 10% psychology and cognition, 10% philosophy, and 10% narrative nonfiction. Reference works are a small supplement, not a substitute for stories.
 
 1. **Fiction that uses the techniques.** Public-domain novels, novellas and short stories. Examples to start from, none exhaustive:
    - Poe, Hoffmann ("The Sandman"), Gogol ("Diary of a Madman", "The Nose"), Dostoevsky ("The Double"), Maupassant ("The Horla"), Machen, Blackwood, Le Fanu, M. R. James, Robert W. Chambers ("The King in Yellow"), Lord Dunsany, Henry James ("The Turn of the Screw"), Ford Madox Ford ("The Good Soldier"), Melville ("Bartleby"), Conrad ("Lord Jim", "Nostromo"), Chesterton ("The Man Who Was Thursday"), Strindberg, Hamsun ("Hunger"), Agatha Christie ("The Murder of Roger Ackroyd", now public domain in the US), Edith Wharton and Kipling ghost stories, Kafka's remaining short work.
