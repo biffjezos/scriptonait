@@ -543,7 +543,7 @@ fn decode_checkpoint_payload(payload: &[u8]) -> Result<(&[u8], &[u8]), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use llm_core::{config::ModelConfig, model::{self, AdamState}, ops};
+    use llm_core::{config::{LayerSharing, ModelConfig}, model::{self, AdamState}, ops};
 
     fn tiny_config() -> ModelConfig {
         ModelConfig {
@@ -566,8 +566,9 @@ mod tests {
         lr: f32,
         weight_decay: f32,
         grad_clip: f32,
+        core_loops: Option<usize>,
     ) -> (f32, f32) {
-        let layout = config.layer_layout(None);
+        let layout = config.layer_layout(core_loops);
         let (logits, cache) = model::forward(weights, config, inputs, &layout);
         let (loss, d_logits) = ops::cross_entropy(&logits, targets, inputs.len(), config.vocab_size());
         let mut gradients = ModelWeights::zeros(config);
@@ -593,6 +594,57 @@ mod tests {
         assert!(decode_checkpoint_payload(b"not-a-checkpoint").is_err());
     }
 
+    /// A recurrent core can run at a sampled depth smaller than its maximum.
+    /// The backward pass must consume the exact layout saved by forward.
+    #[test]
+    #[ignore = "requires an NVIDIA CUDA device, driver, and NVRTC"]
+    fn cuda_recurrent_core_step_matches_llm_core() {
+        let config = ModelConfig {
+            num_layers: 2,
+            hidden_dim: 8,
+            num_heads: 2,
+            num_kv_heads: 1,
+            context_len: 6,
+            local_window: 6,
+            layer_sharing: LayerSharing::RecurrentCore {
+                prelude_layers: 0,
+                coda_layers: 0,
+                core_loop_min: 1,
+                core_loop_max: 2,
+            },
+            ..ModelConfig::default()
+        };
+        let initial = ModelWeights::init(&config, 0xC0DA_2027);
+        let inputs = [1u32, 7, 3, 11, 7, 2];
+        let targets = [7u32, 3, 11, 7, 2, 4];
+        let (lr, decay, clip, core_loops) = (2e-4, 0.03, 0.7, Some(1));
+
+        let mut cpu_weights = initial.clone();
+        let mut cpu_adam = AdamState::new(&config);
+        let (cpu_loss, cpu_norm) = cpu_step(
+            &mut cpu_weights, &mut cpu_adam, &config, &inputs, &targets, lr, decay, clip, core_loops,
+        );
+
+        let device = CudaLlmDevice::new(0).expect("CUDA device and NVRTC must initialize");
+        let mut cuda = CudaLlmTrainer::new(&device, config, &initial).unwrap();
+        let report = cuda.train_batch_with_core_loops(
+            &device, &inputs, &targets, lr, decay, clip, core_loops,
+        ).unwrap();
+        assert!((report.loss - cpu_loss).abs() <= 1e-3, "recurrent loss: CUDA={} CPU={}", report.loss, cpu_loss);
+        assert!((report.grad_norm - cpu_norm).abs() <= 2e-3, "recurrent grad norm: CUDA={} CPU={}", report.grad_norm, cpu_norm);
+
+        let actual = cuda.download_weights(&device).unwrap().to_bytes();
+        let expected = cpu_weights.to_bytes();
+        let max_diff = actual.chunks_exact(4).zip(expected.chunks_exact(4))
+            .map(|(a, b)| {
+                let a = f32::from_le_bytes(a.try_into().unwrap());
+                let b = f32::from_le_bytes(b.try_into().unwrap());
+                (a - b).abs()
+            })
+            .fold(0.0f32, f32::max);
+        assert!(max_diff <= 2e-3, "recurrent-core post-AdamW max weight difference {max_diff}");
+    }
+
     /// Run with:
     /// cargo test --manifest-path crates/hmmly-ml-llm/Cargo.toml cuda_training_step_matches_llm_core -- --ignored
     /// This checks the complete backward/update path, not just individual kernels.
@@ -608,7 +660,7 @@ mod tests {
         let mut cpu_weights = initial.clone();
         let mut cpu_adam = AdamState::new(&config);
         let (cpu_loss, cpu_norm) = cpu_step(
-            &mut cpu_weights, &mut cpu_adam, &config, &inputs, &targets, lr, decay, clip,
+            &mut cpu_weights, &mut cpu_adam, &config, &inputs, &targets, lr, decay, clip, None,
         );
 
         let device = CudaLlmDevice::new(0).expect("CUDA device and NVRTC must initialize");
