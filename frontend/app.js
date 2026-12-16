@@ -23,10 +23,10 @@ import { RemoteBackend } from './backend/remote-backend.js';
 // a backend actually reports a fatal error, well after the whole module
 // (including `showError`'s own declaration) has run.
 //
-// Corpus, model state, checkpoint I/O and inference always run on this
-// browser's own WASM+WebGPU, whichever way Training is set — the model
-// stays real here even when Training is Remote, since the client is
-// always the durable owner (see crates/llm-server's own design note).
+// Corpus editing stays in the browser. Local training and inference use
+// WASM+WebGPU; a fresh Remote model is constructed and trained on the server
+// from a small manifest, so its weights and attention cache never need to
+// fit in this tab. Existing local models can still be uploaded as checkpoints.
 const localBackend = new LocalWasmBackend({ onFatalError: (error) => showError(error) });
 
 /// Whichever backend Training is currently pointed at — `localBackend`
