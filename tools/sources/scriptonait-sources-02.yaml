@@ -1,108 +1,9 @@
 ---
 type: url-list
-# Scriptonait sources, file 2 of 2: 239 entries, ~24.8M tokens
+# Scriptonait sources, file 2 of 2: 198 entries, ~22.9M tokens
 # Curated for stories, scripts and novels; psychological, unreliable-narrator and mind-bending work first.
 # `weight` multiplies how often a source is sampled during training; tags beyond the genre list are technique labels.
 sources:
-  - url: https://raw.githubusercontent.com/GITenberg/Genesis_18105/master/18105.txt
-    # ~12k tokens
-    title: "Genesis"
-    description: "short story by H. Beam Piper"
-    author: "H. Beam Piper"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [short-story, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Graveyard-of-Dreams_18109/master/18109.txt
-    # ~11k tokens
-    title: "Graveyard of Dreams"
-    description: "short story by H. Beam Piper"
-    author: "H. Beam Piper"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [short-story, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Happy-Ending_29206/master/29206.txt
-    # ~8k tokens
-    title: "Happy Ending"
-    description: "short story by Mack Reynolds"
-    author: "Mack Reynolds"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [short-story, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Revolution_23929/master/23929.txt
-    # ~18k tokens
-    title: "Revolution"
-    description: "short story by Mack Reynolds"
-    author: "Mack Reynolds"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [short-story, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Salvage-in-Space_29283/master/29283.txt
-    # ~13k tokens
-    title: "Salvage in Space"
-    description: "short story by Jack Williamson"
-    author: "Jack Williamson"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [short-story, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-Dark-Door_22869/master/22869.txt
-    # ~12k tokens
-    title: "The Dark Door"
-    description: "short story by Nourse"
-    author: "Nourse"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [short-story, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-Happy-Unfortunate_25035/master/25035.txt
-    # ~10k tokens
-    title: "The Happy Unfortunate"
-    description: "short story by Silverberg"
-    author: "Silverberg"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [short-story, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-Judas-Valley_25713/master/25713.txt
-    # ~18k tokens
-    title: "The Judas Valley"
-    description: "short story by Silverberg"
-    author: "Silverberg"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [short-story, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-Link_22876/master/22876.txt
-    # ~8k tokens
-    title: "The Link"
-    description: "short story by Nourse"
-    author: "Nourse"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [short-story, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-Pygmy-Planet_29177/master/29177.txt
-    # ~14k tokens
-    title: "The Pygmy Planet"
-    description: "short story by Jack Williamson"
-    author: "Jack Williamson"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [short-story, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-Runaway-Skyscraper_17355/master/17355.txt
-    # ~23k tokens
-    title: "The Runaway Skyscraper"
-    description: "short story by Leinster"
-    author: "Leinster"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [short-story, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/Amphitryon_2536/master/2536.txt
     # ~21k tokens
     title: "Amphitryon"
@@ -742,15 +643,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Badge-of-Infamy_19471/master/19471.txt
-    # ~48k tokens
-    title: "Badge of Infamy"
-    description: "science fiction story by del Rey"
-    author: "del Rey"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/Bleak-House_1023/master/1023.txt
     # ~495k tokens
     title: "Bleak House"
@@ -760,24 +652,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Brigands-of-the-Moon_19066/master/19066.txt
-    # ~100k tokens
-    title: "Brigands of the Moon"
-    description: "science fiction story by Ray Cummings"
-    author: "Ray Cummings"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Citadel-of-the-Star-Lords_65813/master/65813-0.txt
-    # ~32k tokens
-    title: "Citadel of the Star Lords"
-    description: "science fiction story by Edmond Hamilton"
-    author: "Edmond Hamilton"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/Cousin-Phillis_4268/master/4268.txt
     # ~54k tokens
     title: "Cousin Phillis"
@@ -994,24 +868,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Planet-of-the-Damned_21873/master/21873.txt
-    # ~80k tokens
-    title: "Planet of the Damned"
-    description: "science fiction story by Harry Harrison"
-    author: "Harry Harrison"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Police-Your-Planet_20212/master/20212.txt
-    # ~64k tokens
-    title: "Police Your Planet"
-    description: "science fiction story by del Rey"
-    author: "del Rey"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/Pride-and-Prejudice_1342/master/1342.txt
     # ~174k tokens
     title: "Pride and Prejudice"
@@ -1075,15 +931,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Supermind_22342/master/22342.txt
-    # ~104k tokens
-    title: "Supermind"
-    description: "science fiction story by Randall Garrett"
-    author: "Randall Garrett"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/Tartarin-of-Tarascon_1862/master/1862.txt
     # ~43k tokens
     title: "Tartarin of Tarascon"
@@ -1138,15 +985,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-Colors-of-Space_20796/master/20796.txt
-    # ~66k tokens
-    title: "The Colors of Space"
-    description: "science fiction story by Marion Zimmer Bradley"
-    author: "Marion Zimmer Bradley"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/The-Copy-Cat-and-Other-Stories_1716/master/1716.txt
     # ~116k tokens
     title: "The Copy-Cat and Other Stories"
@@ -1219,15 +1057,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-Door-Through-Space_19726/master/19726.txt
-    # ~60k tokens
-    title: "The Door Through Space"
-    description: "science fiction story by Marion Zimmer Bradley"
-    author: "Marion Zimmer Bradley"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/The-Duchesse-of-Langeais_469/master/469.txt
     # ~79k tokens
     title: "The Duchesse de Langeais"
@@ -1264,15 +1093,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-Golden-Slave_59258/master/59258.txt
-    # ~98k tokens
-    title: "The Golden Slave"
-    description: "science fiction story by Poul Anderson"
-    author: "Poul Anderson"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/The-Golden-Snare_4515/master/4515.txt
     # ~74k tokens
     title: "The Golden Snare"
@@ -1318,15 +1138,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-Impossibles_22338/master/22338.txt
-    # ~74k tokens
-    title: "The Impossibles"
-    description: "science fiction story by Randall Garrett"
-    author: "Randall Garrett"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/The-Jungle-Book_236/master/236.txt
     # ~69k tokens
     title: "The Jungle Book"
@@ -1345,15 +1156,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-Legion-of-Lazarus_32486/master/32486.txt
-    # ~30k tokens
-    title: "The Legion of Lazarus"
-    description: "science fiction story by Edmond Hamilton"
-    author: "Edmond Hamilton"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/The-Little-Regiment-and-Other-Episodes-of-the-American-Civil-War_6979/master/6979.txt
     # ~43k tokens
     title: "The Little Regiment"
@@ -1453,33 +1255,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-Sensitive-Man_31501/master/31501.txt
-    # ~30k tokens
-    title: "The Sensitive Man"
-    description: "science fiction story by Poul Anderson"
-    author: "Poul Anderson"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-Sinister-Invasion_65483/master/65483-0.txt
-    # ~31k tokens
-    title: "The Sinister Invasion"
-    description: "science fiction story by Edmond Hamilton"
-    author: "Edmond Hamilton"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-Sky-Is-Falling_18768/master/18768.txt
-    # ~52k tokens
-    title: "The Sky Is Falling"
-    description: "science fiction story by del Rey"
-    author: "del Rey"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/The-Strength-of-Gideon-and-Other-Stories_15886/master/15886.txt
     # ~83k tokens
     title: "The Strength of Gideon and Other Stories"
@@ -1525,15 +1300,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-White-Invaders_20551/master/20551.txt
-    # ~46k tokens
-    title: "The White Invaders"
-    description: "science fiction story by Ray Cummings"
-    author: "Ray Cummings"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/The-Wind-in-the-Rose-Bush-and-Other-Stories-of-the-Supernatural_1617/master/1617.txt
     # ~56k tokens
     title: "The Wind in the Rose-bush and Other Stories of the Supernatural"
@@ -1561,15 +1327,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain, mystery]
-  - url: https://raw.githubusercontent.com/GITenberg/The-World-with-a-Thousand-Moons_32317/master/32317.txt
-    # ~25k tokens
-    title: "The World with a Thousand Moons"
-    description: "science fiction story by Edmond Hamilton"
-    author: "Edmond Hamilton"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/This-Side-of-Paradise_805/master/805.txt
     # ~121k tokens
     title: "This Side of Paradise"
@@ -1615,15 +1372,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/A-Columbus-of-Space_8673/master/8673.txt
-    # ~100k tokens
-    title: "A Columbus of Space"
-    description: "science fiction story by Serviss"
-    author: "Serviss"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/A-Connecticut-Yankee-in-King-Arthur-s-Court_86/master/86.txt
     # ~164k tokens
     title: "A Connecticut Yankee in King Arthur's Court, Complete"
@@ -1633,15 +1381,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Adaptation_24749/master/24749.txt
-    # ~36k tokens
-    title: "Adaptation"
-    description: "science fiction story by Mack Reynolds"
-    author: "Mack Reynolds"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/Adventures-of-Huckleberry-Finn_76/master/76.txt
     # ~144k tokens
     title: "Adventures of Huckleberry Finn, Complete"
@@ -1651,15 +1390,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/After-world-s-end_70814/master/70814-0.txt
-    # ~51k tokens
-    title: "After world's end"
-    description: "science fiction story by Jack Williamson"
-    author: "Jack Williamson"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/Anna-Karenina_1399/master/1399.txt
     # ~501k tokens
     title: "Anna Karenina"
@@ -1714,15 +1444,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain, mystery]
-  - url: https://raw.githubusercontent.com/GITenberg/Gold-in-the-Sky_23882/master/23882.txt
-    # ~55k tokens
-    title: "Gold in the Sky"
-    description: "science fiction story by Nourse"
-    author: "Nourse"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/Gulliver-s-Travels_829/master/829.txt
     # ~147k tokens
     title: "Gulliver's Travels"
@@ -1759,15 +1480,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Little-Fuzzy_18137/master/18137.txt
-    # ~86k tokens
-    title: "Little Fuzzy"
-    description: "science fiction story by H. Beam Piper"
-    author: "H. Beam Piper"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/Love-of-Life-and-Other-Stories_710/master/710.txt
     # ~67k tokens
     title: "Love of Life"
@@ -1795,15 +1507,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Mercenary_24370/master/24370.txt
-    # ~31k tokens
-    title: "Mercenary"
-    description: "science fiction story by Mack Reynolds"
-    author: "Mack Reynolds"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/Mistress-Wilding_1457/master/1457.txt
     # ~128k tokens
     title: "Mistress Wilding"
@@ -1822,15 +1525,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Murder-in-the-Gunroom_17866/master/17866.txt
-    # ~98k tokens
-    title: "Murder in the Gunroom"
-    description: "science fiction story by H. Beam Piper"
-    author: "H. Beam Piper"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain, mystery]
   - url: https://raw.githubusercontent.com/GITenberg/Four-Short-Stories-By-Emile-Zola_1069/master/1069.txt
     # ~296k tokens
     title: "Nana, The Miller's Daughter, Captain Burle, Death of Olivier Becaille"
@@ -1840,15 +1534,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Operation-Terror_17870/master/17870.txt
-    # ~66k tokens
-    title: "Operation Terror"
-    description: "science fiction story by Leinster"
-    author: "Leinster"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/Piccadilly-Jim_2005/master/2005.txt
     # ~115k tokens
     title: "Piccadilly Jim"
@@ -1864,33 +1549,6 @@ sources:
     description: "science fiction story by E. E. Smith"
     author: "E. E. Smith"
     date: "pre-1929"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Star-Born_18458/master/18458.txt
-    # ~89k tokens
-    title: "Star Born"
-    description: "science fiction story by Andre Norton"
-    author: "Andre Norton"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Star-Surgeon_18492/master/18492.txt
-    # ~74k tokens
-    title: "Star Surgeon"
-    description: "science fiction story by Nourse"
-    author: "Nourse"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/Starman-s-Quest_27444/master/27444.txt
-    # ~67k tokens
-    title: "Starman's Quest"
-    description: "science fiction story by Silverberg"
-    author: "Silverberg"
-    date: "1950s-1960s"
     language: en
     weight: 1
     tags: [novel, science-fiction, fiction, public-domain]
@@ -1984,15 +1642,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-Moon-Metal_8199/master/8199.txt
-    # ~35k tokens
-    title: "The Moon Metal"
-    description: "science fiction story by Serviss"
-    author: "Serviss"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/The-Mysterious-Island_1268/master/1268.txt
     # ~284k tokens
     title: "The Mysterious Island"
@@ -2056,24 +1705,6 @@ sources:
     language: en
     weight: 1
     tags: [novel, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/The-green-girl_71255/master/71255-0.txt
-    # ~56k tokens
-    title: "The green girl"
-    description: "science fiction story by Jack Williamson"
-    author: "Jack Williamson"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
-  - url: https://raw.githubusercontent.com/GITenberg/This-World-Is-Taboo_18172/master/18172.txt
-    # ~54k tokens
-    title: "This World Is Taboo"
-    description: "science fiction story by Leinster"
-    author: "Leinster"
-    date: "1950s-1960s"
-    language: en
-    weight: 1
-    tags: [novel, science-fiction, fiction, public-domain]
   - url: https://raw.githubusercontent.com/GITenberg/Triplanetary_20782/master/20782.txt
     # ~86k tokens
     title: "Triplanetary"
