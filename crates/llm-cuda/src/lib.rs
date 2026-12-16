@@ -24,6 +24,19 @@ pub struct CudaLlmDevice {
     linear_forward_kernel: CudaFunction,
     linear_backward_weights_kernel: CudaFunction,
     linear_backward_input_kernel: CudaFunction,
+    embedding_gather_kernel: CudaFunction,
+    embedding_scatter_add_kernel: CudaFunction,
+    rmsnorm_forward_kernel: CudaFunction,
+    rmsnorm_backward_gain_kernel: CudaFunction,
+    rmsnorm_backward_input_kernel: CudaFunction,
+    rope_kernel: CudaFunction,
+    swiglu_forward_kernel: CudaFunction,
+    swiglu_backward_kernel: CudaFunction,
+    attention_forward_kernel: CudaFunction,
+    attention_backward_kernel: CudaFunction,
+    cross_entropy_kernel: CudaFunction,
+    reduce_sum_kernel: CudaFunction,
+    reduce_sumsq_kernel: CudaFunction,
     info: DeviceInfo,
 }
 
@@ -51,6 +64,33 @@ impl CudaLlmDevice {
         let linear_backward_input_kernel = module.load_function("llm_linear_backward_input")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
 
+        let embedding_gather_kernel = module.load_function("llm_embedding_gather")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let embedding_scatter_add_kernel = module.load_function("llm_embedding_scatter_add")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let rmsnorm_forward_kernel = module.load_function("llm_rmsnorm_forward")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let rmsnorm_backward_gain_kernel = module.load_function("llm_rmsnorm_backward_gain")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let rmsnorm_backward_input_kernel = module.load_function("llm_rmsnorm_backward_input")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let rope_kernel = module.load_function("llm_rope")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let swiglu_forward_kernel = module.load_function("llm_swiglu_forward")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let swiglu_backward_kernel = module.load_function("llm_swiglu_backward")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let attention_forward_kernel = module.load_function("llm_attention_forward")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let attention_backward_kernel = module.load_function("llm_attention_backward")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let cross_entropy_kernel = module.load_function("llm_cross_entropy")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let reduce_sum_kernel = module.load_function("llm_reduce_sum")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let reduce_sumsq_kernel = module.load_function("llm_reduce_sumsq")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+
         Ok(Self {
             context,
             _module: module,
@@ -60,6 +100,19 @@ impl CudaLlmDevice {
             linear_forward_kernel,
             linear_backward_weights_kernel,
             linear_backward_input_kernel,
+    embedding_gather_kernel: CudaFunction,
+    embedding_scatter_add_kernel: CudaFunction,
+    rmsnorm_forward_kernel: CudaFunction,
+    rmsnorm_backward_gain_kernel: CudaFunction,
+    rmsnorm_backward_input_kernel: CudaFunction,
+    rope_kernel: CudaFunction,
+    swiglu_forward_kernel: CudaFunction,
+    swiglu_backward_kernel: CudaFunction,
+    attention_forward_kernel: CudaFunction,
+    attention_backward_kernel: CudaFunction,
+    cross_entropy_kernel: CudaFunction,
+    reduce_sum_kernel: CudaFunction,
+    reduce_sumsq_kernel: CudaFunction,
             info: DeviceInfo {
                 backend: ComputeBackend::Cuda,
                 ordinal,
