@@ -6,9 +6,11 @@
 //! parameter ordering and checkpoint-compatible serialization.
 
 mod cuda_model;
+mod cuda_trainer;
 mod parameters;
 
 pub use cuda_model::CudaLlmModel;
+pub use cuda_trainer::{CudaLlmTrainer, CudaStepReport};
 
 pub use parameters::{ParameterLayout, ParameterTensor};
 
