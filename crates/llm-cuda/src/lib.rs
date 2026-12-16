@@ -547,7 +547,7 @@ impl CudaLlmDevice {
             (pn,probs.len()),(qn,grad_q.len()),(kn,grad_k.len()),(kn,grad_v.len())] {
             self.check_count(need,have)?;
         }
-        if heads == 0 || kv_heads == 0 || heads % kv_heads != 0 || band == 0 {
+        if heads == 0 || kv_heads == 0 || !heads.is_multiple_of(kv_heads) || band == 0 {
             return Err(ComputeError::Unsupported("invalid grouped-query attention dimensions".into()));
         }
         let tasks = self.checked_product(rows, heads)?;
