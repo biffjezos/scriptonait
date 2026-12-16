@@ -117,6 +117,25 @@ impl CudaLlmTrainer {
         )
     }
 
+    /// Sample recurrent-core depth from the same RNG policy as llm-core,
+    /// once per batch/update, then use that layout for every sequence.
+    #[allow(clippy::too_many_arguments)]
+    pub fn train_batch_sampled(
+        &mut self,
+        device: &CudaLlmDevice,
+        inputs: &[u32],
+        targets: &[u32],
+        learning_rate: f32,
+        weight_decay: f32,
+        grad_clip: f32,
+        rng: &mut Rng,
+    ) -> Result<CudaStepReport, String> {
+        let core_loops = self.model.config().sample_core_loops(rng);
+        self.train_batch_with_core_loops(
+            device, inputs, targets, learning_rate, weight_decay, grad_clip, core_loops,
+        )
+    }
+
     /// Train using the same sampled recurrent-core depth for every sequence
     /// in this batch, matching llm-core's per-step layout semantics.
     #[allow(clippy::too_many_arguments)]
