@@ -272,7 +272,9 @@ export class RemoteBackend extends Backend {
       this.emit('remote-session', { sessionId: null, lastSessionId: sessionId, url: this.baseUrl });
       return { state: 'snapshot', step: status.step };
     }
-    await this.deleteSession(sessionId, { keepCorpus: true }).catch(() => {});
+    // Keep a finished session available until a follow-on session has
+    // copied its CUDA optimizer sidecar. startTraining releases it after
+    // creating the replacement session.
     this.emit('remote-session', { sessionId: null, lastSessionId: sessionId, url: this.baseUrl });
     return { state: status.state, step: status.step };
   }
@@ -334,6 +336,7 @@ export class RemoteBackend extends Backend {
       reuse_from: reuseFrom,
       keep_ids: sources.map((s) => s.id),
     });
+    if (reuseFrom) await this.deleteSession(reuseFrom, { keepCorpus: true }).catch(() => {});
     const have = new Map((created.have || []).map((h) => [h.id, h]));
     this.setSession(created.sessionId);
     try {
