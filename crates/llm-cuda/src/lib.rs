@@ -764,6 +764,59 @@ mod tests {
         close(&device.download_f32(&grad_logits).unwrap(), &cpu_grad, 3e-5, "cross entropy gradient");
         let gpu_loss = device.download_f32(&loss_rows).unwrap().iter().sum::<f32>() / 3.0;
         assert!((gpu_loss - cpu_loss).abs() < 3e-5, "cross entropy loss: CUDA={gpu_loss}, llm-core={cpu_loss}");
+
+        let linear_rows = 2usize;
+        let linear_in = 3usize;
+        let linear_out = 2usize;
+        let linear_x_data = vec![0.2, -0.3, 0.7, 0.5, 0.1, -0.4];
+        let linear_w_data = vec![0.4, -0.2, 0.3, -0.1, 0.6, 0.2];
+        let linear_dy_data = vec![0.3, -0.5, 0.8, 0.2];
+        let (cpu_dx, cpu_dw) = llm_core::ops::linear_bwd(
+            &linear_dy_data, &linear_x_data, &linear_w_data,
+            linear_rows, linear_in, linear_out,
+        );
+        let linear_x = device.upload_f32(&linear_x_data).unwrap();
+        let linear_w = device.upload_f32(&linear_w_data).unwrap();
+        let linear_dy = device.upload_f32(&linear_dy_data).unwrap();
+        let mut linear_dx = device.allocate_f32(linear_rows * linear_in).unwrap();
+        let mut linear_dw = device.allocate_f32(linear_out * linear_in).unwrap();
+        device.linear_backward_input(
+            &linear_dy, &linear_w, &mut linear_dx, linear_rows, linear_in, linear_out,
+        ).unwrap();
+        device.linear_backward_weights(
+            &linear_dy, &linear_x, &mut linear_dw, linear_rows, linear_in, linear_out,
+        ).unwrap();
+        close(&device.download_f32(&linear_dx).unwrap(), &cpu_dx, 3e-5, "linear backward input");
+        close(&device.download_f32(&linear_dw).unwrap(), &cpu_dw, 3e-5, "linear backward weights");
+
+        let initial_weights = vec![0.5, -0.25, 1.0];
+        let gradients = vec![0.2, -0.4, 0.1];
+        let mut adam_weights = device.upload_f32(&initial_weights).unwrap();
+        let adam_gradients = device.upload_f32(&gradients).unwrap();
+        let mut first_moment = device.allocate_f32(3).unwrap();
+        let mut second_moment = device.allocate_f32(3).unwrap();
+        let (beta1, beta2, epsilon, learning_rate, weight_decay) = (0.9f32, 0.95f32, 1e-8f32, 0.01f32, 0.01f32);
+        let mut expected_weights = initial_weights.clone();
+        let mut expected_m = vec![0.0f32; 3];
+        let mut expected_v = vec![0.0f32; 3];
+        for step in 1..=2 {
+            let bias1 = 1.0 - beta1.powi(step);
+            let bias2 = 1.0 - beta2.powi(step);
+            for i in 0..3 {
+                expected_m[i] = beta1 * expected_m[i] + (1.0 - beta1) * gradients[i];
+                expected_v[i] = beta2 * expected_v[i] + (1.0 - beta2) * gradients[i] * gradients[i];
+                let m_hat = expected_m[i] / bias1;
+                let v_hat = expected_v[i] / bias2;
+                expected_weights[i] -= learning_rate * (m_hat / (v_hat.sqrt() + epsilon) + weight_decay * expected_weights[i]);
+            }
+            device.adamw(
+                &mut adam_weights, &adam_gradients, &mut first_moment, &mut second_moment,
+                3, 1.0, learning_rate, beta1, beta2, epsilon, weight_decay, bias1, bias2,
+            ).unwrap();
+            close(&device.download_f32(&adam_weights).unwrap(), &expected_weights, 3e-5, "AdamW weights");
+            close(&device.download_f32(&first_moment).unwrap(), &expected_m, 3e-5, "AdamW first moment");
+            close(&device.download_f32(&second_moment).unwrap(), &expected_v, 3e-5, "AdamW second moment");
+        }
     }
 
     // This test is intentionally opt-in: CI without an NVIDIA driver can
