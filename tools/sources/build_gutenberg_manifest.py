@@ -102,7 +102,7 @@ def year_value(value):
                 return None
         return min(years) if years else None
     try:
-        return int(value)
+        return int(float(value))
     except (TypeError, ValueError):
         return None
 
