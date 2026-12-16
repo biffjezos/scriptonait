@@ -23,10 +23,10 @@ import { RemoteBackend } from './backend/remote-backend.js';
 // a backend actually reports a fatal error, well after the whole module
 // (including `showError`'s own declaration) has run.
 //
-// Corpus, model state, checkpoint I/O and inference always run on this
-// browser's own WASM+WebGPU, whichever way Training is set — the model
-// stays real here even when Training is Remote, since the client is
-// always the durable owner (see crates/llm-server's own design note).
+// Corpus editing stays in the browser. Local training and inference use
+// WASM+WebGPU; a fresh Remote model is constructed and trained on the server
+// from a small manifest, so its weights and attention cache never need to
+// fit in this tab. Existing local models can still be uploaded as checkpoints.
 const localBackend = new LocalWasmBackend({ onFatalError: (error) => showError(error) });
 
 /// Whichever backend Training is currently pointed at — `localBackend`
@@ -172,21 +172,28 @@ const REMOTE_AUTO_LR_TRAINED = 5e-5;
 /// own caller has already ensured a local model exists (Train creates
 /// one first if there wasn't one), carrying the already-learned
 /// vocabulary the remote session has to match.
-async function startRemoteTraining(settings, { learnVocabulary = false } = {}) {
-  // No time limit: the worker answers requests in order, and with a large
-  // corpus it can still be taking in sources when this one arrives.
-  const { bytes } = await call('export-checkpoint', {}, [], 0);
-  const checkpointBase64 = bytesToBase64(new Uint8Array(bytes));
-  // Auto mode's rate isn't in `settings` (see readTrainingSettings) — a
-  // remote job needs the one number decided now, from this model's
-  // current token count, since nothing on the remote end will revisit
-  // it the way the local worker's own loop does.
+async function startRemoteTraining(settings, {
+  learnVocabulary = false, modelConfig = null, resumeRemoteOnly = false,
+} = {}) {
+  // A new remote model is described by a small manifest. Its weights and
+  // training buffers are constructed on the server, never in this tab.
+  let checkpointBase64;
   let peakLearningRate = settings.peakLearningRate;
-  if (settings.autoLearningRate) {
-    const { numbers } = await call('training-plan', { batchSize: settings.batchSize }, [], 0);
-    peakLearningRate = numbers.tokensSeen < numbers.params * REMOTE_TOKENS_PER_PARAM
-      ? REMOTE_AUTO_LR_FROM_SCRATCH
-      : REMOTE_AUTO_LR_TRAINED;
+  if (modelConfig) {
+    if (settings.autoLearningRate) peakLearningRate = REMOTE_AUTO_LR_FROM_SCRATCH;
+  } else if (resumeRemoteOnly) {
+    if (settings.autoLearningRate) peakLearningRate = REMOTE_AUTO_LR_TRAINED;
+  } else {
+    // Existing local models still travel as checkpoints, preserving their
+    // learned vocabulary and weights exactly.
+    const { bytes } = await call('export-checkpoint', {}, [], 0);
+    checkpointBase64 = bytesToBase64(new Uint8Array(bytes));
+    if (settings.autoLearningRate) {
+      const { numbers } = await call('training-plan', { batchSize: settings.batchSize }, [], 0);
+      peakLearningRate = numbers.tokensSeen < numbers.params * REMOTE_TOKENS_PER_PARAM
+        ? REMOTE_AUTO_LR_FROM_SCRATCH
+        : REMOTE_AUTO_LR_TRAINED;
+    }
   }
   // Auto batch size: 0 asks the server to measure its own device after the
   // corpus is uploaded; a typed one is used as it is.
@@ -194,9 +201,12 @@ async function startRemoteTraining(settings, { learnVocabulary = false } = {}) {
     ? 'Uploading the corpus, then learning the vocabulary on the server…'
     : 'Uploading the corpus…';
   const remoteConfig = await db.getRemoteServerConfig();
-  await trainCall('train', {
+  const remoteResult = await trainCall('train', {
     reuseFrom: (remoteConfig && remoteConfig.lastSessionId) || null,
     checkpointBase64,
+    config: modelConfig,
+    remoteOnly: Boolean(modelConfig || resumeRemoteOnly),
+    resumeRemoteOnly,
     sources: remoteSourcesPayload(await serverLibrary()),
     batchSize: settings.batchSizeTyped ? settings.batchSize : 0,
     learnVocabulary,
@@ -211,7 +221,7 @@ async function startRemoteTraining(settings, { learnVocabulary = false } = {}) {
     sourceBalance: settings.sourceBalance,
     boundarySampleRate: settings.boundarySampleRate,
   });
-  return peakLearningRate;
+  return { peakLearningRate, created: remoteResult && remoteResult.created };
 }
 
 /// Matches worker.js. A stored profile from an older benchmark measured
@@ -855,6 +865,13 @@ async function refreshShapeEstimate() {
   renderArchitecture();
   const box = $('shape-estimate');
   if (!box) return;
+  // Remote model construction is priced and validated by the server.
+  // A browser-side estimate is both irrelevant and misleading here.
+  if (trainingBackendPref === 'remote') {
+    box.textContent = '';
+    box.className = 'hint shape-estimate';
+    return;
+  }
   // With a model loaded the fields state its shape and cannot be
   // changed, so there is nothing to price.
   if (model) {
@@ -917,7 +934,7 @@ async function refreshShapeEstimate() {
 function renderModel(info) {
 
   model = info;
-  $('generate-btn').disabled = !info;
+  $('generate-btn').disabled = !info || Boolean(info.remoteOnly);
   $('train-btn').disabled = !info;
   renderModelShape(info);
   if (!info) return;
@@ -3173,6 +3190,7 @@ async function applyTrainingBackendPref(pref, { persist } = {}) {
   } else {
     trainingBackend = localBackend;
   }
+  refreshShapeEstimate();
   if (persist) {
     await db.putDevicePreference({ trainingDevice: pref, inferenceDevice: inferenceDevicePref });
   }
@@ -3198,7 +3216,9 @@ $('remote-idle-timeout').addEventListener('change', async () => {
   await db.putRemoteServerConfig({ idleTimeoutMinutes: remoteIdleTimeoutSeconds() / 60 });
 });
 
-onStream('remote-session', ({ sessionId, url, lastSessionId }) => {
+onStream('remote-session', ({
+  sessionId, url, lastSessionId, remoteOnly, remoteModelConfig, remoteModelCreated,
+}) => {
   if (sessionId) {
     lastRemoteSampleStep = 0;
     lastRemoteMeasureStep = 0;
@@ -3207,8 +3227,15 @@ onStream('remote-session', ({ sessionId, url, lastSessionId }) => {
     lastRemoteQuality = null;
   }
   const change = sessionId
-    ? { sessionId, sessionUrl: url }
-    : { sessionId: null, ...(lastSessionId ? { lastSessionId } : {}) };
+    ? { sessionId, sessionUrl: url, remoteOnly: Boolean(remoteOnly) }
+    : { sessionId: null, remoteOnly: Boolean(remoteOnly), ...(lastSessionId ? { lastSessionId } : {}) };
+  if (remoteOnly) {
+    if (remoteModelConfig) change.remoteModelConfig = remoteModelConfig;
+    if (remoteModelCreated) change.remoteModelCreated = remoteModelCreated;
+  } else {
+    change.remoteModelConfig = null;
+    change.remoteModelCreated = null;
+  }
   db.putRemoteServerConfig(change).catch(() => {});
 });
 
@@ -3252,6 +3279,36 @@ $('inference-device').addEventListener('change', async (event) => {
   });
 });
 
+/// A lightweight UI descriptor for a model whose weights stay on the
+/// remote server. It is enough to show the architecture and continue
+/// remote training, but it deliberately cannot enable local generation.
+function remoteModelInfo(config, created) {
+  const grouped = Number(config.unique_layers) > 0 && Number(config.unique_layers) !== Number(config.num_layers);
+  const layerSharing = config.layer_sharing || (grouped ? 'grouped' : 'off');
+  return {
+    layers: config.num_layers,
+    layerSharing,
+    uniqueLayers: config.unique_layers || config.num_layers,
+    preludeLayers: config.prelude_layers || 0,
+    codaLayers: config.coda_layers || 0,
+    coreLoopMin: config.core_loop_min || 1,
+    coreLoopMax: config.core_loop_max || 1,
+    hidden: config.hidden_dim,
+    heads: config.num_heads,
+    kvHeads: config.num_kv_heads,
+    contextLen: config.context_len,
+    window: config.local_window,
+    ropeTheta: config.rope_theta || 10000,
+    vocabSize: created.vocab_size,
+    params: created.params,
+    step: 0,
+    pretrained: false,
+    device: 'remote GPU',
+    usingGpu: true,
+    remoteOnly: true,
+  };
+}
+
 /// The page was closed or reloaded while a remote run was going. The
 /// server's last snapshot comes down first (so the local model is current
 /// before anything else), then, if the run is still going, the page
@@ -3260,8 +3317,21 @@ async function reattachRemoteRun() {
   await trainCall('update-training-settings', readTrainingSettings());
   $('train-stats').textContent = 'Looking for a run on the remote server…';
   const config = await db.getRemoteServerConfig();
+  if (!model && config && config.remoteOnly && config.remoteModelConfig && config.remoteModelCreated) {
+    renderModel(remoteModelInfo(config.remoteModelConfig, config.remoteModelCreated));
+  }
   const knownSessionId = config && config.sessionId && config.sessionUrl === config.url ? config.sessionId : null;
-  const result = await trainCall('recover', { knownSessionId, localStep: (model && model.step) || 0 });
+  const result = await trainCall('recover', {
+    knownSessionId,
+    localStep: (model && model.step) || 0,
+    remoteOnly: Boolean(config && config.remoteOnly),
+    remoteModelConfig: config && config.remoteModelConfig,
+    remoteModelCreated: config && config.remoteModelCreated,
+  });
+  if (model && model.remoteOnly && Number.isFinite(Number(result.step))) {
+    model.step = Number(result.step);
+    stageStartStep = Number(result.step);
+  }
   if (result.state === 'training') {
     training = true;
     $('live-controls').hidden = false;
@@ -3328,29 +3398,47 @@ $('train-btn').addEventListener('click', async () => {
   let runningRemotely = false;
   let learnRemoteVocabulary = false;
   try {
-    // One button, two jobs. With no model, make one first — nobody
-    // should have to know that "create an untrained model" is a separate
-    // step from "train it", because it never isn't.
+    // Local construction remains local. In Remote mode a fresh shape is
+    // sent as a manifest and the server builds it after checking its own
+    // device limits; no WASM model or attention cache is allocated here.
+    let remoteModelConfig = null;
     if (!model) {
-      $('train-stats').textContent = 'Making a new model…';
-      renderModel(
-        await call('create-model', {
-          layers: Number($('cfg-layers').value),
-          ...currentLayerSharingFields(),
-          hidden: Number($('cfg-hidden').value),
-          heads: Number($('cfg-heads').value),
-          kvHeads: Number($('cfg-kv-heads').value),
-          contextLen: Number($('cfg-context').value),
-          window: Number($('cfg-window').value),
-          ropeTheta: Number($('cfg-rope-theta').value),
-          seed: Math.floor(Math.random() * 1e9),
-        }),
-      );
       if (trainingBackendPref === 'remote') {
-        // The server learns the vocabulary, from the corpus it is sent, and
-        // returns the rebuilt model. Nothing is tokenized on this machine.
+        const sharing = currentLayerSharingFields();
+        remoteModelConfig = {
+          num_layers: Number($('cfg-layers').value),
+          hidden_dim: Number($('cfg-hidden').value),
+          num_heads: Number($('cfg-heads').value),
+          num_kv_heads: Number($('cfg-kv-heads').value),
+          context_len: Number($('cfg-context').value),
+          local_window: Number($('cfg-window').value),
+          layer_sharing: sharing.layerSharing,
+          rope_theta: Number($('cfg-rope-theta').value) || 10000,
+          seed: Math.floor(Math.random() * 1e9),
+          ...(sharing.layerSharing === 'grouped' ? { unique_layers: sharing.uniqueLayers } : {}),
+          ...(sharing.layerSharing === 'recurrent' ? {
+            prelude_layers: sharing.preludeLayers,
+            coda_layers: sharing.codaLayers,
+            core_loop_min: sharing.coreLoopMin,
+            core_loop_max: sharing.coreLoopMax,
+          } : {}),
+        };
         learnRemoteVocabulary = true;
       } else {
+        $('train-stats').textContent = 'Making a new model…';
+        renderModel(
+          await call('create-model', {
+            layers: Number($('cfg-layers').value),
+            ...currentLayerSharingFields(),
+            hidden: Number($('cfg-hidden').value),
+            heads: Number($('cfg-heads').value),
+            kvHeads: Number($('cfg-kv-heads').value),
+            contextLen: Number($('cfg-context').value),
+            window: Number($('cfg-window').value),
+            ropeTheta: Number($('cfg-rope-theta').value),
+            seed: Math.floor(Math.random() * 1e9),
+          }),
+        );
         await syncAllSources();
         // Learn the vocabulary from the text now, while the model is still
         // untrained: one token per byte costs about four times the tokens,
@@ -3388,7 +3476,15 @@ $('train-btn').addEventListener('click', async () => {
         return;
       }
       const remoteSettings = readTrainingSettings();
-      const remotePeakLr = await startRemoteTraining(remoteSettings, { learnVocabulary: learnRemoteVocabulary });
+      const remoteStart = await startRemoteTraining(remoteSettings, {
+        learnVocabulary: learnRemoteVocabulary,
+        modelConfig: remoteModelConfig,
+        resumeRemoteOnly: Boolean(model && model.remoteOnly),
+      });
+      const remotePeakLr = remoteStart.peakLearningRate;
+      if (remoteModelConfig && remoteStart.created) {
+        renderModel(remoteModelInfo(remoteModelConfig, remoteStart.created));
+      }
       runningRemotely = true;
       await call('remote-run-start', {
         id: (crypto.randomUUID && crypto.randomUUID()) || String(Date.now()),

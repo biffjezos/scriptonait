@@ -1,12 +1,11 @@
 import { Backend } from './backend.js';
 
 /// Speaks to `llm-server` (a native binary the user runs on their own
-/// GPU machine — see crates/llm-server) over plain HTTP + Server-Sent
-/// Events, fulfilling the same `Backend` contract `LocalWasmBackend`
-/// does so `app.js`'s training call sites don't need to know which one
-/// they're talking to. Only training is ever routed here — inference
-/// has no remote endpoint (see llm-server's own "non-goals": staying
-/// local is what keeps a remote GPU box billed for training only).
+/// GPU machine — see crates/llm-server) over HTTP + Server-Sent Events.
+/// Fresh models can be constructed remotely from a small architecture
+/// manifest; existing local models can be uploaded as checkpoints. Training
+/// progress is streamed back, while remote-only weights stay on the server
+/// rather than being downloaded into a browser that may not fit them.
 ///
 /// Job-based, not per-step: `call('train', ...)` uploads a checkpoint
 /// snapshot and the corpus once, the server runs its own training loop,
@@ -70,6 +69,9 @@ export class RemoteBackend extends Backend {
     this.syncEveryStep = 1000;
     this.idleTimeoutSeconds = 0;
     this.pingTimer = null;
+    this.remoteOnly = false;
+    this.remoteModelConfig = null;
+    this.remoteModelCreated = null;
   }
 
   call(type, payload = {}) {
@@ -208,7 +210,11 @@ export class RemoteBackend extends Backend {
     this.sessionId = sessionId;
     if (sessionId) this.startPing();
     else this.stopPing();
-    this.emit('remote-session', { sessionId, url: this.baseUrl });
+    this.emit('remote-session', {
+      sessionId, url: this.baseUrl, remoteOnly: this.remoteOnly,
+      remoteModelConfig: this.remoteModelConfig,
+      remoteModelCreated: this.remoteModelCreated,
+    });
   }
 
   async listSessions() {
@@ -227,7 +233,13 @@ export class RemoteBackend extends Backend {
   /// loss curve; a run that finished while this page was away is pulled if it
   /// is ahead of the local model (`localStep`); the session this project last
   /// used (`knownSessionId`) is reattached even when only its snapshot is left.
-  async recover({ knownSessionId = null, localStep = 0 } = {}) {
+  async recover({
+    knownSessionId = null, localStep = 0, remoteOnly = false,
+    remoteModelConfig = null, remoteModelCreated = null,
+  } = {}) {
+    this.remoteOnly = Boolean(remoteOnly);
+    this.remoteModelConfig = remoteModelConfig;
+    this.remoteModelCreated = remoteModelCreated;
     const sessions = await this.listSessions();
     const training = sessions.find((run) => run.state === 'training');
     const known = knownSessionId && sessions.find((run) => run.id === knownSessionId);
@@ -258,7 +270,7 @@ export class RemoteBackend extends Backend {
       return { state: 'gone' };
     }
     const status = await this.readJsonResponse(res);
-    await this.syncCheckpoint(sessionId, status.step ?? 0);
+    if (!this.remoteOnly) await this.syncCheckpoint(sessionId, status.step ?? 0);
     if (status.state === 'training') {
       this.lastSyncStep = status.step ?? 0;
       this.setSession(sessionId);
@@ -267,14 +279,15 @@ export class RemoteBackend extends Backend {
       return { state: 'training', step: status.step };
     }
     if (status.state === 'snapshot') {
-      // Keep the checkpoint and its CUDA optimizer sidecar available so
-      // the next session can resume the same Adam moments.
+      // Retain the checkpoint and CUDA optimizer sidecar for the next run.
       this.emit('remote-session', { sessionId: null, lastSessionId: sessionId, url: this.baseUrl });
       return { state: 'snapshot', step: status.step };
     }
-    // Keep a finished session available until a follow-on session has
-    // copied its CUDA optimizer sidecar. startTraining releases it after
-    // creating the replacement session.
+    if (this.remoteOnly && status.state === 'ready') {
+      this.setSession(sessionId);
+      return { state: 'ready', step: status.step };
+    }
+    // Keep a finished session available until the next session has reused it.
     this.emit('remote-session', { sessionId: null, lastSessionId: sessionId, url: this.baseUrl });
     return { state: status.state, step: status.step };
   }
@@ -297,25 +310,34 @@ export class RemoteBackend extends Backend {
   /// once here — see the module doc on why this is job-based.
   async startTraining(payload) {
     const {
-      checkpointBase64, sources = [], batchSize, peakLearningRate, maxSteps, autosaveFrequencySteps,
+      checkpointBase64, config = null, remoteOnly = false, resumeRemoteOnly = false,
+      sources = [], batchSize, peakLearningRate, maxSteps, autosaveFrequencySteps,
       learnVocabulary = false, vocabSize = 0, idleTimeoutSeconds = 0, reuseFrom = null,
       instructionShareStart = 0, instructionShareEnd = 0, sourceBalance = 'even', boundarySampleRate = null,
       stageStartStep = 0,
     } = payload;
+    this.remoteOnly = Boolean(remoteOnly);
+    if (resumeRemoteOnly && !this.sessionId) {
+      throw new Error('The server-side model session is no longer available. Reconnect to the server that owns this model before continuing.');
+    }
     this.idleTimeoutSeconds = Math.max(0, Math.floor(Number(idleTimeoutSeconds) || 0));
     this.syncEveryStep = Math.max(1, Number(autosaveFrequencySteps) || 1000);
     this.lastSyncStep = 0;
     this.smoothedLoss = null;
     // The session is made from the checkpoint alone; the corpus follows
     // in pieces, since a real one is far larger than one request may be.
-    const created = await this.postJson('/session', {
-      checkpoint_base64: checkpointBase64,
+    if (config) this.remoteModelConfig = config;
+    const created = resumeRemoteOnly && this.remoteOnly && this.sessionId
+      ? { sessionId: this.sessionId, have: [] }
+      : await this.postJson('/session', {
+      ...(config ? { config } : { checkpoint_base64: checkpointBase64 }),
       sources: [],
       // The server may still hold the last run's text: it says which
       // sources it has, and only the others go up.
       reuse_from: reuseFrom,
       keep_ids: sources.map((s) => s.id),
     });
+    if (config) this.remoteModelCreated = { vocab_size: created.vocab_size, params: created.params };
     if (reuseFrom) await this.deleteSession(reuseFrom, { keepCorpus: true }).catch(() => {});
     const have = new Map((created.have || []).map((h) => [h.id, h]));
     this.setSession(created.sessionId);
@@ -349,7 +371,11 @@ export class RemoteBackend extends Backend {
         this.emit('remote-phase', { text: 'Learning the vocabulary on the server…' });
         const learned = await this.postJson(`/session/${this.sessionId}/vocabulary`, { vocab_size: vocabSize });
         console.info('[scriptonait] vocabulary learned on the server', learned);
-        await this.syncCheckpoint(this.sessionId, 0);
+        created.vocab_size = learned.vocab_size;
+        created.params = learned.params;
+        this.remoteModelCreated = { vocab_size: learned.vocab_size, params: learned.params };
+        if (this.remoteOnly) this.setSession(this.sessionId);
+        else await this.syncCheckpoint(this.sessionId, 0);
       }
       // A batch size of 0 asks the server to measure its own device and
       // choose; anything else is the one the page was given.
@@ -373,11 +399,14 @@ export class RemoteBackend extends Backend {
       });
     } catch (error) {
       await this.deleteSession(this.sessionId).catch(() => {});
+      this.remoteOnly = false;
+      this.remoteModelConfig = null;
+      this.remoteModelCreated = null;
       this.setSession(null);
       throw error;
     }
     this.connectEvents(this.sessionId);
-    return { started: true, sessionId: this.sessionId };
+    return { started: true, sessionId: this.sessionId, created };
   }
 
   async stopTraining() {
@@ -401,6 +430,9 @@ export class RemoteBackend extends Backend {
   /// tab's own Autosave Frequency already governs for local runs (no
   /// second, hidden copy of that setting).
   async syncCheckpoint(sessionId, step) {
+    // A server-constructed model may be larger than this browser can
+    // represent. Keep it server-side; do not download its checkpoint.
+    if (this.remoteOnly) return;
     const res = await fetch(`${this.baseUrl}/session/${sessionId}/checkpoint`, {
       headers: this.authHeaders(),
     });
@@ -491,6 +523,12 @@ export class RemoteBackend extends Backend {
     }
     this.emit('train-stopped', { step: event.step, reason: event.reason });
     if (this.abortController) this.abortController.abort();
+    if (this.remoteOnly) {
+      // Keep the server-owned weights and session alive so the next run
+      // can continue from this checkpoint without downloading it.
+      this.setSession(sessionId);
+      return;
+    }
     await this.deleteSession(sessionId, { keepCorpus: true }).catch(() => {});
     this.emit('remote-session', { sessionId: null, lastSessionId: sessionId, url: this.baseUrl });
     if (this.sessionId === sessionId) this.setSession(null);

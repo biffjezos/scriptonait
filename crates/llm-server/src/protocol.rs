@@ -45,15 +45,23 @@ pub struct ModelConfigUpload {
     pub num_kv_heads: usize,
     pub context_len: usize,
     pub local_window: usize,
+    #[serde(default)]
+    pub layer_sharing: Option<String>,
+    #[serde(default)]
+    pub prelude_layers: Option<usize>,
+    #[serde(default)]
+    pub coda_layers: Option<usize>,
+    #[serde(default)]
+    pub core_loop_min: Option<usize>,
+    #[serde(default)]
+    pub core_loop_max: Option<usize>,
+    #[serde(default)]
+    pub rope_theta: Option<f32>,
     pub seed: u64,
-    /// How many of `num_layers` depth positions are distinct weight sets
-    /// (ALBERT-style static layer sharing — see
-    /// `llm_core::config::LayerSharing::UniformGroups`). Absent from a
-    /// client that predates sharing, or a client that just isn't using
-    /// it — defaults to `num_layers`, today's behavior. Remote training
-    /// doesn't yet have a wire field for `LayerSharing::RecurrentCore`
-    /// (Geiping et al. 2025's variable loop count) — only local training
-    /// supports that mode today.
+    /// Number of distinct weight sets for Uniform Groups sharing.
+    /// Optional for older clients; absent means no sharing.
+    /// Recurrent Core uses the explicit layer_sharing/prelude/coda/loop
+    /// fields above.
     pub unique_layers: Option<usize>,
 }
 

@@ -1,69 +1,25 @@
-# Prompt: build more Scriptonait source lists
+# Prompt: maintain Scriptonait YAML source lists
 
-You are adding source lists for Scriptonait, a trainer for small language models (30M–125M parameters) that write stories, short stories, novels and screenplays. The target style is psychological and mind-bending fiction: unreliable narrators, non-linear timelines, nested stories, dream logic, madness, the uncanny. Your output is YAML files that Scriptonait downloads and trains on.
+You are maintaining YAML source lists for Scriptonait, a from-scratch language-model trainer for novels, stories and screenplays, especially psychological thrillers, horror, unreliable narrators, non-linear timelines, dream logic, identity fragmentation, simulated reality and philosophical conflict.
 
 ## Deliverable
 
-Create `scriptonait-sources-03.yaml`, `scriptonait-sources-04.yaml`, and so on in this folder. Each file holds exactly 250 entries. Continue until you run out of good, verified sources; a last file with fewer than 250 entries is allowed only if you say why. Work in order of value, so the best sources land in the earliest file.
+Produce and update **YAML files only** in `tools/sources/`. Do not add Python, shell, JavaScript or other generator scripts. Do not substitute instructions for the requested YAML deliverable.
 
-Read `scriptonait-sources-01.yaml` and `scriptonait-sources-02.yaml` first. They define the format and the sources that already exist. Never repeat a URL, and avoid a second edition of a work that is already listed (same title and author).
+The current combined manifest is `scriptonait-sources.yaml` (377 direct TXT sources, approximately 35.8M estimated tokens). This is a seed set, not the desired 500M–1B-token corpus. Expand the YAML itself with verified direct-text sources. Never claim a target is met until the source list and token estimates support it.
 
-## File format
+## Required format
 
-Copy this layout exactly. The file starts with `---`, then `type: url-list`, then `sources:`, and ends with a closing `---` line. Without the closing line Scriptonait does not read the file.
+The file starts with `---`, includes `type: url-list` and `sources:`, and ends with a closing `---`.
 
-```yaml
----
-type: url-list
-# Scriptonait sources, file 3: 250 entries, ~NN.NM tokens
-sources:
-  - url: https://raw.githubusercontent.com/GITenberg/The-Turn-of-the-Screw_209/master/209.txt
-    # ~48k tokens
-    title: "The Turn of the Screw"
-    description: "novella by Henry James"
-    author: "Henry James"
-    date: "1898"
-    language: en
-    weight: 2
-    tags: [novel, fiction, public-domain, unreliable-narrator, frame-narrative, gothic, psychological]
----
-```
+Each entry must contain a direct plain-text URL ending in `.txt` or `.md`, title, short description, author, language `en`, weight and accurate tags. Do not list PDFs, EPUBs, ZIPs, HTML pages, catalogue pages, repository landing pages, APIs or source archives.
 
-Field rules:
+## Selection
 
-- `title`: the work's title only. No edition text, no "Project Gutenberg", no volume noise unless it is part of the real title.
-- `description`: a short phrase, form then author, such as `"short story by Edgar Allan Poe"`, `"play by Henrik Ibsen"`, `"screenplay by <writer>"`, `"encyclopedia article"`. Scriptonait uses it as the subject of the training instruction, so no licence text, no "plain text", no marketing.
-- `author`, `date`, `language`: `en` only. Translations into English are fine; the original language is not.
-- `# ~Nk tokens`: an estimate, characters divided by 4. Measure it from the real download.
-- `weight`: how often the source is sampled in training. `2` for a core source (unreliable narrator, psychological, weird, surreal, strong screenplays), `1` for ordinary fiction and plays, `0.5` for reference text.
-- `tags`: a form tag first (`novel`, `short-story`, `play`, `screenplay`, `essay`, `reference`), then `fiction` or `non-fiction`, then `public-domain` (or the licence, such as `cc-by-sa`), then technique labels from this fixed list only: `unreliable-narrator`, `nonlinear-time`, `frame-narrative`, `multiple-narrators`, `epistolary`, `stream-of-consciousness`, `dream-logic`, `madness`, `psychological`, `gothic`, `weird`, `surreal`, `mystery`, `doppelganger`, `time-travel`. Add a label only when you are confident the work really uses the technique. A missing label is better than a wrong one.
+Prioritize complete, high-quality narrative fiction and plays with strong structure, dialogue, atmosphere and psychological depth. Include relevant psychology/cognition, philosophy and narrative nonfiction as supporting material. Avoid duplicates and works with unclear rights. Verify each URL and the actual work before adding it. Do not invent titles, URLs, token counts, authors or licences.
 
-## What to collect
+Copyright status is territory-specific. Check authors, translators, editors, co-authors and editions; do not assume a work is reusable merely because it appears on Gutenberg or GitHub.
 
-The training mix is about 70% narrative fiction, 15% plays and screenplays, 10% non-fiction on mind and narrative, 5% reference.
+## Reporting
 
-1. **Fiction that uses the techniques.** Public-domain novels, novellas and short stories. Examples to start from, none exhaustive:
-   - Poe, Hoffmann ("The Sandman"), Gogol ("Diary of a Madman", "The Nose"), Dostoevsky ("The Double"), Maupassant ("The Horla"), Machen, Blackwood, Le Fanu, M. R. James, Robert W. Chambers ("The King in Yellow"), Lord Dunsany, Henry James ("The Turn of the Screw"), Ford Madox Ford ("The Good Soldier"), Melville ("Bartleby"), Conrad ("Lord Jim", "Nostromo"), Chesterton ("The Man Who Was Thursday"), Strindberg, Hamsun ("Hunger"), Agatha Christie ("The Murder of Roger Ackroyd", now public domain in the US), Edith Wharton and Kipling ghost stories, Kafka's remaining short work.
-   - Prefer complete works. Short-story collections are good: each story is a clean unit.
-2. **Plays and screenplays.** Public-domain plays with strong dialogue and structure. For screenplays, only scripts that are public domain or openly licensed: silent-film scenarios and intertitle scripts, Project Gutenberg and Wikisource screenplays, scripts published under Creative Commons, amateur scripts whose author allows reuse. State the licence in the tags. If you cannot establish the right to use it, leave it out.
-3. **Non-fiction on mind, memory, time and narrative.** Public-domain psychology, philosophy and cognitive-science books: William James (*The Principles of Psychology*), Freud in the older public-domain translations, Jung's early work, Pierre Janet, Morton Prince (*The Dissociation of a Personality*), Théodule Ribot (*Diseases of Memory*), Bergson (*Time and Free Will*), Hume, Schopenhauer, Nietzsche. Keep these to the 10% share; weight `1`, tag `essay` or `non-fiction`.
-4. **Reference.** A few dozen Wikipedia articles on: consciousness, memory, dissociative identity disorder, dreaming, narrative, unreliable narrator, non-linear narrative, psychoanalysis, perception, time. Use the REST HTML endpoint, `https://en.wikipedia.org/api/rest_v1/page/html/<Title>`. Tag `reference`, `wikipedia`, `cc-by-sa`; weight `0.5`.
-
-## Do not include
-
-- Copyrighted text: any book still under copyright in the US, scripts from commercial script archives, fan fiction without a licence, anything behind a login or paywall.
-- Non-English text, OCR dumps full of noise, indexes, catalogue records, multi-volume sets you cannot verify, magazines and periodicals, encyclopedias beyond the Wikipedia list above.
-- Children's books and series fiction for boys and girls, religious tracts, cookbooks, travel guides, government documents.
-- Duplicates: the same work under two Gutenberg numbers, or in a collection that is also listed alone. Keep the cleaner file.
-
-## Verification (do this for every entry)
-
-1. Fetch the URL. It must return HTTP 200 with plain text, or HTML for Wikipedia. Record the real size.
-2. Confirm the text is English, is the work named in `title`, and is not an error page, a redirect page, or a truncated file. Open the first and last few hundred characters.
-3. Confirm the size is plausible for the work. A novel under 20k characters is a stub; drop it.
-4. Hosts: prefer `raw.githubusercontent.com` (the GITenberg repositories), which allows direct browser downloads. Other hosts are acceptable when they are the best copy, because Scriptonait can download through its own server: `www.gutenberg.org` plain-text files (`/cache/epub/<id>/pg<id>.txt` or `/files/...`), `en.wikisource.org`, `archive.org` full-text links, `en.wikipedia.org`. Do not list a URL you have not fetched yourself.
-5. Do not guess GITenberg repository names. Find them through GitHub search or the Project Gutenberg catalogue and open the file.
-
-## Report
-
-When you finish, write a short summary at the top of your reply, not in the YAML: how many entries per file, token total per file, how many candidates you rejected and the main reasons, and any source you were unsure about with the reason. Do not pad the lists to reach a number: fewer verified entries beat a full file with doubtful ones.
+Report the actual number of YAML entries and clearly labelled estimated token total. Distinguish the existing seed corpus from any expanded corpus.
