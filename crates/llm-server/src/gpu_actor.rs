@@ -246,14 +246,6 @@ fn write_stored(dir: &Path, id: &str, chunk: u32, stored: &[StoredSource]) -> Re
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, json).map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("could not move {}: {e}", path.display()))?;
-    if let Some(state) = &session.cuda_optimizer_state {
-        let optimizer = optimizer_state_path(dir, id);
-        let optimizer_tmp = optimizer.with_extension("cudaopt.tmp");
-        std::fs::write(&optimizer_tmp, state)
-            .map_err(|e| format!("could not write {}: {e}", optimizer_tmp.display()))?;
-        std::fs::rename(&optimizer_tmp, &optimizer)
-            .map_err(|e| format!("could not move {}: {e}", optimizer.display()))?;
-    }
     Ok(())
 }
 
