@@ -209,7 +209,7 @@ export class RemoteBackend extends Backend {
     this.sessionId = sessionId;
     if (sessionId) this.startPing();
     else this.stopPing();
-    this.emit('remote-session', { sessionId, url: this.baseUrl });
+    this.emit('remote-session', { sessionId, url: this.baseUrl, remoteOnly: this.remoteOnly });
   }
 
   async listSessions() {
@@ -228,7 +228,8 @@ export class RemoteBackend extends Backend {
   /// loss curve; a run that finished while this page was away is pulled if it
   /// is ahead of the local model (`localStep`); the session this project last
   /// used (`knownSessionId`) is reattached even when only its snapshot is left.
-  async recover({ knownSessionId = null, localStep = 0 } = {}) {
+  async recover({ knownSessionId = null, localStep = 0, remoteOnly = false } = {}) {
+    this.remoteOnly = Boolean(remoteOnly);
     const sessions = await this.listSessions();
     const training = sessions.find((run) => run.state === 'training');
     const known = knownSessionId && sessions.find((run) => run.id === knownSessionId);
@@ -259,7 +260,7 @@ export class RemoteBackend extends Backend {
       return { state: 'gone' };
     }
     const status = await this.readJsonResponse(res);
-    await this.syncCheckpoint(sessionId, status.step ?? 0);
+    if (!this.remoteOnly) await this.syncCheckpoint(sessionId, status.step ?? 0);
     if (status.state === 'training') {
       this.lastSyncStep = status.step ?? 0;
       this.setSession(sessionId);
