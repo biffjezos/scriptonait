@@ -30,6 +30,49 @@ use llm_core::rng::Rng;
 use llm_core::tokenizer::Tokenizer;
 use llm_core::train::TrainConfig;
 use llm_gpu::{GpuContext, GpuTrainer};
+use hmmly_ml_llm::CudaLlmTrainer;
+use llm_cuda::CudaLlmDevice;
+use hmmly_compute::ComputeDevice;
+
+pub enum Backend { Wgpu, Cuda { ordinal: u32 } }
+enum GpuBackend { Wgpu(GpuContext), Cuda(CudaLlmDevice) }
+
+#[derive(Clone, Copy)]
+struct StepReport { loss: f32, grad_norm: f32, lr: f32, tokens: usize }
+
+enum SessionTrainer { Wgpu(GpuTrainer), Cuda(CudaLlmTrainer) }
+impl SessionTrainer {
+    fn new(backend: &GpuBackend, config: &ModelConfig, weights: &ModelWeights, context_len: usize) -> Result<Self, String> {
+        match backend {
+            GpuBackend::Wgpu(device) => GpuTrainer::new(device, config, weights, context_len)
+                .map(Self::Wgpu).map_err(|error| error.to_string()),
+            GpuBackend::Cuda(device) => CudaLlmTrainer::new(device, config.clone(), weights).map(Self::Cuda),
+        }
+    }
+    fn train_step(&mut self, backend: &GpuBackend, inputs: &[u32], targets: &[u32], lr: f32,
+        weight_decay: f32, grad_clip: f32, core_loops: Option<usize>) -> Result<StepReport, String> {
+        match (self, backend) {
+            (Self::Wgpu(trainer), GpuBackend::Wgpu(device)) => {
+                let report = pollster::block_on(trainer.train_step(device, inputs, targets, lr, weight_decay, grad_clip, core_loops))
+                    .map_err(|error| error.to_string())?;
+                Ok(StepReport { loss: report.loss, grad_norm: report.grad_norm, lr: report.lr, tokens: report.tokens })
+            }
+            (Self::Cuda(trainer), GpuBackend::Cuda(device)) => {
+                let report = trainer.train_batch_with_core_loops(device, inputs, targets, lr, weight_decay, grad_clip, core_loops)?;
+                Ok(StepReport { loss: report.loss, grad_norm: report.grad_norm, lr, tokens: report.tokens })
+            }
+            _ => Err("session trainer does not match the selected GPU backend".into()),
+        }
+    }
+    fn download_weights(&self, backend: &GpuBackend) -> Result<ModelWeights, String> {
+        match (self, backend) {
+            (Self::Wgpu(trainer), GpuBackend::Wgpu(device)) =>
+                pollster::block_on(trainer.download_weights(device)).map_err(|error| error.to_string()),
+            (Self::Cuda(trainer), GpuBackend::Cuda(device)) => trainer.download_weights(device),
+            _ => Err("session trainer does not match the selected GPU backend".into()),
+        }
+    }
+}
 
 use crate::activity::Activity;
 use crate::protocol::{SourceHave, TrainEvent, TrainSettingsPatch};
@@ -122,7 +165,7 @@ struct Session {
     weights: ModelWeights,
     corpus: Corpus,
     rng: Rng,
-    trainer: Option<GpuTrainer>,
+    trainer: Option<SessionTrainer>,
     step: u64,
     tokens_seen: u64,
     /// The corpus is text on the server's volume, brought into memory only
@@ -490,9 +533,9 @@ fn checkpoint_bytes(session: &Session) -> Vec<u8> {
 
 /// Copy the trained weights from the device into the session's own copy.
 /// Mid-run they live only on the GPU.
-fn pull_weights(ctx: &GpuContext, session: &mut Session) {
+fn pull_weights(ctx: &GpuBackend, session: &mut Session) {
     if let Some(trainer) = &session.trainer {
-        if let Ok(weights) = pollster::block_on(trainer.download_weights(ctx)) {
+        if let Ok(weights) = trainer.download_weights(ctx) {
             session.weights = weights;
         }
     }
@@ -508,12 +551,23 @@ fn save_snapshot(dir: &Path, id: &str, session: &Session) -> Result<(), String> 
     std::fs::rename(&tmp, &path).map_err(|e| format!("could not move {}: {e}", path.display()))
 }
 
-fn health_info(ctx: &GpuContext) -> HealthInfo {
-    HealthInfo {
-        adapter: ctx.adapter_name.clone(),
-        backend: ctx.backend.clone(),
-        device_type: ctx.device_type.clone(),
-        is_software: ctx.is_software,
+fn health_info(ctx: &GpuBackend) -> HealthInfo {
+    match ctx {
+        GpuBackend::Wgpu(device) => HealthInfo {
+            adapter: device.adapter_name.clone(),
+            backend: device.backend.clone(),
+            device_type: device.device_type.clone(),
+            is_software: device.is_software,
+        },
+        GpuBackend::Cuda(device) => {
+            let info = device.info();
+            HealthInfo {
+                adapter: info.name.clone(),
+                backend: "CUDA".into(),
+                device_type: "DiscreteGpu".into(),
+                is_software: false,
+            }
+        }
     }
 }
 
@@ -734,7 +788,7 @@ impl GpuActorHandle {
 /// returning — a server with no GPU has nothing to serve, and finding
 /// that out on the first request instead of at startup would be a worse
 /// failure mode than refusing to start at all.
-pub fn spawn(persist: Persist) -> Result<GpuActorHandle, String> {
+pub fn spawn(persist: Persist, backend: Backend) -> Result<GpuActorHandle, String> {
     let (tx, rx) = std_mpsc::channel::<Command>();
     let (ready_tx, ready_rx) = std_mpsc::channel::<Result<(), String>>();
     let events: EventRegistry = Arc::new(Mutex::new(HashMap::new()));
@@ -742,12 +796,13 @@ pub fn spawn(persist: Persist) -> Result<GpuActorHandle, String> {
     thread::Builder::new()
         .name("gpu-actor".to_string())
         .spawn(move || {
-            let ctx = match pollster::block_on(GpuContext::new()) {
+            let ctx = match backend {
+                Backend::Wgpu => pollster::block_on(GpuContext::new()).map(GpuBackend::Wgpu),
+                Backend::Cuda { ordinal } => CudaLlmDevice::new(ordinal).map(GpuBackend::Cuda).map_err(|e| e.to_string()),
+            };
+            let ctx = match ctx {
                 Ok(ctx) => ctx,
-                Err(err) => {
-                    let _ = ready_tx.send(Err(err));
-                    return;
-                }
+                Err(err) => { let _ = ready_tx.send(Err(err)); return; }
             };
             let _ = ready_tx.send(Ok(()));
             run(ctx, rx, events_for_actor, persist);
@@ -757,7 +812,7 @@ pub fn spawn(persist: Persist) -> Result<GpuActorHandle, String> {
     Ok(GpuActorHandle { tx, events })
 }
 
-fn run(ctx: GpuContext, rx: std_mpsc::Receiver<Command>, events: EventRegistry, persist: Persist) {
+fn run(ctx: GpuBackend, rx: std_mpsc::Receiver<Command>, events: EventRegistry, persist: Persist) {
     let mut sessions: HashMap<SessionId, Session> = HashMap::new();
     let mut next_id: u64 = 1;
     loop {
@@ -797,7 +852,7 @@ fn evict_idle(sessions: &mut HashMap<SessionId, Session>, events: &EventRegistry
 }
 
 fn handle(
-    ctx: &GpuContext,
+    ctx: &GpuBackend,
     sessions: &mut HashMap<SessionId, Session>,
     next_id: &mut u64,
     rx: &std_mpsc::Receiver<Command>,
@@ -1000,7 +1055,7 @@ fn handle(
 /// ends the run, anything else is told the GPU is busy.
 #[allow(clippy::too_many_arguments)]
 fn run_training(
-    ctx: &GpuContext,
+    ctx: &GpuBackend,
     sessions: &mut HashMap<SessionId, Session>,
     rx: &std_mpsc::Receiver<Command>,
     events: &EventRegistry,
@@ -1022,7 +1077,7 @@ fn run_training(
         session.corpus.set_boundary_sample_rate(rate);
     }
     if session.trainer.is_none() {
-        match GpuTrainer::new(ctx, &session.config, &session.weights, t_len) {
+        match SessionTrainer::new(ctx, &session.config, &session.weights, t_len) {
             Ok(trainer) => session.trainer = Some(trainer),
             Err(err) => {
                 let _ = reply.send(Err(format!("could not start training: {err}")));
@@ -1134,15 +1189,9 @@ fn run_training(
         // A recurrent-core model's loop count is sampled each step, as the
         // page does; any other layer sharing gets `None`.
         let core_loops = session.config.sample_core_loops(&mut session.rng);
-        let result = pollster::block_on(trainer.train_step(
-            ctx,
-            &batch.inputs,
-            &batch.targets,
-            lr,
-            train.weight_decay,
-            train.grad_clip,
-            core_loops,
-        ));
+        let result = trainer.train_step(
+            ctx, &batch.inputs, &batch.targets, lr, train.weight_decay, train.grad_clip, core_loops,
+        );
         let report = match result {
             Ok(report) => report,
             Err(err) => {
@@ -1216,14 +1265,14 @@ fn run_training(
 /// takes longer than `ceiling_ms` (a long step makes Stop slow to land),
 /// and stopping once a bigger batch is no faster per token. The same rule
 /// the page's local benchmark follows.
-fn benchmark_session(ctx: &GpuContext, session: &mut Session, ceiling_ms: f64) -> Result<BenchmarkResult, String> {
+fn benchmark_session(ctx: &GpuBackend, session: &mut Session, ceiling_ms: f64) -> Result<BenchmarkResult, String> {
     // Total time this may take, so a slow device cannot sit in it for long.
     const BUDGET_SECONDS: f64 = 90.0;
     const CANDIDATES: [usize; 7] = [1, 2, 4, 8, 16, 32, 64];
     const MIN_GAIN: f64 = 1.05;
 
     let t_len = session.config.context_len;
-    let mut trainer = GpuTrainer::new(ctx, &session.config, &session.weights, t_len)
+    let mut trainer = SessionTrainer::new(ctx, &session.config, &session.weights, t_len)
         .map_err(|err| format!("could not allocate training state: {err}"))?;
     let mut rng = Rng::seed_from_u64(7);
     let started = Instant::now();
@@ -1236,8 +1285,8 @@ fn benchmark_session(ctx: &GpuContext, session: &mut Session, ceiling_ms: f64) -
         }
         let Some(batch) = session.corpus.sample_batch(candidate, t_len, &mut rng) else { break };
         // lr 0: the numbers matter, not what the step learns.
-        let step = |trainer: &mut GpuTrainer| {
-            pollster::block_on(trainer.train_step(ctx, &batch.inputs, &batch.targets, 0.0, 0.0, 1.0, None))
+        let step = |trainer: &mut SessionTrainer| {
+            trainer.train_step(ctx, &batch.inputs, &batch.targets, 0.0, 0.0, 1.0, None)
         };
         // The first step compiles pipelines and allocates; it is not timed.
         if candidate == CANDIDATES[0] {
