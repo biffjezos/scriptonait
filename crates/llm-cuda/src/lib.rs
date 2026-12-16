@@ -7,17 +7,14 @@
 //! CUDA fallback; the server integration must switch only when the full
 //! LLM forward/backward kernel set has been ported and parity-tested.
 
-use std::sync::Arc;
-
 use cudarc::{
-    driver::{CudaContext, CudaFunction, CudaSlice, LaunchConfig, PushKernelArg},
+    driver::{CudaFunction, CudaSlice, LaunchConfig, PushKernelArg},
 };
 use hmmly_compute::{ComputeBackend, ComputeDevice, ComputeError, DeviceInfo};
 use hmmly_compute_cuda::CudaRuntime;
 
 pub struct CudaLlmDevice {
     runtime: CudaRuntime,
-    context: Arc<CudaContext>,
     _module: Arc<cudarc::driver::CudaModule>,
     zero_kernel: CudaFunction,
     add_kernel: CudaFunction,
@@ -46,7 +43,6 @@ impl CudaLlmDevice {
     /// This deliberately has no CPU or wgpu fallback.
     pub fn new(ordinal: u32) -> Result<Self, ComputeError> {
         let runtime = CudaRuntime::new(ordinal)?;
-        let context = Arc::clone(runtime.context());
         let module = runtime.compile_module(include_str!("kernels.cu"))?;
 
         let zero_kernel = module.load_function("llm_zero")
@@ -91,7 +87,6 @@ impl CudaLlmDevice {
 
         Ok(Self {
             runtime,
-            context,
             _module: module,
             zero_kernel,
             add_kernel,
@@ -122,7 +117,7 @@ impl CudaLlmDevice {
     }
 
     pub fn allocate_f32(&self, count: usize) -> Result<CudaSlice<f32>, ComputeError> {
-        self.context.default_stream().alloc_zeros::<f32>(count)
+        self.runtime.default_stream().alloc_zeros::<f32>(count)
             .map_err(|error| ComputeError::Allocation(error.to_string()))
     }
 
@@ -624,7 +619,7 @@ mod tests {
         ];
         let ids_data = vec![2u32, 0];
         let table = device.upload_f32(&table_data).unwrap();
-        let ids = device.context.default_stream().clone_htod(&ids_data).unwrap();
+        let ids = device.runtime.default_stream().clone_htod(&ids_data).unwrap();
         let mut gathered = device.allocate_f32(4).unwrap();
         device.embedding_gather(&table, &ids, &mut gathered, 2, 3, 2).unwrap();
         close(&device.download_f32(&gathered).unwrap(), &[0.9, 1.0, 0.1, 0.2], 1e-6, "embedding");
