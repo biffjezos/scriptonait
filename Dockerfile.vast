@@ -18,6 +18,7 @@ RUN cargo build --release --manifest-path crates/llm-server/Cargo.toml
 ARG VCS_REF=unknown
 # The image supplies the Vulkan loader; wgpu uses Vulkan for native Linux.
 FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04 AS runtime
+ARG VCS_REF=unknown
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libvulkan1 \
