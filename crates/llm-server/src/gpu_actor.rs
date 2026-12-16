@@ -166,6 +166,7 @@ struct Session {
     corpus: Corpus,
     rng: Rng,
     trainer: Option<SessionTrainer>,
+    cuda_optimizer_state: Option<Vec<u8>>,
     step: u64,
     tokens_seen: u64,
     /// The corpus is text on the server's volume, brought into memory only
@@ -229,7 +230,16 @@ fn write_stored(dir: &Path, id: &str, chunk: u32, stored: &[StoredSource]) -> Re
     let path = folder.join(format!("{chunk:06}.json"));
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, json).map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("could not move {}: {e}", path.display()))
+    std::fs::rename(&tmp, &path).map_err(|e| format!("could not move {}: {e}", path.display()))?;
+    if let Some(state) = &session.cuda_optimizer_state {
+        let optimizer = optimizer_state_path(dir, id);
+        let optimizer_tmp = optimizer.with_extension("cudaopt.tmp");
+        std::fs::write(&optimizer_tmp, state)
+            .map_err(|e| format!("could not write {}: {e}", optimizer_tmp.display()))?;
+        std::fs::rename(&optimizer_tmp, &optimizer)
+            .map_err(|e| format!("could not move {}: {e}", optimizer.display()))?;
+    }
+    Ok(())
 }
 
 fn chunk_files(folder: &Path) -> Vec<PathBuf> {
@@ -455,7 +465,7 @@ pub struct SourceSpec {
 /// itself is plain data.
 pub enum SessionOrigin {
     Fresh { config: ModelConfig, seed: u64 },
-    Checkpoint { bytes: Vec<u8> },
+    Checkpoint { bytes: Vec<u8>, optimizer_state: Option<Vec<u8>> },
 }
 
 /// What `POST /session` hands the actor: everything needed to build a
@@ -502,6 +512,10 @@ pub struct Persist {
     pub activity: Arc<Activity>,
 }
 
+pub fn optimizer_state_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.cudaopt"))
+}
+
 pub fn snapshot_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.ckpt"))
 }
@@ -537,6 +551,9 @@ fn pull_weights(ctx: &GpuBackend, session: &mut Session) {
     if let Some(trainer) = &session.trainer {
         if let Ok(weights) = trainer.download_weights(ctx) {
             session.weights = weights;
+        }
+        if let Ok(state) = trainer.optimizer_state_bytes(ctx) {
+            session.cuda_optimizer_state = state;
         }
     }
 }
@@ -923,6 +940,7 @@ fn handle(
                     corpus: built.corpus,
                     rng,
                     trainer: None,
+                    cuda_optimizer_state: built.cuda_optimizer_state,
                     step: built.step,
                     tokens_seen: built.tokens_seen,
                     loaded: true,
@@ -1078,7 +1096,15 @@ fn run_training(
     }
     if session.trainer.is_none() {
         match SessionTrainer::new(ctx, &session.config, &session.weights, t_len) {
-            Ok(trainer) => session.trainer = Some(trainer),
+            Ok(mut trainer) => {
+                if let Some(state) = &session.cuda_optimizer_state {
+                    if let Err(err) = trainer.restore_optimizer_state_bytes(ctx, state) {
+                        let _ = reply.send(Err(format!("could not restore CUDA optimizer state: {err}")));
+                        return;
+                    }
+                }
+                session.trainer = Some(trainer);
+            },
             Err(err) => {
                 let _ = reply.send(Err(format!("could not start training: {err}")));
                 return;
@@ -1323,6 +1349,7 @@ struct BuiltSession {
     corpus: Corpus,
     step: u64,
     tokens_seen: u64,
+    cuda_optimizer_state: Option<Vec<u8>>,
 }
 
 /// Turns a `SessionSpec` into an actual session — including the `Corpus`
@@ -1341,8 +1368,9 @@ fn build_session(spec: SessionSpec) -> Result<BuiltSession, String> {
             corpus: Corpus::with_tokenizer(Tokenizer::byte_level()),
             step: 0,
             tokens_seen: 0,
+            cuda_optimizer_state: None,
         },
-        SessionOrigin::Checkpoint { bytes } => {
+        SessionOrigin::Checkpoint { bytes, optimizer_state } => {
             let checkpoint = Checkpoint::from_bytes(&bytes)?;
             BuiltSession {
                 config: checkpoint.config,
@@ -1350,6 +1378,7 @@ fn build_session(spec: SessionSpec) -> Result<BuiltSession, String> {
                 corpus: Corpus::with_tokenizer(checkpoint.tokenizer),
                 step: checkpoint.step,
                 tokens_seen: checkpoint.tokens_seen,
+                cuda_optimizer_state: optimizer_state,
             }
         }
     };
