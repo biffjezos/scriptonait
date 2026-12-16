@@ -945,6 +945,11 @@ fn handle(
             let id = format!("{started:x}-{}", *next_id);
             *next_id += 1;
             let mut chunks = 0;
+            let resume_optimizer_state = spec.reuse.as_ref().and_then(|(from, _)| {
+                sessions.get(from).and_then(|session| session.cuda_optimizer_state.clone())
+                    .or_else(|| persist.data_dir.as_ref()
+                        .and_then(|dir| std::fs::read(optimizer_state_path(dir, from)).ok()))
+            });
             let mut source_ids: std::collections::HashSet<String> = spec.sources.iter().map(|s| s.id.clone()).collect();
             let mut have: Vec<SourceHave> = Vec::new();
             if let (Some(dir), Some((from, keep))) = (&persist.data_dir, &spec.reuse) {
@@ -970,11 +975,6 @@ fn handle(
                 }
                 chunks += 1;
             }
-            let resume_optimizer_state = spec.reuse.as_ref().and_then(|(from, _)| {
-                sessions.get(from).and_then(|session| session.cuda_optimizer_state.clone())
-                    .or_else(|| persist.data_dir.as_ref()
-                        .and_then(|dir| std::fs::read(optimizer_state_path(dir, from)).ok()))
-            });
             let mut built = match build_session(spec) {
                 Ok(built) => built,
                 Err(err) => {
