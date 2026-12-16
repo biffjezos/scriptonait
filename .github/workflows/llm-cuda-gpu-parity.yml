@@ -1,0 +1,20 @@
+name: Run native LLM CUDA GPU parity
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cuda-parity:
+    # Register a self-hosted runner on the Vast.ai GPU instance with these labels.
+    runs-on: [self-hosted, linux, x64, cuda]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify NVIDIA runtime
+        run: nvidia-smi
+      - name: Run CUDA parity suite
+        run: bash scripts/run-llm-cuda-gpu-tests.sh
