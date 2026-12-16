@@ -3190,6 +3190,7 @@ async function applyTrainingBackendPref(pref, { persist } = {}) {
   } else {
     trainingBackend = localBackend;
   }
+  refreshShapeEstimate();
   if (persist) {
     await db.putDevicePreference({ trainingDevice: pref, inferenceDevice: inferenceDevicePref });
   }
