@@ -55,6 +55,9 @@ jobs:
       - name: Test LLM-specific parameter contracts
         run: cargo test --manifest-path crates/hmmly-ml-llm/Cargo.toml
 
+      - name: Compile CUDA-enabled server actor
+        run: cargo test --manifest-path crates/llm-server/Cargo.toml --no-run
+
       - name: Compile remote server with selectable CUDA backend
         run: cargo check --manifest-path crates/llm-server/Cargo.toml
 
