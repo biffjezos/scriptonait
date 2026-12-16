@@ -119,6 +119,7 @@ impl CudaLlmTrainer {
 
     /// Train using the same sampled recurrent-core depth for every sequence
     /// in this batch, matching llm-core's per-step layout semantics.
+    #[allow(clippy::too_many_arguments)]
     pub fn train_batch_with_core_loops(
         &mut self,
         device: &CudaLlmDevice,
@@ -592,6 +593,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn cpu_step(
         weights: &mut ModelWeights,
         adam: &mut AdamState,
