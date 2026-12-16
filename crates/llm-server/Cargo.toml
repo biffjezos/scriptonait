@@ -11,7 +11,7 @@ name = "llm-server"
 path = "src/main.rs"
 
 [features]
-default = []
+default = ["cuda"]
 cuda = ["dep:hmmly-compute", "dep:llm-cuda", "dep:hmmly-ml-llm"]
 
 [dependencies]
