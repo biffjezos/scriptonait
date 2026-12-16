@@ -128,6 +128,11 @@ impl CudaLlmDevice {
             .map_err(|error| ComputeError::Transfer(error.to_string()))
     }
 
+    pub fn upload_u32(&self, values: &[u32]) -> Result<CudaSlice<u32>, ComputeError> {
+        self.runtime.default_stream().clone_htod(values)
+            .map_err(|error| ComputeError::Transfer(error.to_string()))
+    }
+
     pub fn download_f32(&self, values: &CudaSlice<f32>) -> Result<Vec<f32>, ComputeError> {
         self.runtime.default_stream().clone_dtoh(values)
             .map_err(|error| ComputeError::Transfer(error.to_string()))
