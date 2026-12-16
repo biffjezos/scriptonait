@@ -1,6 +1,6 @@
 # Building the large Project Gutenberg source list
 
-The current two hand-curated manifests are only about 39M estimated tokens. They are a seed set, **not** the requested training corpus.
+The current two hand-curated manifests are about 35.8M estimated tokens. They are a seed set, **not** the requested training corpus.
 
 ## Intended scale
 
