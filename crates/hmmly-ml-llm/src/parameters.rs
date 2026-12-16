@@ -89,9 +89,11 @@ impl ParameterLayout {
         if bytes.len() != expected {
             return Err(format!("model weights contain {} bytes; layout expects {expected}", bytes.len()));
         }
-        Ok(bytes.chunks_exact(4).map(|chunk| {
-            f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])
-        }).collect())
+        let (chunks, remainder) = bytes.as_chunks::<4>();
+        if !remainder.is_empty() {
+            return Err("model weights contain a partial f32 value".into());
+        }
+        Ok(chunks.iter().map(|chunk| f32::from_le_bytes(*chunk)).collect())
     }
 
     /// Rebuild weights from a flat parameter vector in canonical order.
@@ -138,7 +140,9 @@ mod tests {
         assert_eq!(layout.tensors().last().unwrap().name, "final_norm_gain");
         assert!(layout.tensors().first().unwrap().weight_decay);
         assert!(!layout.tensors().last().unwrap().weight_decay);
-        for layer in layout.tensors()[1..layout.tensors().len() - 1].chunks_exact(9) {
+        let (layers, remainder) = layout.tensors()[1..layout.tensors().len() - 1].as_chunks::<9>();
+        assert!(remainder.is_empty());
+        for layer in layers {
             assert_eq!(layer.len(), 9);
             assert!(!layer[0].weight_decay);
             assert!(!layer[5].weight_decay);
@@ -163,8 +167,7 @@ mod tests {
 
     #[test]
     fn ple_is_rejected_explicitly_until_its_parameter_path_exists() {
-        let mut config = ModelConfig::default();
-        config.use_ple = true;
+        let config = ModelConfig { use_ple: true, ..ModelConfig::default() };
         assert!(ParameterLayout::for_config(&config).unwrap_err().contains("per-layer embeddings"));
     }
 }
