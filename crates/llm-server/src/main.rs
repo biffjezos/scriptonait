@@ -27,8 +27,7 @@ fn main() {
         .or_else(|| std::env::var("LLM_SERVER_TOKEN").ok())
         .filter(|value| !value.trim().is_empty());
 
-    let loopback = bind == "localhost"
-        || bind.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false);
+    let loopback = bind == "localhost" || bind.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false);
     if !loopback && token.is_none() {
         eprintln!("refusing to bind to {bind} without LLM_SERVER_TOKEN (or --token)");
         std::process::exit(2);
