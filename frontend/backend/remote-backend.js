@@ -300,8 +300,28 @@ export class RemoteBackend extends Backend {
     this.smoothedLoss = null;
     // The session is made from the checkpoint alone; the corpus follows
     // in pieces, since a real one is far larger than one request may be.
+    let optimizerStateBase64 = null;
+    if (reuseFrom) {
+      try {
+        const optimizerResponse = await fetch(`${this.baseUrl}/session/${reuseFrom}/optimizer`, {
+          headers: this.authHeaders(),
+        });
+        if (optimizerResponse.ok) {
+          const optimizerBytes = new Uint8Array(await optimizerResponse.arrayBuffer());
+          let binary = '';
+          for (let offset = 0; offset < optimizerBytes.length; offset += 0x8000) {
+            binary += String.fromCharCode(...optimizerBytes.subarray(offset, offset + 0x8000));
+          }
+          optimizerStateBase64 = btoa(binary);
+        }
+      } catch {
+        // A missing optimizer sidecar means a legacy or wgpu checkpoint;
+        // the server will initialize fresh Adam moments for that session.
+      }
+    }
     const created = await this.postJson('/session', {
       checkpoint_base64: checkpointBase64,
+      optimizer_state_base64: optimizerStateBase64,
       sources: [],
       // The server may still hold the last run's text: it says which
       // sources it has, and only the others go up.
