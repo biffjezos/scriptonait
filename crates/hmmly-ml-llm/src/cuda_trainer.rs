@@ -107,6 +107,23 @@ impl CudaLlmTrainer {
         weight_decay: f32,
         grad_clip: f32,
     ) -> Result<CudaStepReport, String> {
+        self.train_batch_with_core_loops(
+            device, inputs, targets, learning_rate, weight_decay, grad_clip, None,
+        )
+    }
+
+    /// Train using the same sampled recurrent-core depth for every sequence
+    /// in this batch, matching llm-core's per-step layout semantics.
+    pub fn train_batch_with_core_loops(
+        &mut self,
+        device: &CudaLlmDevice,
+        inputs: &[u32],
+        targets: &[u32],
+        learning_rate: f32,
+        weight_decay: f32,
+        grad_clip: f32,
+        core_loops: Option<usize>,
+    ) -> Result<CudaStepReport, String> {
         let context = self.model.config().context_len;
         if inputs.is_empty() || inputs.len() != targets.len() {
             return Err("training inputs and targets must be nonempty and have equal lengths".into());
@@ -139,7 +156,7 @@ impl CudaLlmTrainer {
             let start = batch_index * rows;
             let seq_inputs = &inputs[start..start + rows];
             let seq_targets = &targets[start..start + rows];
-            let cache = self.model.forward_cached(device, seq_inputs)?;
+            let cache = self.model.forward_cached(device, seq_inputs, core_loops)?;
             let target_device = device.upload_u32(seq_targets).map_err(|e| e.to_string())?;
             let mut d_logits = device.allocate_f32(rows * self.model.config().vocab_size())
                 .map_err(|e| e.to_string())?;
@@ -237,7 +254,7 @@ impl CudaLlmTrainer {
             &cache.final_inv_rms, &mut scratch.d_hidden, t, h,
         ).map_err(|e| e.to_string())?;
 
-        let layout = self.model.layer_layout();
+        let layout = &cache.layout;
         for depth in (0..layout.depth()).rev() {
             let group = layout.group(depth);
             let base = 1 + group * 9;
