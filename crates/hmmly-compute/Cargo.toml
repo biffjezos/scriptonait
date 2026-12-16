@@ -1,0 +1,9 @@
+[package]
+name = "hmmly-compute"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Backend-neutral compute device contracts shared by HMMly model runtimes"
+
+[lib]
+crate-type = ["rlib"]
