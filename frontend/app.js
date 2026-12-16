@@ -3393,7 +3393,6 @@ $('train-btn').addEventListener('click', async () => {
         const learned = await call('learn-vocabulary', { vocabSize: chosenVocabSize() }, [], 0);
         if (learned && learned.model) renderModel(learned.model);
       }
-      }
     }
 
     // Measure the machine once, before the first run on it. The
