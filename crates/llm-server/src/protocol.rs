@@ -67,9 +67,6 @@ pub struct ModelConfigUpload {
 pub struct CreateSessionRequest {
     pub config: Option<ModelConfigUpload>,
     pub checkpoint_base64: Option<String>,
-    /// Optional CUDA Adam state paired with checkpoint_base64.
-    #[serde(default)]
-    pub optimizer_state_base64: Option<String>,
     #[serde(default)]
     pub sources: Vec<SourceUpload>,
     /// An earlier session whose stored corpus this one starts from, keeping
