@@ -5,7 +5,10 @@
 //! canonical CPU model in `llm-core` remains the source of truth for
 //! parameter ordering and checkpoint-compatible serialization.
 
+mod cuda_model;
 mod parameters;
+
+pub use cuda_model::CudaLlmModel;
 
 pub use parameters::{ParameterLayout, ParameterTensor};
 
