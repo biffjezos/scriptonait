@@ -52,8 +52,15 @@ struct StepReport {
 }
 
 enum SessionTrainer {
-    Wgpu(GpuTrainer),
+    Wgpu(Box<GpuTrainer>),
     Cuda(CudaLlmTrainer),
+}
+
+struct StepOptions {
+    lr: f32,
+    weight_decay: f32,
+    grad_clip: f32,
+    core_loops: Option<usize>,
 }
 impl SessionTrainer {
     fn new(
@@ -64,9 +71,12 @@ impl SessionTrainer {
     ) -> Result<Self, String> {
         match backend {
             GpuBackend::Wgpu(device) => {
-                GpuTrainer::new(device, config, weights, context_len).map(Self::Wgpu).map_err(|error| error.to_string())
+                GpuTrainer::new(device, config, weights, context_len)
+                    .map(Box::new)
+                    .map(Self::Wgpu)
+                    .map_err(|error| error.to_string())
             }
-            GpuBackend::Cuda(device) => CudaLlmTrainer::new(device, config.clone(), weights).map(Self::Cuda),
+            GpuBackend::Cuda(device) => CudaLlmTrainer::new(device, *config, weights).map(Self::Cuda),
         }
     }
     fn train_step(
@@ -74,11 +84,9 @@ impl SessionTrainer {
         backend: &GpuBackend,
         inputs: &[u32],
         targets: &[u32],
-        lr: f32,
-        weight_decay: f32,
-        grad_clip: f32,
-        core_loops: Option<usize>,
+        options: StepOptions,
     ) -> Result<StepReport, String> {
+        let StepOptions { lr, weight_decay, grad_clip, core_loops } = options;
         match (self, backend) {
             (Self::Wgpu(trainer), GpuBackend::Wgpu(device)) => {
                 let report = pollster::block_on(trainer.train_step(
@@ -1320,7 +1328,12 @@ fn run_training(
         // page does; any other layer sharing gets `None`.
         let core_loops = session.config.sample_core_loops(&mut session.rng);
         let result =
-            trainer.train_step(ctx, &batch.inputs, &batch.targets, lr, train.weight_decay, train.grad_clip, core_loops);
+            trainer.train_step(
+                ctx,
+                &batch.inputs,
+                &batch.targets,
+                StepOptions { lr, weight_decay: train.weight_decay, grad_clip: train.grad_clip, core_loops },
+            );
         let report = match result {
             Ok(report) => report,
             Err(err) => {
@@ -1415,7 +1428,12 @@ fn benchmark_session(ctx: &GpuBackend, session: &mut Session, ceiling_ms: f64) -
         let Some(batch) = session.corpus.sample_batch(candidate, t_len, &mut rng) else { break };
         // lr 0: the numbers matter, not what the step learns.
         let step =
-            |trainer: &mut SessionTrainer| trainer.train_step(ctx, &batch.inputs, &batch.targets, 0.0, 0.0, 1.0, None);
+            |trainer: &mut SessionTrainer| trainer.train_step(
+                ctx,
+                &batch.inputs,
+                &batch.targets,
+                StepOptions { lr: 0.0, weight_decay: 0.0, grad_clip: 1.0, core_loops: None },
+            );
         // The first step compiles pipelines and allocates; it is not timed.
         if candidate == CANDIDATES[0] {
             step(&mut trainer).map_err(|err| format!("benchmark step failed: {err}"))?;
