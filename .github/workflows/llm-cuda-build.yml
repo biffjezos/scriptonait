@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - cuda-vast-server
+      - shared-cuda-llm-trainer
   pull_request:
     branches:
       - dev
@@ -30,7 +31,15 @@ jobs:
         with:
           workspaces: |
             crates/hmmly-compute
+            crates/hmmly-compute-cuda
+            crates/hmmly-ml-core
             crates/llm-cuda
+
+      - name: Compile shared ML contracts
+        run: cargo test --manifest-path crates/hmmly-ml-core/Cargo.toml
+
+      - name: Compile shared CUDA runtime
+        run: cargo test --manifest-path crates/hmmly-compute-cuda/Cargo.toml --no-run
 
       # cudarc's dynamic-loading feature allows compilation without a GPU
       # or locally installed CUDA toolkit. Runtime kernel execution remains

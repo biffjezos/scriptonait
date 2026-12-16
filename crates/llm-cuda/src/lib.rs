@@ -10,13 +10,13 @@
 use std::sync::Arc;
 
 use cudarc::{
-    driver::{CudaContext, CudaFunction, CudaSlice, LaunchConfig, PushKernelArg},
-    nvrtc::compile_ptx,
+    driver::{CudaFunction, CudaSlice, LaunchConfig, PushKernelArg},
 };
 use hmmly_compute::{ComputeBackend, ComputeDevice, ComputeError, DeviceInfo};
+use hmmly_compute_cuda::CudaRuntime;
 
 pub struct CudaLlmDevice {
-    context: Arc<CudaContext>,
+    runtime: CudaRuntime,
     _module: Arc<cudarc::driver::CudaModule>,
     zero_kernel: CudaFunction,
     add_kernel: CudaFunction,
@@ -44,12 +44,8 @@ impl CudaLlmDevice {
     /// Initialize a real CUDA device and compile the LLM kernels with NVRTC.
     /// This deliberately has no CPU or wgpu fallback.
     pub fn new(ordinal: u32) -> Result<Self, ComputeError> {
-        let context = CudaContext::new(ordinal as usize)
-            .map_err(|error| ComputeError::Initialization(error.to_string()))?;
-        let ptx = compile_ptx(include_str!("kernels.cu"))
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let module = context.load_module(ptx)
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let runtime = CudaRuntime::new(ordinal)?;
+        let module = runtime.compile_module(include_str!("kernels.cu"))?;
 
         let zero_kernel = module.load_function("llm_zero")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
@@ -92,7 +88,7 @@ impl CudaLlmDevice {
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
 
         Ok(Self {
-            context,
+            runtime,
             _module: module,
             zero_kernel,
             add_kernel,
@@ -123,17 +119,17 @@ impl CudaLlmDevice {
     }
 
     pub fn allocate_f32(&self, count: usize) -> Result<CudaSlice<f32>, ComputeError> {
-        self.context.default_stream().alloc_zeros::<f32>(count)
+        self.runtime.default_stream().alloc_zeros::<f32>(count)
             .map_err(|error| ComputeError::Allocation(error.to_string()))
     }
 
     pub fn upload_f32(&self, values: &[f32]) -> Result<CudaSlice<f32>, ComputeError> {
-        self.context.default_stream().clone_htod(values)
+        self.runtime.default_stream().clone_htod(values)
             .map_err(|error| ComputeError::Transfer(error.to_string()))
     }
 
     pub fn download_f32(&self, values: &CudaSlice<f32>) -> Result<Vec<f32>, ComputeError> {
-        self.context.default_stream().clone_dtoh(values)
+        self.runtime.default_stream().clone_dtoh(values)
             .map_err(|error| ComputeError::Transfer(error.to_string()))
     }
 
@@ -141,7 +137,7 @@ impl CudaLlmDevice {
         self.check_count(count, values.len())?;
         if count == 0 { return Ok(()); }
         let count_i = count as i32;
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut builder = stream.launch_builder(&self.zero_kernel);
         builder.arg(values);
         builder.arg(&count_i);
@@ -162,7 +158,7 @@ impl CudaLlmDevice {
         self.check_count(count, source.len())?;
         if count == 0 { return Ok(()); }
         let count_i = count as i32;
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut builder = stream.launch_builder(&self.add_kernel);
         builder.arg(destination);
         builder.arg(source);
@@ -205,7 +201,7 @@ impl CudaLlmDevice {
             return Err(ComputeError::Unsupported("invalid AdamW parameters".into()));
         }
         let count_i = count as i32;
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut builder = stream.launch_builder(&self.adamw_kernel);
         builder.arg(weights);
         builder.arg(gradients);
@@ -246,7 +242,7 @@ impl CudaLlmDevice {
         self.check_count(output_count, output.len())?;
         if output_count == 0 { return Ok(()); }
         let (rows_i, input_i, output_i) = self.shape_i32(rows, input_size, output_size)?;
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut builder = stream.launch_builder(&self.linear_forward_kernel);
         builder.arg(input);
         builder.arg(weights);
@@ -279,7 +275,7 @@ impl CudaLlmDevice {
         self.check_count(dw_count, grad_weights.len())?;
         if dw_count == 0 { return Ok(()); }
         let (rows_i, input_i, output_i) = self.shape_i32(rows, input_size, output_size)?;
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut builder = stream.launch_builder(&self.linear_backward_weights_kernel);
         builder.arg(grad_output);
         builder.arg(input);
@@ -312,7 +308,7 @@ impl CudaLlmDevice {
         self.check_count(dx_count, grad_input.len())?;
         if dx_count == 0 { return Ok(()); }
         let (rows_i, input_i, output_i) = self.shape_i32(rows, input_size, output_size)?;
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut builder = stream.launch_builder(&self.linear_backward_input_kernel);
         builder.arg(grad_output);
         builder.arg(weights);
@@ -338,7 +334,7 @@ impl CudaLlmDevice {
         self.check_count(self.checked_product(vocab, hidden)?, table.len())?;
         if count == 0 { return Ok(()); }
         let (r, v, h) = self.shape_i32(rows, vocab, hidden)?;
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.embedding_gather_kernel);
         b.arg(table); b.arg(ids); b.arg(output); b.arg(&r); b.arg(&v); b.arg(&h);
         unsafe { b.launch(LaunchConfig::for_num_elems(count as u32))
@@ -356,7 +352,7 @@ impl CudaLlmDevice {
         self.check_count(self.checked_product(vocab, hidden)?, grad_table.len())?;
         if count == 0 { return Ok(()); }
         let (r, v, h) = self.shape_i32(rows, vocab, hidden)?;
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.embedding_scatter_add_kernel);
         b.arg(ids); b.arg(grad_rows); b.arg(grad_table); b.arg(&r); b.arg(&v); b.arg(&h);
         unsafe { b.launch(LaunchConfig::for_num_elems(count as u32))
@@ -368,6 +364,10 @@ impl CudaLlmDevice {
         &self, x: &CudaSlice<f32>, gain: &CudaSlice<f32>, y: &mut CudaSlice<f32>,
         inv_rms: &mut CudaSlice<f32>, rows: usize, hidden: usize, epsilon: f32,
     ) -> Result<(), ComputeError> {
+        Self::check_dimensions(&[rows, hidden])?;
+        if hidden == 0 {
+            return Err(ComputeError::Unsupported("RMSNorm requires a nonzero hidden dimension".into()));
+        }
         let count = self.checked_product(rows, hidden)?;
         self.check_count(count, x.len())?; self.check_count(count, y.len())?;
         self.check_count(hidden, gain.len())?; self.check_count(rows, inv_rms.len())?;
@@ -376,7 +376,7 @@ impl CudaLlmDevice {
         }
         if rows == 0 { return Ok(()); }
         let (r, h) = (rows as i32, hidden as i32);
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.rmsnorm_forward_kernel);
         b.arg(x); b.arg(gain); b.arg(y); b.arg(inv_rms); b.arg(&r); b.arg(&h); b.arg(&epsilon);
         unsafe { b.launch(LaunchConfig::for_num_elems(rows as u32))
@@ -393,7 +393,7 @@ impl CudaLlmDevice {
         self.check_count(rows, inv_rms.len())?; self.check_count(hidden, grad_gain.len())?;
         if count == 0 { return Ok(()); }
         let (r, h) = (rows as i32, hidden as i32);
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.rmsnorm_backward_gain_kernel);
         b.arg(grad_y); b.arg(x); b.arg(inv_rms); b.arg(grad_gain); b.arg(&r); b.arg(&h);
         unsafe { b.launch(LaunchConfig::for_num_elems(count as u32))
@@ -411,7 +411,7 @@ impl CudaLlmDevice {
         self.check_count(count, grad_x.len())?;
         if rows == 0 { return Ok(()); }
         let (r, h) = (rows as i32, hidden as i32);
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.rmsnorm_backward_input_kernel);
         b.arg(grad_y); b.arg(x); b.arg(gain); b.arg(inv_rms); b.arg(grad_x); b.arg(&r); b.arg(&h);
         unsafe { b.launch(LaunchConfig::for_num_elems(rows as u32))
@@ -423,6 +423,7 @@ impl CudaLlmDevice {
         &self, x: &mut CudaSlice<f32>, rows: usize, heads: usize, head_dim: usize,
         position0: u32, theta: f32, inverse: bool,
     ) -> Result<(), ComputeError> {
+        Self::check_dimensions(&[rows, heads, head_dim])?;
         if head_dim == 0 || head_dim % 2 != 0 || !theta.is_finite() || theta <= 0.0 {
             return Err(ComputeError::Unsupported("RoPE requires a positive even head dimension and theta".into()));
         }
@@ -431,7 +432,7 @@ impl CudaLlmDevice {
         let pairs = count / 2;
         if pairs == 0 { return Ok(()); }
         let (r, h, d, inv) = (rows as i32, heads as i32, head_dim as i32, i32::from(inverse));
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.rope_kernel);
         b.arg(x); b.arg(&r); b.arg(&h); b.arg(&d); b.arg(&position0); b.arg(&theta); b.arg(&inv);
         unsafe { b.launch(LaunchConfig::for_num_elems(pairs as u32))
@@ -446,7 +447,7 @@ impl CudaLlmDevice {
         self.check_count(count, output.len())?;
         if count == 0 { return Ok(()); }
         let n = count as i32;
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.swiglu_forward_kernel);
         b.arg(gate); b.arg(up); b.arg(output); b.arg(&n);
         unsafe { b.launch(LaunchConfig::for_num_elems(count as u32))
@@ -463,7 +464,7 @@ impl CudaLlmDevice {
         }
         if count == 0 { return Ok(()); }
         let n = count as i32;
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.swiglu_backward_kernel);
         b.arg(grad_output); b.arg(gate); b.arg(up); b.arg(grad_gate); b.arg(grad_up); b.arg(&n);
         unsafe { b.launch(LaunchConfig::for_num_elems(count as u32))
@@ -476,18 +477,19 @@ impl CudaLlmDevice {
         output: &mut CudaSlice<f32>, probs: &mut CudaSlice<f32>,
         rows: usize, heads: usize, kv_heads: usize, head_dim: usize, band: usize,
     ) -> Result<(), ComputeError> {
+        Self::check_dimensions(&[rows, heads, kv_heads, head_dim, band])?;
         let qn = self.checked_product(self.checked_product(rows, heads)?, head_dim)?;
         let kn = self.checked_product(self.checked_product(rows, kv_heads)?, head_dim)?;
         let pn = self.checked_product(self.checked_product(heads, rows)?, band)?;
         self.check_count(qn, q.len())?; self.check_count(kn, k.len())?; self.check_count(kn, v.len())?;
         self.check_count(qn, output.len())?; self.check_count(pn, probs.len())?;
-        if heads == 0 || kv_heads == 0 || heads % kv_heads != 0 || band == 0 {
+        if heads == 0 || kv_heads == 0 || head_dim == 0 || heads % kv_heads != 0 || band == 0 {
             return Err(ComputeError::Unsupported("invalid grouped-query attention dimensions".into()));
         }
         let tasks = self.checked_product(rows, heads)?;
         if tasks == 0 { return Ok(()); }
         let (r,h,kh,d,bw) = (rows as i32, heads as i32, kv_heads as i32, head_dim as i32, band as i32);
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.attention_forward_kernel);
         b.arg(q); b.arg(k); b.arg(v); b.arg(output); b.arg(probs);
         b.arg(&r); b.arg(&h); b.arg(&kh); b.arg(&d); b.arg(&bw);
@@ -515,7 +517,7 @@ impl CudaLlmDevice {
         let tasks = self.checked_product(rows, heads)?;
         if tasks == 0 { return Ok(()); }
         let (r,h,kh,d,bw) = (rows as i32, heads as i32, kv_heads as i32, head_dim as i32, band as i32);
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.attention_backward_kernel);
         b.arg(grad_out); b.arg(q); b.arg(k); b.arg(v); b.arg(probs);
         b.arg(grad_q); b.arg(grad_k); b.arg(grad_v);
@@ -535,7 +537,7 @@ impl CudaLlmDevice {
         self.check_count(rows, targets.len())?; self.check_count(rows, loss_rows.len())?;
         if rows == 0 || vocab == 0 { return Err(ComputeError::Unsupported("cross entropy requires nonempty rows and vocabulary".into())); }
         let (r,v) = (rows as i32, vocab as i32);
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.cross_entropy_kernel);
         b.arg(logits); b.arg(targets); b.arg(grad_logits); b.arg(loss_rows); b.arg(&r); b.arg(&v);
         unsafe { b.launch(LaunchConfig::for_num_elems(rows as u32))
@@ -547,7 +549,7 @@ impl CudaLlmDevice {
         self.check_count(count, input.len())?; self.check_count(1, output.len())?;
         if count == 0 { return Ok(()); }
         let n = count as i32;
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.reduce_sum_kernel);
         b.arg(input); b.arg(output); b.arg(&n);
         unsafe { b.launch(LaunchConfig::for_num_elems(count as u32))
@@ -559,12 +561,21 @@ impl CudaLlmDevice {
         self.check_count(count, input.len())?; self.check_count(1, output.len())?;
         if count == 0 { return Ok(()); }
         let n = count as i32;
-        let stream = self.context.default_stream();
+        let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.reduce_sumsq_kernel);
         b.arg(input); b.arg(output); b.arg(&n);
         unsafe { b.launch(LaunchConfig::for_num_elems(count as u32))
             .map_err(|e| ComputeError::Launch(e.to_string()))?; }
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
+    }
+
+    fn check_dimensions(dimensions: &[usize]) -> Result<(), ComputeError> {
+        if dimensions.iter().any(|&dimension| dimension > i32::MAX as usize) {
+            return Err(ComputeError::Unsupported(
+                "tensor dimension exceeds CUDA int32 indexing".into(),
+            ));
+        }
+        Ok(())
     }
 
     fn checked_product(&self, a: usize, b: usize) -> Result<usize, ComputeError> {
@@ -602,6 +613,13 @@ mod tests {
     use super::*;
 
 
+    #[test]
+    fn cuda_dimensions_must_fit_kernel_int32_arguments() {
+        assert!(CudaLlmDevice::check_dimensions(&[1, 2, 4096]).is_ok());
+        assert!(CudaLlmDevice::check_dimensions(&[i32::MAX as usize]).is_ok());
+        assert!(CudaLlmDevice::check_dimensions(&[(i32::MAX as usize) + 1]).is_err());
+    }
+
     // Primitive parity gate against the zero-dependency CPU reference.
     // Run on a CUDA host with:
     // cargo test --manifest-path crates/llm-cuda/Cargo.toml cuda_primitives_match_llm_core -- --ignored
@@ -625,7 +643,7 @@ mod tests {
         ];
         let ids_data = vec![2u32, 0];
         let table = device.upload_f32(&table_data).unwrap();
-        let ids = device.context.default_stream().clone_htod(&ids_data).unwrap();
+        let ids = device.runtime.default_stream().clone_htod(&ids_data).unwrap();
         let mut gathered = device.allocate_f32(4).unwrap();
         device.embedding_gather(&table, &ids, &mut gathered, 2, 3, 2).unwrap();
         close(&device.download_f32(&gathered).unwrap(), &[0.9, 1.0, 0.1, 0.2], 1e-6, "embedding");
@@ -677,7 +695,7 @@ mod tests {
         let targets_data = vec![1u32, 0, 2];
         let (cpu_loss, cpu_grad) = llm_core::ops::cross_entropy(&logits_data, &targets_data, 3, 3);
         let logits = device.upload_f32(&logits_data).unwrap();
-        let targets = device.context.default_stream().clone_htod(&targets_data).unwrap();
+        let targets = device.runtime.default_stream().clone_htod(&targets_data).unwrap();
         let mut grad_logits = device.allocate_f32(9).unwrap();
         let mut loss_rows = device.allocate_f32(3).unwrap();
         device.cross_entropy(&logits, &targets, &mut grad_logits, &mut loss_rows, 3, 3).unwrap();
