@@ -3,7 +3,7 @@ name: Build and publish Vast.ai GPU server image
 on:
   push:
     branches:
-      - deploy/vast-ai-server
+      - dev
     paths:
       - "Dockerfile.vast"
       - "Cargo.toml"
@@ -21,7 +21,11 @@ on:
       - "crates/llm-gpu/**"
       - "crates/llm-server/**"
       - ".github/workflows/vast-server-image.yml"
-  workflow_dispatch:
+
+# Serialize dev publications. A newer dev push supersedes an older in-flight build.
+concurrency:
+  group: llm-server-image-dev
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -38,9 +42,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
 
-      # PRs validate the image build but never publish it.
+      # Only a push to dev may authenticate and publish to GHCR.
       - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -54,15 +58,18 @@ jobs:
           images: ${{ env.IMAGE_NAME }}
           tags: |
             type=raw,value=latest
+            type=raw,value=gpu
             type=sha,format=long
 
-      - name: Build (and publish on branch pushes)
+      - name: Build (publish only from dev)
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile.vast
           build-args: |
             VCS_REF=${{ github.sha }}
-          push: ${{ github.event_name != 'pull_request' }}
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
