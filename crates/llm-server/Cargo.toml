@@ -16,6 +16,8 @@ path = "src/main.rs"
 [dependencies]
 llm-core = { path = "../llm-core" }
 llm-gpu = { path = "../llm-gpu" }
+hmmly-ml-llm = { path = "../hmmly-ml-llm" }
+llm-cuda = { path = "../llm-cuda" }
 # Pinned to the 0.7.x line specifically (Cargo's default caret match on
 # a pre-1.0 version), not an open lower bound: axum 0.8 changed route
 # path syntax (`:id` -> `{id}`), a breaking change this code is written
