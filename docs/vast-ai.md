@@ -20,11 +20,11 @@ The root `Dockerfile` remains the frontend-only image. Use
 
 ## Build and publish
 
-Build from the repository root so Cargo can see all three local crates:
+Build from the repository root so Cargo can see all local crates. The GitHub Actions workflow also publishes `latest` and a commit-SHA tag to GHCR whenever the deployment branch is pushed; pull requests only build and validate the image:
 
 ```sh
-docker build -f Dockerfile.vast -t ghcr.io/<owner>/scriptonait-server:latest .
-docker push ghcr.io/<owner>/scriptonait-server:latest
+docker build -f Dockerfile.vast -t ghcr.io/<owner>/scriptonait-llm-server:latest .
+docker push ghcr.io/<owner>/scriptonait-llm-server:latest
 ```
 
 Use a private registry/package if you do not want the image to be public.
@@ -34,7 +34,7 @@ The Vast template needs registry credentials for a private image.
 
 Create a template with these settings:
 
-- **Docker image:** the image you pushed above.
+- **Docker image:** `ghcr.io/<owner>/scriptonait-llm-server:latest` (or pin the commit-SHA tag for a reproducible deployment).
 - **Launch mode:** **Entrypoint**. SSH/Jupyter modes replace the image
   entrypoint, which would bypass the server process.
 - **TCP port:** expose container port `8420`.
