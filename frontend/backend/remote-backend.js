@@ -266,6 +266,12 @@ export class RemoteBackend extends Backend {
       this.connectEvents(sessionId);
       return { state: 'training', step: status.step };
     }
+    if (status.state === 'snapshot') {
+      // Keep the checkpoint and its CUDA optimizer sidecar available so
+      // the next session can resume the same Adam moments.
+      this.emit('remote-session', { sessionId: null, lastSessionId: sessionId, url: this.baseUrl });
+      return { state: 'snapshot', step: status.step };
+    }
     await this.deleteSession(sessionId, { keepCorpus: true }).catch(() => {});
     this.emit('remote-session', { sessionId: null, lastSessionId: sessionId, url: this.baseUrl });
     return { state: status.state, step: status.step };
