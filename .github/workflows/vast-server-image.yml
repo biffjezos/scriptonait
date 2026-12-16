@@ -51,10 +51,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Use the runner's built-in Docker builder. Avoid bootstrapping a
-      # docker-container BuildKit image from Docker Hub.
-      - name: Verify Docker Buildx
-        run: docker buildx version
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
       # Only a push to dev may authenticate and publish to GHCR.
       - name: Log in to GitHub Container Registry
@@ -85,3 +83,5 @@ jobs:
           push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
