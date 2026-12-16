@@ -453,8 +453,20 @@ impl CudaLlmTrainer {
             return Err("checkpoint model configuration does not match this trainer".into());
         }
         let (weight_bytes, optimizer_bytes) = decode_checkpoint_payload(&artifact.payload)?;
+        if artifact.metadata.get("weights_bytes").and_then(|value| value.parse::<usize>().ok()) != Some(weight_bytes.len())
+            || artifact.metadata.get("optimizer_bytes").and_then(|value| value.parse::<usize>().ok()) != Some(optimizer_bytes.len())
+        {
+            return Err("checkpoint payload lengths do not match artifact metadata".into());
+        }
         let weights = ModelWeights::from_bytes(weight_bytes, self.model.config())?;
         self.layout.validate_weights(&weights)?;
+        // Validate optimizer format, shapes and step before changing any
+        // live device buffer, so a corrupt artifact cannot half-restore.
+        let optimizer = llm_core::model::AdamState::from_bytes(optimizer_bytes, self.model.config())?;
+        let (first, second, step) = optimizer.parts();
+        if artifact.metadata.get("step").and_then(|value| value.parse::<i32>().ok()) != Some(step) {
+            return Err("checkpoint step metadata does not match its optimizer state".into());
+        }
         let flat = self.layout.flatten(&weights)?;
         let mut offset = 0usize;
         for (index, tensor) in self.layout.tensors().iter().enumerate() {
@@ -465,10 +477,7 @@ impl CudaLlmTrainer {
                 .map_err(|e| e.to_string())?;
             offset = end;
         }
-        self.restore_optimizer_state_bytes(device, optimizer_bytes)?;
-        if artifact.metadata.get("step").and_then(|value| value.parse::<i32>().ok()) != Some(self.step) {
-            return Err("checkpoint step metadata does not match its optimizer state".into());
-        }
+        self.restore_optimizer_state(device, first, second, step)?;
         Ok(())
     }
 
@@ -517,8 +526,10 @@ fn decode_checkpoint_payload(payload: &[u8]) -> Result<(&[u8], &[u8]), String> {
     if payload.len() < 24 || &payload[..8] != CHECKPOINT_MAGIC {
         return Err("CUDA LLM checkpoint payload has an invalid header".into());
     }
-    let weights_len = u64::from_le_bytes(payload[8..16].try_into().unwrap()) as usize;
-    let optimizer_len = u64::from_le_bytes(payload[16..24].try_into().unwrap()) as usize;
+    let weights_len = usize::try_from(u64::from_le_bytes(payload[8..16].try_into().unwrap()))
+        .map_err(|_| "checkpoint weights length exceeds this platform's address space")?;
+    let optimizer_len = usize::try_from(u64::from_le_bytes(payload[16..24].try_into().unwrap()))
+        .map_err(|_| "checkpoint optimizer length exceeds this platform's address space")?;
     let weights_end = 24usize.checked_add(weights_len)
         .ok_or_else(|| "checkpoint weights length overflows usize".to_string())?;
     let payload_end = weights_end.checked_add(optimizer_len)
@@ -564,6 +575,22 @@ mod tests {
         let grad_norm = model::clip_global_norm(&mut gradients, grad_clip);
         adam.step(weights, &gradients, lr, weight_decay);
         (loss, grad_norm)
+    }
+
+    #[test]
+    fn checkpoint_payload_roundtrips_and_rejects_corruption() {
+        let weights = [1u8, 2, 3, 4];
+        let optimizer = [9u8, 8, 7];
+        let encoded = encode_checkpoint_payload(&weights, &optimizer).unwrap();
+        let (decoded_weights, decoded_optimizer) = decode_checkpoint_payload(&encoded).unwrap();
+        assert_eq!(decoded_weights, weights);
+        assert_eq!(decoded_optimizer, optimizer);
+
+        let mut trailing = encoded.clone();
+        trailing.push(0);
+        assert!(decode_checkpoint_payload(&trailing).is_err());
+        assert!(decode_checkpoint_payload(&encoded[..encoded.len() - 1]).is_err());
+        assert!(decode_checkpoint_payload(b"not-a-checkpoint").is_err());
     }
 
     /// Run with:
