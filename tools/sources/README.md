@@ -4,9 +4,9 @@ Curated `type: url-list` files for the Corpus tab (paste or add the file).
 
 ## Existing seed sources
 
-- `scriptonait-sources-01.yaml`: 250 TXT sources, about 14.0M estimated tokens.
-- `scriptonait-sources-02.yaml`: 239 TXT sources, about 24.8M estimated tokens.
-- Together: 489 sources and about 38.8M estimated tokens. This is a **seed corpus only**, not the requested full training corpus. Existing legacy entries still need a separate rights audit; GitHub hosting and a `public-domain` tag do not prove worldwide reuse rights.
+- `scriptonait-sources-01.yaml`: 179 TXT sources, about 13.0M estimated tokens.
+- `scriptonait-sources-02.yaml`: 198 TXT sources, about 22.9M estimated tokens.
+- Together: 377 sources and about 35.8M estimated tokens. This is a **seed corpus only**, not the requested full training corpus. Explicitly post-1928 entries were removed from the seed lists. Remaining legacy entries still need a separate author/translator rights audit; GitHub hosting and a `public-domain` tag do not prove worldwide reuse rights.
 
 ## Large corpus target
 
