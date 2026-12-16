@@ -51,11 +51,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Use the runner's built-in Docker builder. The docker-container driver
-      # tries to pull moby/buildkit from Docker Hub and fails on runner auth.
-      - uses: docker/setup-buildx-action@v3
-        with:
-          driver: docker
+      # Use the runner's built-in Docker builder. Avoid bootstrapping a
+      # docker-container BuildKit image from Docker Hub.
+      - name: Verify Docker Buildx
+        run: docker buildx version
 
       # Only a push to dev may authenticate and publish to GHCR.
       - name: Log in to GitHub Container Registry
