@@ -320,6 +320,7 @@ fn prune_old(dir: &Path, sessions: &HashMap<SessionId, Session>, current: &str) 
     ids.sort_by_key(|id| std::cmp::Reverse(id.1));
     for (id, _) in ids.into_iter().skip(1) {
         let _ = std::fs::remove_file(snapshot_path(dir, &id));
+        let _ = std::fs::remove_file(optimizer_state_path(dir, &id));
         let _ = std::fs::remove_dir_all(sources_path(dir, &id));
         println!("removed the stored files of old session {id}");
     }
