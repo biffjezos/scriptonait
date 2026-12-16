@@ -570,6 +570,16 @@ mod tests {
     use super::*;
     use llm_core::{config::{LayerSharing, ModelConfig}, model::{self, AdamState}, ops};
 
+    fn max_f32_diff_from_bytes(left: &[u8], right: &[u8]) -> f32 {
+        assert_eq!(left.len(), right.len());
+        let (left_chunks, left_remainder) = left.as_chunks::<4>();
+        let (right_chunks, right_remainder) = right.as_chunks::<4>();
+        assert!(left_remainder.is_empty() && right_remainder.is_empty());
+        left_chunks.iter().zip(right_chunks.iter())
+            .map(|(a, b)| (f32::from_le_bytes(*a) - f32::from_le_bytes(*b)).abs())
+            .fold(0.0f32, f32::max)
+    }
+
     fn tiny_config() -> ModelConfig {
         ModelConfig {
             num_layers: 2,
@@ -674,13 +684,7 @@ mod tests {
 
         let actual = cuda.download_weights(&device).unwrap().to_bytes();
         let expected = cpu_weights.to_bytes();
-        let max_diff = actual.chunks_exact(4).zip(expected.chunks_exact(4))
-            .map(|(a, b)| {
-                let a = f32::from_le_bytes(a.try_into().unwrap());
-                let b = f32::from_le_bytes(b.try_into().unwrap());
-                (a - b).abs()
-            })
-            .fold(0.0f32, f32::max);
+        let max_diff = max_f32_diff_from_bytes(&actual, &expected);
         assert!(max_diff <= 2e-3, "recurrent-core post-AdamW max weight difference {max_diff}");
     }
 
@@ -722,13 +726,7 @@ mod tests {
         let cpu_bytes = cpu_weights.to_bytes();
         let cuda_bytes = cuda_weights.to_bytes();
         assert_eq!(cuda_bytes.len(), cpu_bytes.len());
-        let max_weight_diff = cpu_bytes.chunks_exact(4).zip(cuda_bytes.chunks_exact(4))
-            .map(|(a, b)| {
-                let a = f32::from_le_bytes(a.try_into().unwrap());
-                let b = f32::from_le_bytes(b.try_into().unwrap());
-                (a - b).abs()
-            })
-            .fold(0.0f32, f32::max);
+        let max_weight_diff = max_f32_diff_from_bytes(&cpu_bytes, &cuda_bytes);
         assert!(max_weight_diff <= 2e-3, "post-AdamW max weight difference {max_weight_diff}");
 
         // The serialized CUDA moments must be accepted by llm-core and
