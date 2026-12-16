@@ -70,6 +70,7 @@ export class RemoteBackend extends Backend {
     this.syncEveryStep = 1000;
     this.idleTimeoutSeconds = 0;
     this.pingTimer = null;
+    this.remoteOnly = false;
   }
 
   call(type, payload = {}) {
@@ -289,11 +290,12 @@ export class RemoteBackend extends Backend {
   /// once here — see the module doc on why this is job-based.
   async startTraining(payload) {
     const {
-      checkpointBase64, sources = [], batchSize, peakLearningRate, maxSteps, autosaveFrequencySteps,
+      checkpointBase64, config = null, remoteOnly = false, sources = [], batchSize, peakLearningRate, maxSteps, autosaveFrequencySteps,
       learnVocabulary = false, vocabSize = 0, idleTimeoutSeconds = 0, reuseFrom = null,
       instructionShareStart = 0, instructionShareEnd = 0, sourceBalance = 'even', boundarySampleRate = null,
       stageStartStep = 0,
     } = payload;
+    this.remoteOnly = Boolean(remoteOnly);
     this.idleTimeoutSeconds = Math.max(0, Math.floor(Number(idleTimeoutSeconds) || 0));
     this.syncEveryStep = Math.max(1, Number(autosaveFrequencySteps) || 1000);
     this.lastSyncStep = 0;
@@ -301,7 +303,7 @@ export class RemoteBackend extends Backend {
     // The session is made from the checkpoint alone; the corpus follows
     // in pieces, since a real one is far larger than one request may be.
     const created = await this.postJson('/session', {
-      checkpoint_base64: checkpointBase64,
+      ...(config ? { config } : { checkpoint_base64: checkpointBase64 }),
       sources: [],
       // The server may still hold the last run's text: it says which
       // sources it has, and only the others go up.
@@ -340,7 +342,7 @@ export class RemoteBackend extends Backend {
         this.emit('remote-phase', { text: 'Learning the vocabulary on the server…' });
         const learned = await this.postJson(`/session/${this.sessionId}/vocabulary`, { vocab_size: vocabSize });
         console.info('[scriptonait] vocabulary learned on the server', learned);
-        await this.syncCheckpoint(this.sessionId, 0);
+        if (!this.remoteOnly) await this.syncCheckpoint(this.sessionId, 0);
       }
       // A batch size of 0 asks the server to measure its own device and
       // choose; anything else is the one the page was given.
@@ -368,7 +370,7 @@ export class RemoteBackend extends Backend {
       throw error;
     }
     this.connectEvents(this.sessionId);
-    return { started: true, sessionId: this.sessionId };
+    return { started: true, sessionId: this.sessionId, created };
   }
 
   async stopTraining() {
@@ -392,6 +394,9 @@ export class RemoteBackend extends Backend {
   /// tab's own Autosave Frequency already governs for local runs (no
   /// second, hidden copy of that setting).
   async syncCheckpoint(sessionId, step) {
+    // A server-constructed model may be larger than this browser can
+    // represent. Keep it server-side; do not download its checkpoint.
+    if (this.remoteOnly) return;
     const res = await fetch(`${this.baseUrl}/session/${sessionId}/checkpoint`, {
       headers: this.authHeaders(),
     });
