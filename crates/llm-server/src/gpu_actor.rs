@@ -573,6 +573,19 @@ fn pull_optimizer_state(ctx: &GpuBackend, session: &mut Session) {
 
 /// Written beside its final name and renamed, so a crash mid-write never
 /// leaves half a snapshot where a good one was.
+fn persist_optimizer_state(dir: &Path, id: &str, session: &Session) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    let path = optimizer_state_path(dir, id);
+    if let Some(state) = &session.cuda_optimizer_state {
+        let tmp = path.with_extension("cudaopt.tmp");
+        std::fs::write(&tmp, state).map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &path).map_err(|e| format!("could not move {}: {e}", path.display()))?;
+    } else {
+        let _ = std::fs::remove_file(path);
+    }
+    Ok(())
+}
+
 fn save_snapshot(dir: &Path, id: &str, session: &Session) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
     let path = snapshot_path(dir, id);
@@ -1304,6 +1317,11 @@ fn run_training(
     // still sitting on the device.
     pull_weights(ctx, session);
     pull_optimizer_state(ctx, session);
+    if let Some(dir) = &persist.data_dir {
+        if let Err(err) = persist_optimizer_state(dir, &session_id, session) {
+            eprintln!("session {session_id}: could not persist CUDA optimizer state: {err}");
+        }
+    }
     unload_corpus(session, persist);
 
     // A run stopped for silence is saved to the volume and dropped from
