@@ -50,6 +50,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # The hosted runner may contain stale Docker Hub credentials. BuildKit is
+      # public, so clear those credentials and pull it anonymously.
+      - name: Clear stale Docker Hub credentials
+        run: docker logout docker.io || true
+
       - uses: docker/setup-buildx-action@v3
 
       # Only a push to dev may authenticate and publish to GHCR.
