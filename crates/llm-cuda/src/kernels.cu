@@ -23,6 +23,7 @@ extern "C" __global__ void llm_adamw(
     float* first_moment,
     float* second_moment,
     int count,
+    float gradient_scale,
     float learning_rate,
     float beta1,
     float beta2,
@@ -34,7 +35,7 @@ extern "C" __global__ void llm_adamw(
     int index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index >= count) return;
 
-    float gradient = gradients[index];
+    float gradient = gradients[index] * gradient_scale;
     float m = beta1 * first_moment[index] + (1.0f - beta1) * gradient;
     float v = beta2 * second_moment[index] + (1.0f - beta2) * gradient * gradient;
     first_moment[index] = m;
