@@ -23,6 +23,11 @@ jobs:
         include:
           - crate: llm-core
             features: --features native-trainer
+          - crate: hmmly-compute
+          - crate: hmmly-compute-cuda
+          - crate: hmmly-ml-core
+          - crate: hmmly-ml-llm
+          - crate: llm-cuda
           - crate: llm-gpu
           - crate: llm-server
           - crate: wasm-app
