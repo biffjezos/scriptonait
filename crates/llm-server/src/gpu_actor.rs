@@ -70,10 +70,12 @@ impl SessionTrainer {
         context_len: usize,
     ) -> Result<Self, String> {
         match backend {
-            GpuBackend::Wgpu(device) => GpuTrainer::new(device, config, weights, context_len)
-                .map(Box::new)
-                .map(Self::Wgpu)
-                .map_err(|error| error.to_string()),
+            GpuBackend::Wgpu(device) => {
+                GpuTrainer::new(device, config, weights, context_len)
+                    .map(Box::new)
+                    .map(Self::Wgpu)
+                    .map_err(|error| error.to_string())
+            }
             GpuBackend::Cuda(device) => CudaLlmTrainer::new(device, *config, weights).map(Self::Cuda),
         }
     }
@@ -1325,12 +1327,13 @@ fn run_training(
         // A recurrent-core model's loop count is sampled each step, as the
         // page does; any other layer sharing gets `None`.
         let core_loops = session.config.sample_core_loops(&mut session.rng);
-        let result = trainer.train_step(
-            ctx,
-            &batch.inputs,
-            &batch.targets,
-            StepOptions { lr, weight_decay: train.weight_decay, grad_clip: train.grad_clip, core_loops },
-        );
+        let result =
+            trainer.train_step(
+                ctx,
+                &batch.inputs,
+                &batch.targets,
+                StepOptions { lr, weight_decay: train.weight_decay, grad_clip: train.grad_clip, core_loops },
+            );
         let report = match result {
             Ok(report) => report,
             Err(err) => {
@@ -1424,14 +1427,13 @@ fn benchmark_session(ctx: &GpuBackend, session: &mut Session, ceiling_ms: f64) -
         }
         let Some(batch) = session.corpus.sample_batch(candidate, t_len, &mut rng) else { break };
         // lr 0: the numbers matter, not what the step learns.
-        let step = |trainer: &mut SessionTrainer| {
-            trainer.train_step(
+        let step =
+            |trainer: &mut SessionTrainer| trainer.train_step(
                 ctx,
                 &batch.inputs,
                 &batch.targets,
                 StepOptions { lr: 0.0, weight_decay: 0.0, grad_clip: 1.0, core_loops: None },
-            )
-        };
+            );
         // The first step compiles pipelines and allocates; it is not timed.
         if candidate == CANDIDATES[0] {
             step(&mut trainer).map_err(|err| format!("benchmark step failed: {err}"))?;
