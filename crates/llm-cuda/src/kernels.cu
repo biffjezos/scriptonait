@@ -45,3 +45,68 @@ extern "C" __global__ void llm_adamw(
     float update = m_hat / (sqrtf(v_hat) + epsilon);
     weights[index] -= learning_rate * (update + weight_decay * weights[index]);
 }
+
+
+// Row-major dense projection: input [rows, input_size], weights
+// [output_size, input_size], output [rows, output_size].
+extern "C" __global__ void llm_linear_forward(
+    const float* input,
+    const float* weights,
+    float* output,
+    int rows,
+    int input_size,
+    int output_size
+) {
+    int index = blockIdx.x * blockDim.x + threadIdx.x;
+    int count = rows * output_size;
+    if (index >= count) return;
+    int row = index / output_size;
+    int out = index % output_size;
+    float sum = 0.0f;
+    for (int in = 0; in < input_size; ++in) {
+        sum += input[row * input_size + in] * weights[out * input_size + in];
+    }
+    output[index] = sum;
+}
+
+// dW[out, in] = sum_row dY[row, out] * X[row, in].
+extern "C" __global__ void llm_linear_backward_weights(
+    const float* grad_output,
+    const float* input,
+    float* grad_weights,
+    int rows,
+    int input_size,
+    int output_size
+) {
+    int index = blockIdx.x * blockDim.x + threadIdx.x;
+    int count = output_size * input_size;
+    if (index >= count) return;
+    int out = index / input_size;
+    int in = index % input_size;
+    float sum = 0.0f;
+    for (int row = 0; row < rows; ++row) {
+        sum += grad_output[row * output_size + out] * input[row * input_size + in];
+    }
+    grad_weights[index] = sum;
+}
+
+// dX[row, in] = sum_out dY[row, out] * W[out, in].
+extern "C" __global__ void llm_linear_backward_input(
+    const float* grad_output,
+    const float* weights,
+    float* grad_input,
+    int rows,
+    int input_size,
+    int output_size
+) {
+    int index = blockIdx.x * blockDim.x + threadIdx.x;
+    int count = rows * input_size;
+    if (index >= count) return;
+    int row = index / input_size;
+    int in = index % input_size;
+    float sum = 0.0f;
+    for (int out = 0; out < output_size; ++out) {
+        sum += grad_output[row * output_size + out] * weights[out * input_size + in];
+    }
+    grad_input[index] = sum;
+}
