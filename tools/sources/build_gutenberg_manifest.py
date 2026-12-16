@@ -86,7 +86,9 @@ def as_list(value):
     value = parse_literal(value)
     if value is None:
         return []
-    if isinstance(value, (list, tuple, set)):
+    if isinstance(value, set):
+        return sorted(str(x) for x in value if x is not None)
+    if isinstance(value, (list, tuple)):
         return [str(x) for x in value if x is not None]
     return [str(value)]
 
@@ -259,14 +261,12 @@ def write_yaml(output_path: Path, selected, target, total_tokens, bucket_tokens)
         subjects = item["subjects"][:4]
         description = f"{bucket.replace('_', ' ')}; subjects: " + "; ".join(subjects)
         book_id = item["id"]
-        death_date = "author death year " + str(item["death"])
         lines.extend([
             f"  - url: https://www.gutenberg.org/cache/epub/{book_id}/pg{book_id}.txt",
-            f"    # ~{item['tokens']:,} estimated tokens",
+            f"    # ~{item['tokens']:,} estimated tokens; author death year {item['death']}",
             f"    title: {yaml_quote(item['title'])}",
             f"    description: {yaml_quote(description)}",
             f"    author: {yaml_quote(item['author'])}",
-            f"    date: {yaml_quote(death_date)}",
             "    language: en",
             f"    weight: {WEIGHTS[bucket]}",
             f"    tags: [{', '.join(tags)}]",
