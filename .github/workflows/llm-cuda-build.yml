@@ -33,6 +33,7 @@ jobs:
             crates/hmmly-compute
             crates/hmmly-compute-cuda
             crates/hmmly-ml-core
+            crates/hmmly-ml-llm
             crates/llm-cuda
 
       - name: Compile shared ML contracts
@@ -49,3 +50,6 @@ jobs:
 
       - name: Compile CUDA backend and NVRTC kernels
         run: cargo test --manifest-path crates/llm-cuda/Cargo.toml --no-run
+
+      - name: Test LLM-specific parameter contracts
+        run: cargo test --manifest-path crates/hmmly-ml-llm/Cargo.toml
