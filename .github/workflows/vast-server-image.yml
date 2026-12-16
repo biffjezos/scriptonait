@@ -10,6 +10,15 @@ on:
       - "crates/llm-gpu/**"
       - "crates/llm-server/**"
       - ".github/workflows/vast-server-image.yml"
+  pull_request:
+    branches:
+      - dev
+    paths:
+      - "Dockerfile.vast"
+      - "crates/llm-core/**"
+      - "crates/llm-gpu/**"
+      - "crates/llm-server/**"
+      - ".github/workflows/vast-server-image.yml"
   workflow_dispatch:
 
 permissions:
