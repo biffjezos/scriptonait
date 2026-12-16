@@ -1,5 +1,7 @@
 # Native CUDA kernels for the LLM plugin. Kept separate from llm-gpu:
 # CUDA is not a wgpu backend, and browser builds must not pull in cudarc.
+[workspace]
+
 [package]
 name = "llm-cuda"
 version = "0.1.0"
