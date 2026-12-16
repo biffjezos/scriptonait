@@ -364,6 +364,10 @@ impl CudaLlmDevice {
         &self, x: &CudaSlice<f32>, gain: &CudaSlice<f32>, y: &mut CudaSlice<f32>,
         inv_rms: &mut CudaSlice<f32>, rows: usize, hidden: usize, epsilon: f32,
     ) -> Result<(), ComputeError> {
+        self.check_dimensions(&[rows, hidden])?;
+        if hidden == 0 {
+            return Err(ComputeError::Unsupported("RMSNorm requires a nonzero hidden dimension".into()));
+        }
         let count = self.checked_product(rows, hidden)?;
         self.check_count(count, x.len())?; self.check_count(count, y.len())?;
         self.check_count(hidden, gain.len())?; self.check_count(rows, inv_rms.len())?;
@@ -419,6 +423,7 @@ impl CudaLlmDevice {
         &self, x: &mut CudaSlice<f32>, rows: usize, heads: usize, head_dim: usize,
         position0: u32, theta: f32, inverse: bool,
     ) -> Result<(), ComputeError> {
+        self.check_dimensions(&[rows, heads, head_dim])?;
         if head_dim == 0 || head_dim % 2 != 0 || !theta.is_finite() || theta <= 0.0 {
             return Err(ComputeError::Unsupported("RoPE requires a positive even head dimension and theta".into()));
         }
@@ -472,12 +477,13 @@ impl CudaLlmDevice {
         output: &mut CudaSlice<f32>, probs: &mut CudaSlice<f32>,
         rows: usize, heads: usize, kv_heads: usize, head_dim: usize, band: usize,
     ) -> Result<(), ComputeError> {
+        self.check_dimensions(&[rows, heads, kv_heads, head_dim, band])?;
         let qn = self.checked_product(self.checked_product(rows, heads)?, head_dim)?;
         let kn = self.checked_product(self.checked_product(rows, kv_heads)?, head_dim)?;
         let pn = self.checked_product(self.checked_product(heads, rows)?, band)?;
         self.check_count(qn, q.len())?; self.check_count(kn, k.len())?; self.check_count(kn, v.len())?;
         self.check_count(qn, output.len())?; self.check_count(pn, probs.len())?;
-        if heads == 0 || kv_heads == 0 || heads % kv_heads != 0 || band == 0 {
+        if heads == 0 || kv_heads == 0 || head_dim == 0 || heads % kv_heads != 0 || band == 0 {
             return Err(ComputeError::Unsupported("invalid grouped-query attention dimensions".into()));
         }
         let tasks = self.checked_product(rows, heads)?;
@@ -561,6 +567,15 @@ impl CudaLlmDevice {
         unsafe { b.launch(LaunchConfig::for_num_elems(count as u32))
             .map_err(|e| ComputeError::Launch(e.to_string()))?; }
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
+    }
+
+    fn check_dimensions(&self, dimensions: &[usize]) -> Result<(), ComputeError> {
+        if dimensions.iter().any(|&dimension| dimension > i32::MAX as usize) {
+            return Err(ComputeError::Unsupported(
+                "tensor dimension exceeds CUDA int32 indexing".into(),
+            ));
+        }
+        Ok(())
     }
 
     fn checked_product(&self, a: usize, b: usize) -> Result<usize, ComputeError> {
