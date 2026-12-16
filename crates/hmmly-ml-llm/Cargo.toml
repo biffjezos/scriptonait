@@ -1,0 +1,14 @@
+[workspace]
+
+[package]
+name = "hmmly-ml-llm"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "LLM-specific training and runtime built on shared HMMly ML and CUDA contracts"
+
+[dependencies]
+llm-core = { path = "../llm-core" }
+llm-cuda = { path = "../llm-cuda" }
+hmmly-ml-core = { path = "../hmmly-ml-core" }
+hmmly-compute = { path = "../hmmly-compute" }
