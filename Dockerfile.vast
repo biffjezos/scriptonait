@@ -15,6 +15,7 @@ COPY crates/llm-server ./crates/llm-server
 RUN cargo build --release --manifest-path crates/llm-server/Cargo.toml
 
 # The host supplies the NVIDIA driver through the container runtime.
+ARG VCS_REF=unknown
 # The image supplies the Vulkan loader; wgpu uses Vulkan for native Linux.
 FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04 AS runtime
 
@@ -23,6 +24,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /src/crates/llm-server/target/release/llm-server /usr/local/bin/llm-server
+
+LABEL org.opencontainers.image.title="Scriptonait GPU server" \\
+      org.opencontainers.image.description="Native wgpu/Vulkan training and inference server" \\
+      org.opencontainers.image.revision="${VCS_REF}"
 
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
 ENV LLM_SERVER_BIND=0.0.0.0
