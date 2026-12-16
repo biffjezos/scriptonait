@@ -163,12 +163,20 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
             local_window: cfg.local_window,
             rope_theta: cfg.rope_theta.unwrap_or(10_000.0),
             vocab_size,
-            // `RecurrentCore` has no wire field yet (see
-            // `ModelConfigUpload::unique_layers`) — a remote client can
-            // only ask for `Off` or `UniformGroups`.
-            layer_sharing: match cfg.unique_layers {
-                Some(unique_layers) if unique_layers != cfg.num_layers => LayerSharing::UniformGroups { unique_layers },
-                _ => LayerSharing::Off,
+            layer_sharing: match cfg.layer_sharing.as_deref() {
+                Some("recurrent") => LayerSharing::RecurrentCore {
+                    prelude_layers: cfg.prelude_layers.unwrap_or(0),
+                    coda_layers: cfg.coda_layers.unwrap_or(0),
+                    core_loop_min: cfg.core_loop_min.unwrap_or(1),
+                    core_loop_max: cfg.core_loop_max.unwrap_or(1),
+                },
+                Some("grouped") => LayerSharing::UniformGroups {
+                    unique_layers: cfg.unique_layers.unwrap_or(cfg.num_layers),
+                },
+                _ => match cfg.unique_layers {
+                    Some(unique_layers) if unique_layers != cfg.num_layers => LayerSharing::UniformGroups { unique_layers },
+                    _ => LayerSharing::Off,
+                },
             },
             ..Default::default()
         };
