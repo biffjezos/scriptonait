@@ -389,6 +389,9 @@ export class RemoteBackend extends Backend {
       });
     } catch (error) {
       await this.deleteSession(this.sessionId).catch(() => {});
+      this.remoteOnly = false;
+      this.remoteModelConfig = null;
+      this.remoteModelCreated = null;
       this.setSession(null);
       throw error;
     }
