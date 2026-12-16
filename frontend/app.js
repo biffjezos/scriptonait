@@ -3482,7 +3482,6 @@ $('train-btn').addEventListener('click', async () => {
       });
       const remotePeakLr = remoteStart.peakLearningRate;
       if (remoteModelConfig && remoteStart.created) {
-        const sharing = currentLayerSharingFields();
         renderModel(remoteModelInfo(remoteModelConfig, remoteStart.created));
       }
       runningRemotely = true;
