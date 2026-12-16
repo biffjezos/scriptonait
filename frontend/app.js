@@ -3228,8 +3228,13 @@ onStream('remote-session', ({
   const change = sessionId
     ? { sessionId, sessionUrl: url, remoteOnly: Boolean(remoteOnly) }
     : { sessionId: null, remoteOnly: Boolean(remoteOnly), ...(lastSessionId ? { lastSessionId } : {}) };
-  if (remoteModelConfig) change.remoteModelConfig = remoteModelConfig;
-  if (remoteModelCreated) change.remoteModelCreated = remoteModelCreated;
+  if (remoteOnly) {
+    if (remoteModelConfig) change.remoteModelConfig = remoteModelConfig;
+    if (remoteModelCreated) change.remoteModelCreated = remoteModelCreated;
+  } else {
+    change.remoteModelConfig = null;
+    change.remoteModelCreated = null;
+  }
   db.putRemoteServerConfig(change).catch(() => {});
 });
 
