@@ -68,7 +68,9 @@ async fn serve(
             .split(',')
             .map(str::trim)
             .filter(|origin| !origin.is_empty())
-            .map(|origin| origin.parse::<HeaderValue>().map_err(|err| format!("invalid ALLOWED_ORIGINS entry {origin:?}: {err}")))
+            .map(|origin| {
+                origin.parse::<HeaderValue>().map_err(|err| format!("invalid ALLOWED_ORIGINS entry {origin:?}: {err}"))
+            })
             .collect::<Result<Vec<_>, _>>(),
         Err(std::env::VarError::NotPresent) => Ok(Vec::new()),
         Err(err) => Err(err.to_string()),
