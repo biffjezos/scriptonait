@@ -9,6 +9,11 @@ on:
       - "Cargo.toml"
       - "crates/llm-core/**"
       - "crates/llm-gpu/**"
+      - "crates/hmmly-compute/**"
+      - "crates/hmmly-compute-cuda/**"
+      - "crates/hmmly-ml-core/**"
+      - "crates/llm-cuda/**"
+      - "crates/hmmly-ml-llm/**"
       - "crates/llm-server/**"
       - ".github/workflows/vast-server-image.yml"
   pull_request:
