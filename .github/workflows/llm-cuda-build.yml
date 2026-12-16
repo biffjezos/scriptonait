@@ -1,0 +1,40 @@
+name: Build native LLM CUDA kernels
+
+on:
+  push:
+    branches:
+      - cuda-vast-server
+  pull_request:
+    branches:
+      - dev
+  workflow_dispatch:
+
+concurrency:
+  group: llm-cuda-build
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            crates/hmmly-compute
+            crates/llm-cuda
+
+      # cudarc's dynamic-loading feature allows compilation without a GPU
+      # or locally installed CUDA toolkit. Runtime kernel execution remains
+      # a separate test that must run on an NVIDIA-equipped host.
+      - name: Compile backend-neutral compute contracts
+        run: cargo test --manifest-path crates/hmmly-compute/Cargo.toml
+
+      - name: Compile CUDA backend and NVRTC kernels
+        run: cargo test --manifest-path crates/llm-cuda/Cargo.toml --no-run
