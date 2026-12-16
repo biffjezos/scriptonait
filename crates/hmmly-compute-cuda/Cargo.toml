@@ -1,0 +1,15 @@
+[workspace]
+
+[package]
+name = "hmmly-compute-cuda"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Shared native CUDA device, stream and NVRTC lifecycle for HMMly runtimes"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+hmmly-compute = { path = "../hmmly-compute" }
+cudarc = { version = "0.19.10", default-features = false, features = ["std", "driver", "nvrtc", "cuda-12090", "dynamic-loading"] }
