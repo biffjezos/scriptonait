@@ -3278,10 +3278,15 @@ $('inference-device').addEventListener('change', async (event) => {
 /// remote training, but it deliberately cannot enable local generation.
 function remoteModelInfo(config, created) {
   const grouped = Number(config.unique_layers) > 0 && Number(config.unique_layers) !== Number(config.num_layers);
+  const layerSharing = config.layer_sharing || (grouped ? 'grouped' : 'off');
   return {
     layers: config.num_layers,
-    layerSharing: grouped ? 'grouped' : 'off',
+    layerSharing,
     uniqueLayers: config.unique_layers || config.num_layers,
+    preludeLayers: config.prelude_layers || 0,
+    codaLayers: config.coda_layers || 0,
+    coreLoopMin: config.core_loop_min || 1,
+    coreLoopMax: config.core_loop_max || 1,
     hidden: config.hidden_dim,
     heads: config.num_heads,
     kvHeads: config.num_kv_heads,
@@ -3394,9 +3399,6 @@ $('train-btn').addEventListener('click', async () => {
     if (!model) {
       if (trainingBackendPref === 'remote') {
         const sharing = currentLayerSharingFields();
-        if (sharing.layerSharing === 'recurrent') {
-          throw new Error('Remote model construction currently supports Off and Uniform Groups layer sharing; Recurrent Core is local-only.');
-        }
         remoteModelConfig = {
           num_layers: Number($('cfg-layers').value),
           hidden_dim: Number($('cfg-hidden').value),
@@ -3404,9 +3406,16 @@ $('train-btn').addEventListener('click', async () => {
           num_kv_heads: Number($('cfg-kv-heads').value),
           context_len: Number($('cfg-context').value),
           local_window: Number($('cfg-window').value),
+          layer_sharing: sharing.layerSharing,
           rope_theta: Number($('cfg-rope-theta').value) || 10000,
           seed: Math.floor(Math.random() * 1e9),
           ...(sharing.layerSharing === 'grouped' ? { unique_layers: sharing.uniqueLayers } : {}),
+          ...(sharing.layerSharing === 'recurrent' ? {
+            prelude_layers: sharing.preludeLayers,
+            coda_layers: sharing.codaLayers,
+            core_loop_min: sharing.coreLoopMin,
+            core_loop_max: sharing.coreLoopMax,
+          } : {}),
         };
         learnRemoteVocabulary = true;
       } else {
