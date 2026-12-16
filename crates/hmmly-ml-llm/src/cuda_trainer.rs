@@ -389,6 +389,25 @@ impl CudaLlmTrainer {
         Ok(())
     }
 
+    /// Serialize Adam moments and the update counter using llm-core's
+    /// established optimizer-state format. This keeps CUDA checkpoints
+    /// resumable by the existing training/checkpoint machinery.
+    pub fn optimizer_state_bytes(&self, device: &CudaLlmDevice) -> Result<Vec<u8>, String> {
+        let (first, second, step) = self.download_optimizer_state(device)?;
+        Ok(llm_core::model::AdamState::from_parts(first, second, step).to_bytes())
+    }
+
+    /// Restore moments from the canonical llm-core optimizer-state format.
+    pub fn restore_optimizer_state_bytes(
+        &mut self,
+        device: &CudaLlmDevice,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let state = llm_core::model::AdamState::from_bytes(bytes, self.model.config())?;
+        let (first, second, step) = state.parts();
+        self.restore_optimizer_state(device, first, second, step)
+    }
+
     pub fn forward(&self, device: &CudaLlmDevice, tokens: &[u32]) -> Result<Vec<f32>, String> {
         self.model.forward(device, tokens)
     }
