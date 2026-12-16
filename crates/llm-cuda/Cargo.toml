@@ -1,0 +1,18 @@
+# Native CUDA kernels for the LLM plugin. Kept separate from llm-gpu:
+# CUDA is not a wgpu backend, and browser builds must not pull in cudarc.
+[package]
+name = "llm-cuda"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+hmmly-compute = { path = "../hmmly-compute" }
+cudarc = {
+    version = "0.19.10",
+    default-features = false,
+    features = ["std", "driver", "nvrtc", "cuda-12090", "dynamic-loading"]
+}
