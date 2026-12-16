@@ -20,6 +20,7 @@ pub struct CudaLlmDevice {
     _module: Arc<cudarc::driver::CudaModule>,
     zero_kernel: CudaFunction,
     add_kernel: CudaFunction,
+    copy_kernel: CudaFunction,
     adamw_kernel: CudaFunction,
     linear_forward_kernel: CudaFunction,
     linear_backward_weights_kernel: CudaFunction,
@@ -50,6 +51,8 @@ impl CudaLlmDevice {
         let zero_kernel = module.load_function("llm_zero")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
         let add_kernel = module.load_function("llm_add_inplace")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let copy_kernel = module.load_function("llm_copy")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
         let adamw_kernel = module.load_function("llm_adamw")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
@@ -92,6 +95,7 @@ impl CudaLlmDevice {
             _module: module,
             zero_kernel,
             add_kernel,
+            copy_kernel,
             adamw_kernel,
             linear_forward_kernel,
             linear_backward_weights_kernel,
@@ -145,6 +149,28 @@ impl CudaLlmDevice {
         let stream = self.runtime.default_stream();
         let mut builder = stream.launch_builder(&self.zero_kernel);
         builder.arg(values);
+        builder.arg(&count_i);
+        unsafe {
+            builder.launch(LaunchConfig::for_num_elems(count as u32))
+                .map_err(|error| ComputeError::Launch(error.to_string()))?;
+        }
+        stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
+    }
+
+    pub fn copy_f32(
+        &self,
+        source: &CudaSlice<f32>,
+        destination: &mut CudaSlice<f32>,
+        count: usize,
+    ) -> Result<(), ComputeError> {
+        self.check_count(count, source.len())?;
+        self.check_count(count, destination.len())?;
+        if count == 0 { return Ok(()); }
+        let count_i = count as i32;
+        let stream = self.runtime.default_stream();
+        let mut builder = stream.launch_builder(&self.copy_kernel);
+        builder.arg(source);
+        builder.arg(destination);
         builder.arg(&count_i);
         unsafe {
             builder.launch(LaunchConfig::for_num_elems(count as u32))
