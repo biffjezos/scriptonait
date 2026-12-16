@@ -10,8 +10,10 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: llm-cuda-build
-  cancel-in-progress: true
+  # Keep validation runs for separate pushes independent; a newer commit
+  # must not cancel the compiler run that validates an earlier fix.
+  group: llm-cuda-build-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   compile:
