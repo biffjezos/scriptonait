@@ -161,6 +161,7 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
             num_kv_heads: cfg.num_kv_heads,
             context_len: cfg.context_len,
             local_window: cfg.local_window,
+            rope_theta: cfg.rope_theta.unwrap_or(10_000.0),
             vocab_size,
             // `RecurrentCore` has no wire field yet (see
             // `ModelConfigUpload::unique_layers`) — a remote client can
