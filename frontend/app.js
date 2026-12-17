@@ -865,23 +865,12 @@ async function refreshShapeEstimate() {
   renderArchitecture();
   const box = $('shape-estimate');
   if (!box) return;
-  // Remote model construction is priced and validated by the server.
-  // A browser-side estimate is both irrelevant and misleading here.
-  if (trainingBackendPref === 'remote') {
-    box.textContent = '';
-    box.className = 'hint shape-estimate';
-    return;
-  }
-  // With a model loaded the fields state its shape and cannot be
-  // changed, so there is nothing to price.
-  if (model) {
-    box.textContent = '';
-    return;
-  }
   const token = ++shapeEstimateToken;
   let estimate;
   try {
-    estimate = await call('describe-shape', {
+    // A loaded model's fields are locked to its own shape, so it is priced
+    // from the model itself.
+    estimate = await call('describe-shape', model ? { ...model, corpusChars: 0 } : {
       layers: Number($('cfg-layers').value) || 0,
       ...currentLayerSharingFields(),
       hidden: Number($('cfg-hidden').value) || 0,
@@ -902,24 +891,27 @@ async function refreshShapeEstimate() {
   lastShapeEstimate = estimate;
   renderArchitecture();
 
-  if (!estimate.valid) {
-    box.textContent = `This shape will not build: ${estimate.problem}`;
-    box.className = 'hint shape-estimate invalid';
-    return;
+  // The browser's memory limit only binds a model built here. A server-built
+  // model is checked by the server, so the size is shown without it.
+  const local = trainingBackendPref !== 'remote';
+  const fitsHere = estimate.trainingBytes <= estimate.memoryLimitBytes;
+  const problem = !estimate.valid && (local || fitsHere) ? estimate.problem : '';
+  const parts = [];
+  if (problem) parts.push(`This shape will not build: ${problem}`);
+  if (estimate.params > 0) {
+    parts.push(
+      `${formatCount(estimate.params)} parameters`,
+      `${formatBytes(estimate.trainingBytes)} of GPU memory to train` +
+        (local ? ` (limit ${formatBytes(estimate.memoryLimitBytes)})` : ''),
+      `${formatBytes(estimate.inferenceBytes)} to generate`,
+      `${estimate.headDim}-wide heads`,
+      `${formatCount(estimate.ffnDim)} MLP width`,
+      `${formatCount(estimate.vocabSize)}-token vocabulary`,
+    );
   }
-
-  const parts = [
-    `${formatCount(estimate.params)} parameters`,
-    `${formatBytes(estimate.trainingBytes)} of GPU memory to train ` +
-      `(limit ${formatBytes(estimate.memoryLimitBytes)})`,
-    `${formatBytes(estimate.inferenceBytes)} to generate`,
-    `${estimate.headDim}-wide heads`,
-    `${formatCount(estimate.ffnDim)} MLP width`,
-    `${formatCount(estimate.vocabSize)}-token vocabulary`,
-  ];
   // Only worth saying when it is true, and worth saying plainly when it
   // is: a shape off the 64-grid pays this on every step, forever.
-  if (estimate.tileEfficiency > 1.02) {
+  if (estimate.valid && estimate.tileEfficiency > 1.02) {
     parts.push(
       `about ${Math.round((estimate.tileEfficiency - 1) * 100)}% of every step wasted — the ` +
         'matmul kernels work in 64x64 blocks, and hidden size and context are the two ' +
@@ -928,7 +920,7 @@ async function refreshShapeEstimate() {
     );
   }
   box.textContent = parts.join(' · ');
-  box.className = 'hint shape-estimate';
+  box.className = problem ? 'hint shape-estimate invalid' : 'hint shape-estimate';
 }
 
 function renderModel(info) {

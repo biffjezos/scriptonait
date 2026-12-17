@@ -269,9 +269,9 @@ pub fn describe_shape(
     let (params, training_bytes, inference_bytes, efficiency, head_dim, kv_dim, ffn_dim) =
         if divides && config.hidden_dim > 0 && config.context_len > 0 {
             (
-                config.param_count(),
-                config.memory_bytes(true),
-                config.memory_bytes(false),
+                config.param_count_wide(),
+                config.memory_bytes_wide(true),
+                config.memory_bytes_wide(false),
                 config.tile_efficiency(),
                 config.head_dim(),
                 config.kv_dim(),
