@@ -30,8 +30,14 @@ const run = { id: 'job-1', state: 'training', step: 0, history: [], finished: nu
 const streams = new Set();
 let streamOpens = 0;
 let refuse = false;
+let revoked = false;
 const server = http.createServer((req, res) => {
   if (refuse) { req.socket.destroy(); return; }
+  if (revoked) {
+    res.writeHead(401, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'missing or invalid bearer token' }));
+    return;
+  }
   const send = (status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
@@ -130,6 +136,23 @@ try {
   await sleep(1500);
   check('nothing reconnects after the run ended', streamOpens === opensAtEnd && streams.size === 0);
   check('no fatal error was raised', events.fatal.length === 0, events.fatal.join('; '));
+
+  // The token stops being accepted mid-run: reported once, never retried.
+  run.state = 'training';
+  run.finished = null;
+  const second = new RemoteBackend({ baseUrl, token: 't', onFatalError: (m) => refused.push(m) });
+  const refused = [];
+  const secondLost = [];
+  second.onStream('remote-connection', (e) => { if (e.state === 'lost') secondLost.push(e); });
+  await second.call('recover', { sessionId: run.id, remoteOnly: true });
+  await until('the second page to follow', () => streams.size === 1);
+  revoked = true;
+  cutStreams();
+  await until('the refusal to be reported', () => refused.length > 0);
+  const opensAtRefusal = streamOpens;
+  await sleep(2500);
+  check('a refused token is reported once and not retried', refused.length === 1 && streamOpens === opensAtRefusal && /refused the token/.test(refused[0]), `${refused.length} report(s), ${secondLost.length} retry wait(s): ${refused[0]}`);
+  second.abortController && second.abortController.abort();
 } catch (error) {
   failures += 1;
   console.log(`FAIL  ${error && error.stack ? error.stack : error}`);

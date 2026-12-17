@@ -29,6 +29,11 @@ const STREAM_SILENCE_MS = 45_000;
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
 
+const RUN_GONE = 'the server no longer has this run';
+
+/// 401 and 403: the server rejected the token.
+const refusedAccess = (error) => Boolean(error && (error.status === 401 || error.status === 403));
+
 /// `sources` cut into groups of about `limit` characters, in order. A
 /// source larger than `limit` is a group of its own.
 function splitSources(sources, limit) {
@@ -184,7 +189,11 @@ export class RemoteBackend extends Backend {
           : `remote server returned HTTP ${res.status}`,
       );
     }
-    if (!res.ok) throw new Error(json.error || `remote server returned HTTP ${res.status}`);
+    if (!res.ok) {
+      const error = new Error(json.error || `remote server returned HTTP ${res.status}`);
+      error.status = res.status;
+      throw error;
+    }
     return json;
   }
 
@@ -254,10 +263,7 @@ export class RemoteBackend extends Backend {
     if (sessionId && !asked) return { state: 'gone' };
     const pick = asked || training || known || finished;
     if (!pick) return { state: 'none' };
-    if (pick.history && pick.history.length) {
-      this.smoothedLoss = null;
-      this.emit('remote-recovered', { settings: pick.settings, history: pick.history, latest: pick.latest });
-    }
+    this.announceRunHistory(pick);
     return this.reattach(pick.id);
   }
 
@@ -465,21 +471,24 @@ export class RemoteBackend extends Backend {
         this.emit('remote-connection', { state: 'lost', attempt });
         await this.waitToRetry(attempt, controller.signal);
         if (!following()) return;
-        const back = await this.refreshAfterReconnect(sessionId).catch(() => 'retry');
-        if (back === 'gone') return;
+        const back = await this.refreshAfterReconnect(sessionId);
+        if (back === 'gone' || back === 'refused') return;
         if (back === 'retry') { attempt++; continue; }
       }
       const result = await this.readEvents(sessionId, controller).catch((error) => error);
       if (!following()) return;
       if (result === 'stopped') return;
+      if (refusedAccess(result)) {
+        this.refuseAccess();
+        return;
+      }
       if (result && result.status === 404) {
         // No live stream: the run ended without a closing event this page
         // could read (a snapshot left by the idle timeout, or nothing).
         const after = await this.reattach(sessionId).catch(() => null);
         if (!after) { attempt++; continue; }
-        if (after.state !== 'training') {
-          this.emit('train-stopped', { step: after.step ?? 0, reason: after.state === 'gone' ? 'the server no longer has this run' : 'the run ended while the connection was down' });
-        }
+        if (after.state === 'gone') this.stopFollowing(after.step ?? 0, RUN_GONE);
+        else if (after.state !== 'training') this.stopFollowing(after.step ?? 0, 'the run ended while the connection was down');
         return;
       }
       if (result === 'received') attempt = 0;
@@ -558,28 +567,46 @@ export class RemoteBackend extends Backend {
   }
 
   /// Asks the server about the run before its stream is reopened. Returns
-  /// 'gone' when the server no longer has it, 'retry' when the server could
-  /// not be reached, and 'ok' after refilling the loss curve.
+  /// 'gone' when the server no longer has it, 'refused' when it rejects the
+  /// token, 'retry' when it could not be reached, and 'ok' after refilling
+  /// the loss curve.
   async refreshAfterReconnect(sessionId) {
     let sessions;
     try {
       sessions = await this.listSessions();
-    } catch {
-      return 'retry';
+    } catch (error) {
+      if (!refusedAccess(error)) return 'retry';
+      this.refuseAccess();
+      return 'refused';
     }
     const run = sessions.find((s) => s.id === sessionId);
     if (!run) {
       this.setSession(null);
-      this.emit('train-stopped', { step: 0, reason: 'the server no longer has this run' });
+      this.stopFollowing(0, RUN_GONE);
       return 'gone';
     }
-    if (run.history && run.history.length) {
-      this.smoothedLoss = null;
-      this.emit('remote-recovered', { settings: run.settings, history: run.history, latest: run.latest });
-      const last = run.history[run.history.length - 1];
-      if (last && Number.isFinite(last.loss)) this.smoothedLoss = last.loss;
-    }
+    this.announceRunHistory(run);
     return 'ok';
+  }
+
+  /// A run's loss curve and settings, as the server reports them, go back
+  /// on the page; the smoothed loss continues from its last point.
+  announceRunHistory(run) {
+    if (!run.history || !run.history.length) return;
+    this.smoothedLoss = null;
+    this.emit('remote-recovered', { settings: run.settings, history: run.history, latest: run.latest });
+    const last = run.history[run.history.length - 1];
+    if (last && Number.isFinite(last.loss)) this.smoothedLoss = last.loss;
+  }
+
+  /// The page stops following a run that ended without a closing event.
+  stopFollowing(step, reason) {
+    this.emit('train-stopped', { step, reason });
+  }
+
+  /// A rejected token is not a bad connection: retrying cannot fix it.
+  refuseAccess() {
+    this.onFatalError('the remote server refused the token — check Remote server settings');
   }
 
   async handleSseEvent(rawEvent, sessionId) {

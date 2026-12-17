@@ -2528,11 +2528,15 @@ async function remoteSample(step) {
   });
 }
 
+function noticeDownloaded(step, bytes) {
+  notice(`Downloaded the model from the server at step ${step.toLocaleString()} (${(bytes.byteLength / 1048576).toFixed(1)} MB)`, 'info');
+}
+
 /// A model built on the server is written to file before anything tries to
 /// load it: it may be larger than this browser can hold, and a crashed tab
 /// must not cost the download. Only the run's final download is loaded.
 async function handleServerModelCheckpoint({ step, bytes, final }) {
-  notice(`Downloaded the model from the server at step ${step.toLocaleString()} (${(bytes.byteLength / 1048576).toFixed(1)} MB)`, 'info');
+  noticeDownloaded(step, bytes);
   if (!final) {
     autosave(step, { bytes, serverModel: { loadsHere: false } });
     return;
@@ -2567,7 +2571,7 @@ async function handleRemoteCheckpoint(checkpoint) {
   if (checkpoint.serverModel) return handleServerModelCheckpoint(checkpoint);
   const { step, bytes } = checkpoint;
   try {
-    notice(`Downloaded the model from the server at step ${step.toLocaleString()} (${(bytes.byteLength / 1048576).toFixed(1)} MB)`, 'info');
+    noticeDownloaded(step, bytes);
     const info = await call('import-checkpoint', { bytes });
     if (info && !info.error) renderModel(info);
     // Saved before the slower measuring and sampling, so a crash there
