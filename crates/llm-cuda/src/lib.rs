@@ -13,7 +13,83 @@ use cudarc::{
     driver::{CudaFunction, CudaSlice, LaunchConfig, PushKernelArg},
 };
 use hmmly_compute::{ComputeBackend, ComputeDevice, ComputeError, DeviceInfo};
-use hmmly_compute_cuda::CudaRuntime;
+use hmmly_compute_cuda::{CudaRuntime, GpuClass, KernelSources, SourceFile};
+
+macro_rules! kernel_file {
+    ($name:literal) => {
+        SourceFile { name: $name, text: include_str!(concat!("kernels/", $name)) }
+    };
+}
+
+/// One entry file per GPU class; each includes the shared headers and the
+/// matrix-multiply flavour that suits its generation.
+pub const KERNEL_SOURCES: KernelSources = KernelSources {
+    entries: &[
+        (GpuClass::Pascal, kernel_file!("pascal.cu")),
+        (GpuClass::Volta, kernel_file!("volta.cu")),
+        (GpuClass::Turing, kernel_file!("turing.cu")),
+        (GpuClass::Ampere, kernel_file!("ampere.cu")),
+        (GpuClass::Ada, kernel_file!("ada.cu")),
+        (GpuClass::Hopper, kernel_file!("hopper.cu")),
+        (GpuClass::Blackwell, kernel_file!("blackwell.cu")),
+    ],
+    headers: &[
+        kernel_file!("common.cuh"),
+        kernel_file!("elementwise.cuh"),
+        kernel_file!("embedding.cuh"),
+        kernel_file!("rmsnorm.cuh"),
+        kernel_file!("rope.cuh"),
+        kernel_file!("attention.cuh"),
+        kernel_file!("loss.cuh"),
+        kernel_file!("matmul_common.cuh"),
+        kernel_file!("matmul_tiled.cuh"),
+        kernel_file!("matmul_async.cuh"),
+    ],
+};
+
+/// The matrix-multiply tile each entry file defines (`LLM_BM`, `LLM_BN`,
+/// `LLM_TM`, `LLM_TN`): what the host needs to size the launch. A test
+/// checks this table against the entry files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GemmTile {
+    pub bm: u32,
+    pub bn: u32,
+    pub tm: u32,
+    pub tn: u32,
+}
+
+impl GemmTile {
+    pub fn for_class(class: GpuClass) -> Self {
+        let (bm, bn, tm, tn) = match class {
+            GpuClass::Pascal | GpuClass::Turing => (64, 64, 4, 4),
+            GpuClass::Volta | GpuClass::Ampere => (128, 64, 8, 4),
+            GpuClass::Ada | GpuClass::Hopper | GpuClass::Blackwell => (128, 128, 8, 8),
+        };
+        Self { bm, bn, tm, tn }
+    }
+
+    pub fn threads(self) -> u32 {
+        (self.bm / self.tm) * (self.bn / self.tn)
+    }
+
+    fn launch(self, m: usize, n: usize) -> LaunchConfig {
+        LaunchConfig {
+            grid_dim: ((n as u32).div_ceil(self.bn), (m as u32).div_ceil(self.bm), 1),
+            block_dim: (self.threads(), 1, 1),
+            shared_mem_bytes: 0,
+        }
+    }
+}
+
+/// One strided product `C[M, N] (+)= A(m, k) * B(k, n)`; see matmul_common.cuh.
+struct Gemm {
+    m: usize,
+    n: usize,
+    k: usize,
+    a_strides: (i32, i32),
+    b_strides: (i32, i32),
+    accumulate: bool,
+}
 
 pub struct CudaLlmDevice {
     runtime: CudaRuntime,
@@ -22,9 +98,9 @@ pub struct CudaLlmDevice {
     add_kernel: CudaFunction,
     copy_kernel: CudaFunction,
     adamw_kernel: CudaFunction,
-    linear_forward_kernel: CudaFunction,
-    linear_backward_weights_kernel: CudaFunction,
-    linear_backward_input_kernel: CudaFunction,
+    gemm_kernel: CudaFunction,
+    gemm_tile: GemmTile,
+    class: GpuClass,
     embedding_gather_kernel: CudaFunction,
     embedding_scatter_add_kernel: CudaFunction,
     rmsnorm_forward_kernel: CudaFunction,
@@ -46,7 +122,8 @@ impl CudaLlmDevice {
     /// This deliberately has no CPU or wgpu fallback.
     pub fn new(ordinal: u32) -> Result<Self, ComputeError> {
         let runtime = CudaRuntime::new(ordinal)?;
-        let module = runtime.compile_module(include_str!("kernels.cu"))?;
+        let compiled = runtime.compile_kernels(&KERNEL_SOURCES)?;
+        let module = compiled.module;
 
         let zero_kernel = module.load_function("llm_zero")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
@@ -56,11 +133,7 @@ impl CudaLlmDevice {
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
         let adamw_kernel = module.load_function("llm_adamw")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let linear_forward_kernel = module.load_function("llm_linear_forward")
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let linear_backward_weights_kernel = module.load_function("llm_linear_backward_weights")
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let linear_backward_input_kernel = module.load_function("llm_linear_backward_input")
+        let gemm_kernel = module.load_function("llm_gemm")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
 
         let embedding_gather_kernel = module.load_function("llm_embedding_gather")
@@ -97,9 +170,9 @@ impl CudaLlmDevice {
             add_kernel,
             copy_kernel,
             adamw_kernel,
-            linear_forward_kernel,
-            linear_backward_weights_kernel,
-            linear_backward_input_kernel,
+            gemm_kernel,
+            gemm_tile: GemmTile::for_class(compiled.entry_class),
+            class: compiled.class,
             embedding_gather_kernel,
             embedding_scatter_add_kernel,
             rmsnorm_forward_kernel,
@@ -272,23 +345,11 @@ impl CudaLlmDevice {
         self.check_count(weight_count, weights.len())?;
         self.check_count(output_count, output.len())?;
         if output_count == 0 { return Ok(()); }
-        let (rows_i, input_i, output_i) = self.shape_i32(rows, input_size, output_size)?;
-        let stream = self.runtime.default_stream();
-        let mut builder = stream.launch_builder(&self.linear_forward_kernel);
-        builder.arg(input);
-        builder.arg(weights);
-        builder.arg(output);
-        builder.arg(&rows_i);
-        builder.arg(&input_i);
-        builder.arg(&output_i);
-        unsafe {
-            builder.launch(LaunchConfig::for_num_elems(output_count as u32))
-                .map_err(|error| ComputeError::Launch(error.to_string()))?;
-        }
-        stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
+        let input_i = self.dimension_i32(input_size)?;
+        self.gemm(input, weights, output, Gemm { m: rows, n: output_size, k: input_size, a_strides: (input_i, 1), b_strides: (1, input_i), accumulate: false })
     }
 
-    /// Dense projection weight gradient, overwriting dW with the batch sum.
+    /// Dense projection weight gradient, adding the batch sum to dW.
     pub fn linear_backward_weights(
         &self,
         grad_output: &CudaSlice<f32>,
@@ -305,20 +366,8 @@ impl CudaLlmDevice {
         self.check_count(x_count, input.len())?;
         self.check_count(dw_count, grad_weights.len())?;
         if dw_count == 0 { return Ok(()); }
-        let (rows_i, input_i, output_i) = self.shape_i32(rows, input_size, output_size)?;
-        let stream = self.runtime.default_stream();
-        let mut builder = stream.launch_builder(&self.linear_backward_weights_kernel);
-        builder.arg(grad_output);
-        builder.arg(input);
-        builder.arg(grad_weights);
-        builder.arg(&rows_i);
-        builder.arg(&input_i);
-        builder.arg(&output_i);
-        unsafe {
-            builder.launch(LaunchConfig::for_num_elems(dw_count as u32))
-                .map_err(|error| ComputeError::Launch(error.to_string()))?;
-        }
-        stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
+        let (input_i, output_i) = (self.dimension_i32(input_size)?, self.dimension_i32(output_size)?);
+        self.gemm(grad_output, input, grad_weights, Gemm { m: output_size, n: input_size, k: rows, a_strides: (1, output_i), b_strides: (input_i, 1), accumulate: true })
     }
 
     /// Dense projection input gradient.
@@ -338,20 +387,8 @@ impl CudaLlmDevice {
         self.check_count(weight_count, weights.len())?;
         self.check_count(dx_count, grad_input.len())?;
         if dx_count == 0 { return Ok(()); }
-        let (rows_i, input_i, output_i) = self.shape_i32(rows, input_size, output_size)?;
-        let stream = self.runtime.default_stream();
-        let mut builder = stream.launch_builder(&self.linear_backward_input_kernel);
-        builder.arg(grad_output);
-        builder.arg(weights);
-        builder.arg(grad_input);
-        builder.arg(&rows_i);
-        builder.arg(&input_i);
-        builder.arg(&output_i);
-        unsafe {
-            builder.launch(LaunchConfig::for_num_elems(dx_count as u32))
-                .map_err(|error| ComputeError::Launch(error.to_string()))?;
-        }
-        stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
+        let (input_i, output_i) = (self.dimension_i32(input_size)?, self.dimension_i32(output_size)?);
+        self.gemm(grad_output, weights, grad_input, Gemm { m: rows, n: input_size, k: output_size, a_strides: (output_i, 1), b_strides: (input_i, 1), accumulate: false })
     }
 
 
@@ -637,6 +674,39 @@ impl CudaLlmDevice {
         Ok(product)
     }
 
+    /// The device's kernel class.
+    pub fn class(&self) -> GpuClass {
+        self.class
+    }
+
+    /// Launches the tiled product. Every operand count has been checked by
+    /// the caller.
+    fn gemm(&self, a: &CudaSlice<f32>, b: &CudaSlice<f32>, c: &mut CudaSlice<f32>, g: Gemm) -> Result<(), ComputeError> {
+        let (m, n, k) = (self.dimension_i32(g.m)?, self.dimension_i32(g.n)?, self.dimension_i32(g.k)?);
+        let accumulate = i32::from(g.accumulate);
+        let stream = self.runtime.default_stream();
+        let mut builder = stream.launch_builder(&self.gemm_kernel);
+        builder.arg(a);
+        builder.arg(&g.a_strides.0);
+        builder.arg(&g.a_strides.1);
+        builder.arg(b);
+        builder.arg(&g.b_strides.0);
+        builder.arg(&g.b_strides.1);
+        builder.arg(c);
+        builder.arg(&m);
+        builder.arg(&n);
+        builder.arg(&k);
+        builder.arg(&accumulate);
+        unsafe {
+            builder.launch(self.gemm_tile.launch(g.m, g.n)).map_err(|error| ComputeError::Launch(error.to_string()))?;
+        }
+        stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
+    }
+
+    fn dimension_i32(&self, value: usize) -> Result<i32, ComputeError> {
+        i32::try_from(value).map_err(|_| ComputeError::Unsupported("tensor dimension exceeds CUDA int32 range".into()))
+    }
+
     fn shape_i32(&self, rows: usize, input: usize, output: usize) -> Result<(i32, i32, i32), ComputeError> {
         if rows > i32::MAX as usize || input > i32::MAX as usize || output > i32::MAX as usize {
             return Err(ComputeError::Unsupported("tensor dimension exceeds CUDA int32 range".into()));
@@ -661,6 +731,80 @@ impl ComputeDevice for CudaLlmDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn defined(text: &str, name: &str) -> u32 {
+        text.lines()
+            .find_map(|line| line.strip_prefix(&format!("#define {name} ")))
+            .unwrap_or_else(|| panic!("{name} is not defined"))
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
+    /// The host sizes each launch from `GemmTile`; the kernels from the entry
+    /// file's defines. They must agree for every class.
+    #[test]
+    fn launch_tiles_match_the_entry_files() {
+        for class in GpuClass::ALL {
+            let (entry_class, entry) = KERNEL_SOURCES.entry_for(class).unwrap();
+            assert_eq!(entry_class, class, "every class has its own entry file");
+            let tile = GemmTile::for_class(class);
+            let file = GemmTile {
+                bm: defined(entry.text, "LLM_BM"),
+                bn: defined(entry.text, "LLM_BN"),
+                tm: defined(entry.text, "LLM_TM"),
+                tn: defined(entry.text, "LLM_TN"),
+            };
+            assert_eq!(tile, file, "{}", entry.name);
+            assert!(tile.threads() <= 1024 && tile.bm.is_multiple_of(tile.tm) && tile.bn.is_multiple_of(tile.tn), "{}", entry.name);
+            let bk = defined(entry.text, "LLM_BK");
+            let async_stages = if entry.text.contains("matmul_async") { 2 } else { 1 };
+            let shared_bytes = async_stages * bk * (tile.bm + tile.bn) * 4;
+            assert!(shared_bytes <= 48 * 1024, "{} needs {shared_bytes} bytes of static shared memory", entry.name);
+        }
+    }
+
+    /// Every class's kernels resolve into one translation unit holding each
+    /// kernel exactly once.
+    #[test]
+    fn every_class_resolves_to_the_full_kernel_set() {
+        let kernels = [
+            "llm_zero", "llm_add_inplace", "llm_copy", "llm_adamw", "llm_gemm", "llm_embedding_gather",
+            "llm_embedding_scatter_add", "llm_rmsnorm_forward", "llm_rmsnorm_backward_gain",
+            "llm_rmsnorm_backward_input", "llm_rope", "llm_swiglu_forward", "llm_swiglu_backward",
+            "llm_attention_forward", "llm_attention_backward", "llm_cross_entropy", "llm_reduce_sum",
+            "llm_reduce_sumsq",
+        ];
+        for class in GpuClass::ALL {
+            let text = KERNEL_SOURCES.resolve(class).unwrap();
+            for kernel in kernels {
+                assert_eq!(text.matches(&format!(" {kernel}(")).count(), 1, "{kernel} for {}", class.name());
+            }
+        }
+    }
+
+    /// Compiles every class's kernels with NVRTC.
+    /// Needs only the NVRTC library, not a GPU; runs when
+    /// LLM_CUDA_NVRTC_CHECK is set (CI installs NVRTC and sets it).
+    #[test]
+    fn every_class_compiles_with_nvrtc() {
+        if std::env::var_os("LLM_CUDA_NVRTC_CHECK").is_none() {
+            eprintln!("skipped: set LLM_CUDA_NVRTC_CHECK with NVRTC on the library path");
+            return;
+        }
+        // Each class at its base capability, plus common cards' exact ones.
+        let exact = [(GpuClass::Pascal, (6, 1)), (GpuClass::Ampere, (8, 6)), (GpuClass::Blackwell, (12, 0))];
+        let targets = GpuClass::ALL.map(|class| (class, class.base_capability()));
+        for (class, capability) in targets.into_iter().chain(exact) {
+            let (ptx, _) = hmmly_compute_cuda::compile_ptx_for(&KERNEL_SOURCES, class, capability)
+                .unwrap_or_else(|error| panic!("{} at {capability:?}: {error}", class.name()));
+            let text = ptx.to_src();
+            assert!(text.contains(".entry llm_gemm"), "{}", class.name());
+            if class >= GpuClass::Ampere {
+                assert!(text.contains("cp.async"), "{} uses asynchronous copies", class.name());
+            }
+        }
+    }
 
 
     #[test]
