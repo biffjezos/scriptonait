@@ -486,24 +486,27 @@ impl ModelConfig {
     }
 
     pub fn param_count(&self) -> usize {
+        // Saturating throughout: usize is 32 bits on wasm32, and a large
+        // shape would otherwise wrap to a small count that passes every limit.
+        let (mul, add) = (usize::saturating_mul, usize::saturating_add);
         let v = self.vocab_size();
         let h = self.hidden_dim;
         let f = self.ffn_dim();
 
         let kv = self.kv_dim();
 
-        let embedding = v * h; // weight-tied with the output head, counted once
-                               // One PLE table per layer, same shape as the input embedding -
-                               // which is why it's off by default at a BPE-sized vocabulary.
-        let per_layer_ple = if self.use_ple { v * h } else { 0 };
+        let embedding = mul(v, h); // weight-tied with the output head, counted once
+                                   // One PLE table per layer, same shape as the input embedding -
+                                   // which is why it's off by default at a BPE-sized vocabulary.
+        let per_layer_ple = if self.use_ple { mul(v, h) } else { 0 };
         // Wq[h,h], Wo[h,h], and Wk/Wv[kv,h] - grouped-query attention
         // shrinks exactly those two.
-        let per_layer_attn = h /* rmsnorm gain */ + 2 * h * h + 2 * kv * h;
-        let per_layer_mlp = h /* rmsnorm gain */ + 3 * h * f; // Wgate,Wup,Wdown
-        let per_layer = per_layer_ple + per_layer_attn + per_layer_mlp;
+        let per_layer_attn = add(h /* rmsnorm gain */, add(mul(2, mul(h, h)), mul(2, mul(kv, h))));
+        let per_layer_mlp = add(h /* rmsnorm gain */, mul(3, mul(h, f))); // Wgate,Wup,Wdown
+        let per_layer = add(per_layer_ple, add(per_layer_attn, per_layer_mlp));
         let final_norm = h;
 
-        embedding + self.unique_layer_count() * per_layer + final_norm
+        add(add(embedding, mul(self.unique_layer_count(), per_layer)), final_norm)
     }
 
     /// Bytes of activation memory one training step holds live, f32
@@ -531,14 +534,18 @@ impl ModelConfig {
         // concat, h_after_attn, normed2 (6 x [T,h]), k and v (2 x [T,kv]),
         // gate and up (2 x [T,f]), the banded attention probabilities, and
         // the two per-row inv_rms vectors.
+        let (mul, add) = (usize::saturating_mul, usize::saturating_add);
         let kv = self.kv_dim();
-        let per_layer = 6 * t * h + 2 * t * kv + 2 * t * f + self.num_heads * t * band + 2 * t;
+        let per_layer =
+            [mul(6, mul(t, h)), mul(2, mul(t, kv)), mul(2, mul(t, f)), mul(self.num_heads, mul(t, band)), mul(2, t)]
+                .into_iter()
+                .fold(0, add);
         // Plus the residual stream and final-norm cache, logits and
         // d_logits, and - generously - the handful of [T,h]/[T,f]
         // temporaries backward holds while walking one layer.
-        let shared = 3 * t * h + 2 * t * self.vocab_size() + 6 * t * h + 3 * t * f;
+        let shared = [mul(9, mul(t, h)), mul(2, mul(t, self.vocab_size())), mul(3, mul(t, f))].into_iter().fold(0, add);
 
-        self.num_layers.saturating_mul(per_layer).saturating_add(shared).saturating_mul(4)
+        mul(add(mul(self.num_layers, per_layer), shared), 4)
     }
 
     /// Rough memory estimate in bytes, f32 throughout (WebGPU's baseline
@@ -579,8 +586,10 @@ impl ModelConfig {
         let mut needed = 0.0f64;
         let mut dispatched = 0.0f64;
         for (k, n, times) in shapes {
-            needed += (t * k * n * times) as f64;
-            dispatched += (tiles(t) * k * tiles(n) * times) as f64;
+            // In f64 before multiplying: the usize product wraps on wasm32.
+            let work = |rows: usize, cols: usize| rows as f64 * k as f64 * cols as f64 * times as f64;
+            needed += work(t, n);
+            dispatched += work(tiles(t), tiles(n));
         }
         if needed == 0.0 {
             1.0
@@ -837,6 +846,25 @@ mod tests {
         };
         assert!(matches!(cfg.validate(), Err(ConfigError::TooLarge { .. })));
         assert!(ModelConfig::default().validate().is_ok());
+    }
+
+    #[test]
+    fn a_shape_past_the_address_space_saturates_instead_of_wrapping() {
+        // usize wraps on wasm32 at 4 GiB; at this size even 64 bits would.
+        let cfg = ModelConfig {
+            num_layers: 1 << 20,
+            hidden_dim: 1 << 20,
+            num_heads: 16,
+            num_kv_heads: 16,
+            context_len: 1 << 20,
+            local_window: 1 << 20,
+            ..Default::default()
+        };
+        assert!(cfg.param_count() > 1 << 60);
+        assert_eq!(cfg.memory_bytes(false), usize::MAX);
+        assert_eq!(cfg.memory_bytes(true), usize::MAX);
+        assert!(matches!(cfg.validate(), Err(ConfigError::TooLarge { .. })));
+        assert!(cfg.tile_efficiency().is_finite());
     }
 
     #[test]

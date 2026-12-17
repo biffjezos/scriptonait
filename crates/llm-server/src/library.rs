@@ -182,54 +182,46 @@ async fn check_target(url: &reqwest::Url) -> Result<(), String> {
     }
 }
 
-pub async fn fetch(State(state): State<AppState>, Json(request): Json<FetchRequest>) -> Response {
-    let url = match reqwest::Url::parse(&request.url) {
-        Ok(url) => url,
-        Err(e) => return fail(StatusCode::BAD_REQUEST, format!("not a valid address: {e}")),
-    };
-    let dir = library_dir(&state);
-    if request.keep && dir.is_none() {
-        return fail(StatusCode::BAD_REQUEST, "this server has no volume to keep documents on");
-    }
-    if let Err(e) = check_target(&url).await {
-        return fail(StatusCode::BAD_REQUEST, e);
-    }
-    let client = match reqwest::Client::builder()
+/// A failed download: the status to answer with and what to tell the page.
+type Failure = (StatusCode, String);
+
+/// Download `address`, refusing private targets at every redirect hop.
+/// Returns the bytes and the content type the site declared.
+async fn download(address: &str) -> Result<(Vec<u8>, String), Failure> {
+    let url =
+        reqwest::Url::parse(address).map_err(|e| (StatusCode::BAD_REQUEST, format!("not a valid address: {e}")))?;
+    check_target(&url).await.map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
         // A redirect could point at a private address, so each hop is checked.
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("scriptonait-server")
         .build()
-    {
-        Ok(client) => client,
-        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    };
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let mut target = url;
     let mut response = None;
     for _ in 0..5 {
-        let reply = match client.get(target.clone()).send().await {
-            Ok(reply) => reply,
-            Err(e) => return fail(StatusCode::BAD_GATEWAY, format!("download failed: {e}")),
-        };
+        let reply = client
+            .get(target.clone())
+            .send()
+            .await
+            .map_err(|e| (StatusCode::BAD_GATEWAY, format!("download failed: {e}")))?;
         if reply.status().is_redirection() {
-            let Some(next) = reply.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()) else {
-                return fail(StatusCode::BAD_GATEWAY, "redirect without a location");
-            };
-            target = match target.join(next) {
-                Ok(next) => next,
-                Err(e) => return fail(StatusCode::BAD_GATEWAY, format!("bad redirect: {e}")),
-            };
-            if let Err(e) = check_target(&target).await {
-                return fail(StatusCode::BAD_REQUEST, e);
-            }
+            let next = reply
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or((StatusCode::BAD_GATEWAY, "redirect without a location".to_string()))?;
+            target = target.join(next).map_err(|e| (StatusCode::BAD_GATEWAY, format!("bad redirect: {e}")))?;
+            check_target(&target).await.map_err(|e| (StatusCode::BAD_REQUEST, e))?;
             continue;
         }
         response = Some(reply);
         break;
     }
-    let Some(mut reply) = response else { return fail(StatusCode::BAD_GATEWAY, "too many redirects") };
+    let mut reply = response.ok_or((StatusCode::BAD_GATEWAY, "too many redirects".to_string()))?;
     if !reply.status().is_success() {
-        return fail(StatusCode::BAD_GATEWAY, format!("HTTP {}", reply.status().as_u16()));
+        return Err((StatusCode::BAD_GATEWAY, format!("HTTP {}", reply.status().as_u16())));
     }
     let content_type = reply
         .headers()
@@ -238,33 +230,77 @@ pub async fn fetch(State(state): State<AppState>, Json(request): Json<FetchReque
         .unwrap_or("application/octet-stream")
         .to_string();
     let mut bytes: Vec<u8> = Vec::new();
-    loop {
-        match reply.chunk().await {
-            Ok(Some(chunk)) => {
-                if bytes.len() + chunk.len() > MAX_BYTES {
-                    return fail(StatusCode::PAYLOAD_TOO_LARGE, "the document is larger than 64 MB");
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            Ok(None) => break,
-            Err(e) => return fail(StatusCode::BAD_GATEWAY, format!("download failed: {e}")),
+    while let Some(chunk) =
+        reply.chunk().await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("download failed: {e}")))?
+    {
+        if bytes.len() + chunk.len() > MAX_BYTES {
+            return Err((StatusCode::PAYLOAD_TOO_LARGE, "the document is larger than 64 MB".to_string()));
         }
+        bytes.extend_from_slice(&chunk);
     }
+    Ok((bytes, content_type))
+}
+
+/// Write the document to the volume under the id its address gives.
+fn keep_document(dir: &Path, address: &str, bytes: &[u8], content_type: &str, plain: bool) -> Result<(), String> {
+    let stored = Stored {
+        id: id_for(address),
+        url: address.to_string(),
+        bytes: bytes.len(),
+        content_type: content_type.to_string(),
+        plain,
+    };
+    write_document(dir, &stored, bytes)
+}
+
+pub async fn fetch(State(state): State<AppState>, Json(request): Json<FetchRequest>) -> Response {
+    let dir = library_dir(&state);
+    if request.keep && dir.is_none() {
+        return fail(StatusCode::BAD_REQUEST, "this server has no volume to keep documents on");
+    }
+    let (bytes, content_type) = match download(&request.url).await {
+        Ok(got) => got,
+        Err((status, message)) => return fail(status, message),
+    };
     if request.keep {
         if let Some(dir) = &dir {
-            let stored = Stored {
-                id: id_for(&request.url),
-                url: request.url.clone(),
-                bytes: bytes.len(),
-                content_type: content_type.clone(),
-                plain: plain_text(&bytes, &content_type, 0).is_some(),
-            };
-            if let Err(e) = write_document(dir, &stored, &bytes) {
+            let plain = plain_text(&bytes, &content_type, 0).is_some();
+            if let Err(e) = keep_document(dir, &request.url, &bytes, &content_type, plain) {
                 return fail(StatusCode::INTERNAL_SERVER_ERROR, e);
             }
         }
     }
     document_response(bytes, &content_type)
+}
+
+#[derive(Deserialize)]
+pub struct ImportRequest {
+    pub url: String,
+    #[serde(default)]
+    pub max_line_chars: usize,
+}
+
+/// The whole pipeline for one document: download it, keep it on the volume
+/// for every later run, and answer with its prepared plain text. Only plain
+/// UTF-8 text is taken; anything else is refused with its type.
+pub async fn import(State(state): State<AppState>, Json(request): Json<ImportRequest>) -> Response {
+    let Some(dir) = library_dir(&state) else {
+        return fail(StatusCode::BAD_REQUEST, "this server has no volume to keep documents on");
+    };
+    let (bytes, content_type) = match download(&request.url).await {
+        Ok(got) => got,
+        Err((status, message)) => return fail(status, message),
+    };
+    let Some(text) = plain_text(&bytes, &content_type, request.max_line_chars) else {
+        let declared: String = content_type.split(';').next().unwrap_or("").trim().chars().take(60).collect();
+        return fail(StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("unsupported type ({declared})"));
+    };
+    if let Err(e) = keep_document(&dir, &request.url, &bytes, &content_type, true) {
+        return fail(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+    let mut response = Response::new(Body::from(text));
+    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+    response
 }
 
 fn document_response(bytes: Vec<u8>, content_type: &str) -> Response {
@@ -351,6 +387,18 @@ mod tests {
         for ip in ["8.8.8.8", "151.101.1.1", "2606:4700::1111"] {
             assert!(!is_private(ip.parse().unwrap()), "{ip}");
         }
+    }
+
+    #[test]
+    fn a_kept_document_comes_back_prepared() {
+        let dir = std::env::temp_dir().join(format!("scriptonait-library-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let address = "https://example.org/a.txt";
+        let body = b"one two three four\r\nfive  \n";
+        keep_document(&dir.join("library"), address, body, "text/plain; charset=utf-8", true).unwrap();
+        let text = load_plain(&dir, &id_for(address), 10).unwrap();
+        assert_eq!(text, "one two\nthree four\nfive\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

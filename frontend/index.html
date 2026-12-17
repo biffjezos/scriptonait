@@ -697,8 +697,16 @@
               </div>
               <div class="col-sm-6 col-md-4">
                 <div class="form-check">
-                  <input class="form-check-input" type="checkbox" id="import-via-server" />
-                  <label class="form-check-label" for="import-via-server">Download through server</label>
+                  <input class="form-check-input" type="radio" name="import-mode" id="import-mode-local" value="local" checked />
+                  <label class="form-check-label" for="import-mode-local">Local preprocessing</label>
+                </div>
+                <div class="form-check">
+                  <input class="form-check-input" type="radio" name="import-mode" id="import-mode-proxy" value="proxy" />
+                  <label class="form-check-label" for="import-mode-proxy">Server as download proxy</label>
+                </div>
+                <div class="form-check">
+                  <input class="form-check-input" type="radio" name="import-mode" id="import-mode-server" value="server" />
+                  <label class="form-check-label" for="import-mode-server">Preprocessing on the server</label>
                 </div>
                 <div class="form-check">
                   <input class="form-check-input" type="checkbox" id="import-keep-on-server" disabled />
