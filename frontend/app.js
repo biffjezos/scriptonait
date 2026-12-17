@@ -2470,6 +2470,12 @@ onStream('remote-phase', ({ text }) => {
   $('train-stats').textContent = text;
 });
 
+/// The progress stream of a remote run dropped and is being reopened.
+onStream('remote-connection', ({ state, attempt }) => {
+  if (state === 'lost') $('train-stats').textContent = `Connection lost — reconnecting (attempt ${attempt})…`;
+  else if (state === 'connected' && training) $('train-stats').textContent = 'Reconnected';
+});
+
 /// A remote run has no sampling of its own, so the samples come from the
 /// checkpoint just downloaded: the local model generates from it with the
 /// Settings the training samples use, at the sample interval.
@@ -3183,6 +3189,7 @@ async function applyTrainingBackendPref(pref, { persist } = {}) {
   }
   trainingBackendPref = pref;
   $('remote-server-settings').hidden = pref !== 'remote';
+  $('remote-job-row').hidden = pref !== 'remote';
   if (pref === 'remote') {
     const { url, token } = await currentRemoteServerConfig();
     trainingBackend = new RemoteBackend({ baseUrl: url, token, onFatalError: (error) => showError(error) });
@@ -3226,6 +3233,7 @@ onStream('remote-session', ({
     remoteMeasured = null;
     lastRemoteQuality = null;
   }
+  if (sessionId) $('remote-job-id').value = sessionId;
   const change = sessionId
     ? { sessionId, sessionUrl: url, remoteOnly: Boolean(remoteOnly) }
     : { sessionId: null, remoteOnly: Boolean(remoteOnly), ...(lastSessionId ? { lastSessionId } : {}) };
@@ -3251,6 +3259,24 @@ $('remote-server-token').addEventListener('change', async (event) => {
       if (url) reattachRemoteRun().catch((error) => showError(error));
     }
   });
+});
+
+$('remote-resume-btn').addEventListener('click', async () => {
+  const id = $('remote-job-id').value.trim();
+  if (!id) return;
+  if (training) {
+    notice('A run is already being followed.', 'error');
+    return;
+  }
+  $('remote-resume-btn').disabled = true;
+  try {
+    const result = await reattachRemoteRun(id);
+    if (result === 'gone') notice(`No job ${id} on the server.`, 'error');
+  } catch (error) {
+    showError(error);
+  } finally {
+    $('remote-resume-btn').disabled = false;
+  }
 });
 
 $('remote-test-btn').addEventListener('click', async () => {
@@ -3313,7 +3339,7 @@ function remoteModelInfo(config, created) {
 /// server's last snapshot comes down first (so the local model is current
 /// before anything else), then, if the run is still going, the page
 /// follows it again as if it had just started it.
-async function reattachRemoteRun() {
+async function reattachRemoteRun(sessionId = null) {
   await trainCall('update-training-settings', readTrainingSettings());
   $('train-stats').textContent = 'Looking for a run on the remote server…';
   const config = await db.getRemoteServerConfig();
@@ -3323,6 +3349,7 @@ async function reattachRemoteRun() {
   const knownSessionId = config && config.sessionId && config.sessionUrl === config.url ? config.sessionId : null;
   const result = await trainCall('recover', {
     knownSessionId,
+    sessionId,
     localStep: (model && model.step) || 0,
     remoteOnly: Boolean(config && config.remoteOnly),
     remoteModelConfig: config && config.remoteModelConfig,
@@ -3346,6 +3373,7 @@ async function reattachRemoteRun() {
     $('train-stats').textContent = '';
   } else if (result.state === 'gone') {
     $('train-stats').textContent = 'The remote run is gone from the server.';
+    return 'gone';
   } else {
     $('train-stats').textContent = 'Restored the remote snapshot — press Train to continue.';
   }

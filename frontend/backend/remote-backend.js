@@ -23,6 +23,12 @@ import { Backend } from './backend.js';
 /// in between is likely to allow.
 const SOURCE_UPLOAD_CHARS = 8_000_000;
 
+/// The server sends a keep-alive every 15 s; a stream silent for three of
+/// those is dropped and reopened.
+const STREAM_SILENCE_MS = 45_000;
+const RETRY_BASE_MS = 1_000;
+const RETRY_MAX_MS = 30_000;
+
 /// `sources` cut into groups of about `limit` characters, in order. A
 /// source larger than `limit` is a group of its own.
 function splitSources(sources, limit) {
@@ -234,7 +240,7 @@ export class RemoteBackend extends Backend {
   /// is ahead of the local model (`localStep`); the session this project last
   /// used (`knownSessionId`) is reattached even when only its snapshot is left.
   async recover({
-    knownSessionId = null, localStep = 0, remoteOnly = false,
+    knownSessionId = null, sessionId = null, localStep = 0, remoteOnly = false,
     remoteModelConfig = null, remoteModelCreated = null,
   } = {}) {
     this.remoteOnly = Boolean(remoteOnly);
@@ -244,7 +250,9 @@ export class RemoteBackend extends Backend {
     const training = sessions.find((run) => run.state === 'training');
     const known = knownSessionId && sessions.find((run) => run.id === knownSessionId);
     const finished = sessions.find((run) => run.state === 'finished' && (run.step ?? 0) > localStep);
-    const pick = training || known || finished;
+    const asked = sessionId && sessions.find((run) => run.id === sessionId);
+    if (sessionId && !asked) return { state: 'gone' };
+    const pick = asked || training || known || finished;
     if (!pick) return { state: 'none' };
     if (pick.history && pick.history.length) {
       this.smoothedLoss = null;
@@ -441,20 +449,75 @@ export class RemoteBackend extends Backend {
     this.emit('remote-checkpoint', { step, bytes });
   }
 
+  /// Follows a run's progress stream and keeps following it through a bad
+  /// connection: a dropped or silent stream is reopened with backoff until
+  /// the run reports that it stopped, the session is gone, or this page
+  /// moves on to another session. Each reopen first refills the loss curve
+  /// from the server, so steps missed while away still show.
   async connectEvents(sessionId) {
-    this.abortController = new AbortController();
+    if (this.abortController) this.abortController.abort();
+    const controller = new AbortController();
+    this.abortController = controller;
+    const following = () => !controller.signal.aborted && this.sessionId === sessionId;
+    let attempt = 0;
+    while (following()) {
+      if (attempt > 0) {
+        this.emit('remote-connection', { state: 'lost', attempt });
+        await this.waitToRetry(attempt, controller.signal);
+        if (!following()) return;
+        const back = await this.refreshAfterReconnect(sessionId).catch(() => 'retry');
+        if (back === 'gone') return;
+        if (back === 'retry') { attempt++; continue; }
+      }
+      const result = await this.readEvents(sessionId, controller).catch((error) => error);
+      if (!following()) return;
+      if (result === 'stopped') return;
+      if (result && result.status === 404) {
+        // No live stream: the run ended without a closing event this page
+        // could read (a snapshot left by the idle timeout, or nothing).
+        const after = await this.reattach(sessionId).catch(() => null);
+        if (!after) { attempt++; continue; }
+        if (after.state !== 'training') {
+          this.emit('train-stopped', { step: after.step ?? 0, reason: after.state === 'gone' ? 'the server no longer has this run' : 'the run ended while the connection was down' });
+        }
+        return;
+      }
+      if (result === 'received') attempt = 0;
+      attempt++;
+    }
+  }
+
+  /// One open of the progress stream. Resolves 'stopped' once the run says it
+  /// ended, 'received' if events came before the stream closed, 'closed'
+  /// otherwise; rejects on a network failure. A stream that goes quiet for
+  /// longer than the server's keep-alive allows is treated as dropped.
+  async readEvents(sessionId, controller) {
+    const attemptAbort = new AbortController();
+    const onAbort = () => attemptAbort.abort();
+    controller.signal.addEventListener('abort', onAbort, { once: true });
+    let silence = null;
+    const armSilence = () => {
+      clearTimeout(silence);
+      silence = setTimeout(() => attemptAbort.abort(), STREAM_SILENCE_MS);
+    };
+    let received = false;
     try {
+      armSilence();
       const res = await fetch(`${this.baseUrl}/session/${sessionId}/train/events`, {
         headers: this.authHeaders(),
-        signal: this.abortController.signal,
+        signal: attemptAbort.signal,
       });
       if (!res.ok || !res.body) {
-        throw new Error(`could not open the training-progress stream (HTTP ${res.status})`);
+        const error = new Error(`could not open the training-progress stream (HTTP ${res.status})`);
+        error.status = res.status;
+        throw error;
       }
+      this.emit('remote-connection', { state: 'connected' });
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
       for (;;) {
+        armSilence();
         const { value, done } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
@@ -462,14 +525,61 @@ export class RemoteBackend extends Backend {
         while ((sep = buffer.indexOf('\n\n')) >= 0) {
           const rawEvent = buffer.slice(0, sep);
           buffer = buffer.slice(sep + 2);
-          await this.handleSseEvent(rawEvent, sessionId);
+          const kind = await this.handleSseEvent(rawEvent, sessionId);
+          if (kind) received = true;
+          if (kind === 'train-stopped') return 'stopped';
         }
       }
+      return received ? 'received' : 'closed';
     } catch (error) {
-      if (error && error.name !== 'AbortError') {
-        this.onFatalError(`the remote training-progress stream failed: ${(error && error.message) || error}`);
-      }
+      if (error && error.status) throw error;
+      return received ? 'received' : 'closed';
+    } finally {
+      clearTimeout(silence);
+      controller.signal.removeEventListener('abort', onAbort);
     }
+  }
+
+  /// Waits before the next reopen: doubling from one second up to half a
+  /// minute, cut short when the browser reports it is back online.
+  waitToRetry(attempt, signal) {
+    const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(attempt - 1, 10));
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        globalThis.removeEventListener?.('online', done);
+        signal.removeEventListener('abort', done);
+        resolve();
+      };
+      const timer = setTimeout(done, delay);
+      globalThis.addEventListener?.('online', done);
+      signal.addEventListener('abort', done);
+    });
+  }
+
+  /// Asks the server about the run before its stream is reopened. Returns
+  /// 'gone' when the server no longer has it, 'retry' when the server could
+  /// not be reached, and 'ok' after refilling the loss curve.
+  async refreshAfterReconnect(sessionId) {
+    let sessions;
+    try {
+      sessions = await this.listSessions();
+    } catch {
+      return 'retry';
+    }
+    const run = sessions.find((s) => s.id === sessionId);
+    if (!run) {
+      this.setSession(null);
+      this.emit('train-stopped', { step: 0, reason: 'the server no longer has this run' });
+      return 'gone';
+    }
+    if (run.history && run.history.length) {
+      this.smoothedLoss = null;
+      this.emit('remote-recovered', { settings: run.settings, history: run.history, latest: run.latest });
+      const last = run.history[run.history.length - 1];
+      if (last && Number.isFinite(last.loss)) this.smoothedLoss = last.loss;
+    }
+    return 'ok';
   }
 
   async handleSseEvent(rawEvent, sessionId) {
@@ -477,15 +587,16 @@ export class RemoteBackend extends Backend {
       .split('\n')
       .filter((line) => line.startsWith('data:'))
       .map((line) => line.slice(5).replace(/^ /, ''));
-    if (dataLines.length === 0) return; // a ":missed some events" comment line
+    if (dataLines.length === 0) return null; // a ":missed some events" comment line
     let event;
     try {
       event = JSON.parse(dataLines.join('\n'));
     } catch {
-      return;
+      return null;
     }
     if (event.type === 'train-progress') this.handleProgress(event, sessionId);
     else if (event.type === 'train-stopped') await this.handleStopped(event, sessionId);
+    return event.type || null;
   }
 
   /// Fills in the fields `app.js`'s existing `onStream('train-progress',
@@ -522,7 +633,6 @@ export class RemoteBackend extends Backend {
       console.warn('[scriptonait] could not pull the final remote checkpoint', error);
     }
     this.emit('train-stopped', { step: event.step, reason: event.reason });
-    if (this.abortController) this.abortController.abort();
     if (this.remoteOnly) {
       // Keep the server-owned weights and session alive so the next run
       // can continue from this checkpoint without downloading it.

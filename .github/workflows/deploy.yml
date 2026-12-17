@@ -113,6 +113,9 @@ jobs:
             node --check "/tmp/${name%.js}.mjs"
           done
 
+      - name: Follow a remote run through dropped connections
+        run: node tools/e2e/reconnect-test.mjs
+
       - name: Test the engine
         run: cargo test
 
