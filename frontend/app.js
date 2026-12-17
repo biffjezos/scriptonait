@@ -934,7 +934,7 @@ async function refreshShapeEstimate() {
 function renderModel(info) {
 
   model = info;
-  $('generate-btn').disabled = !info || Boolean(info.remoteOnly);
+  $('generate-btn').disabled = !info || (Boolean(info.remoteOnly) && !info.loadsHere);
   $('train-btn').disabled = !info;
   renderModelShape(info);
   if (!info) return;
@@ -2528,7 +2528,34 @@ async function remoteSample(step) {
   });
 }
 
-async function handleRemoteCheckpoint({ step, bytes }) {
+/// A model built on the server is written to file before anything tries to
+/// load it: it may be larger than this browser can hold, and a crashed tab
+/// must not cost the download. Only the run's final download is loaded.
+async function handleServerModelCheckpoint({ step, bytes, final }) {
+  notice(`Downloaded the model from the server at step ${step.toLocaleString()} (${(bytes.byteLength / 1048576).toFixed(1)} MB)`, 'info');
+  if (!final) {
+    autosave(step, { bytes, serverModel: { loadsHere: false } });
+    return;
+  }
+  while (autosaveInFlight) await new Promise((resolve) => setTimeout(resolve, 100));
+  await autosave(step, { bytes, force: true, serverModel: { loadsHere: false } });
+  if (!autosaveHandle && !(autosaveMode === 'add' && autosaveDirHandle)) {
+    notice('The model is saved in this browser only. Connect an auto-save file in Settings, or use Export Project.', 'error');
+  }
+  try {
+    const info = await call('import-checkpoint', { bytes });
+    if (!info || info.error) throw new Error((info && info.error) || 'no model came back');
+    await db.markServerModelLoadsHere();
+    renderModel({ ...info, remoteOnly: true, loadsHere: true });
+  } catch (error) {
+    console.warn('[scriptonait] the server-built model would not load in this browser', error);
+    notice(`The model is saved but would not load in this browser: ${(error && error.message) || error}`, 'error');
+  }
+}
+
+async function handleRemoteCheckpoint(checkpoint) {
+  if (checkpoint.serverModel) return handleServerModelCheckpoint(checkpoint);
+  const { step, bytes } = checkpoint;
   try {
     notice(`Downloaded the model from the server at step ${step.toLocaleString()} (${(bytes.byteLength / 1048576).toFixed(1)} MB)`, 'info');
     const info = await call('import-checkpoint', { bytes });
@@ -2556,6 +2583,10 @@ let remoteCheckpointWaiting = null;
 /// sampled: the run's closing record waits on it, so the last measurement
 /// lands before the run is marked ended.
 let remoteCheckpointsDone = Promise.resolve();
+onStream('remote-download-failed', ({ step, error }) => {
+  notice(`Could not download the model from the server at step ${step.toLocaleString()}: ${error}. It is still on the server under the job ID.`, 'error');
+});
+
 onStream('remote-checkpoint', (checkpoint) => {
   if (remoteCheckpointRunning) {
     remoteCheckpointWaiting = checkpoint;
@@ -3862,8 +3893,12 @@ async function readProjectSettings() {
 /// save chain first, so a source added moments ago is never missed.
 async function snapshotProjectBlob() {
   await persistChain;
-  const checkpointBytes = model ? (await call('export-checkpoint')).bytes : null;
-  const optimizerBytes = model
+  // A server-built model that is not loaded here is exported from its
+  // downloaded copy; this browser's worker does not hold its weights.
+  const serverCopy = model && model.remoteOnly && !model.loadsHere ? await db.getModel() : null;
+  const checkpointBytes = serverCopy ? (serverCopy.bytes || null)
+    : model ? (await call('export-checkpoint')).bytes : null;
+  const optimizerBytes = model && !serverCopy
     ? await call('export-optimizer').then((r) => r.bytes).catch(() => null)
     : null;
   const exportedSources = await db.listSources();
@@ -4509,10 +4544,10 @@ async function exportCheckpointWithRetry() {
   }
 }
 
-async function autosave(step, { force = false, bytes: given = null } = {}) {
+async function autosave(step, { force = false, bytes: given = null, serverModel = null } = {}) {
   if (!autosaveEnabled && !force) return;
   if (autosaveInFlight) {
-    autosavePending = { step, force, given };
+    autosavePending = { step, force, given, serverModel };
     return;
   }
   if (!force && !given && step - lastAutosaveStep < autosaveFrequencySteps) return;
@@ -4547,7 +4582,7 @@ async function autosave(step, { force = false, bytes: given = null } = {}) {
         /* no stored copy yet: there is nothing to preserve */
       }
       const params = model ? model.params : 0;
-      await db.putModel({ bytes, step, params, optimizer });
+      await db.putModel({ bytes, step, params, optimizer, serverModel });
       let wroteFile = false;
       let fileDescription = '';
       if (autosaveMode === 'add' && autosaveDirHandle) {
@@ -4589,7 +4624,7 @@ async function autosave(step, { force = false, bytes: given = null } = {}) {
     if (autosavePending) {
       const pending = autosavePending;
       autosavePending = null;
-      autosave(pending.step, { force: pending.force, bytes: pending.given });
+      autosave(pending.step, { force: pending.force, bytes: pending.given, serverModel: pending.serverModel });
     }
   }
 }
@@ -4811,8 +4846,12 @@ async function restoreModel() {
     return;
   }
   if (!stored || !stored.bytes) return;
+  // A server-built model this browser has never loaded stays on file; the
+  // remote run's own reattach shows it.
+  if (stored.serverModel && !stored.serverModel.loadsHere) return;
   try {
-    renderModel(await call('load-model', { bytes: stored.bytes }, [], 0));
+    const loaded = await call('load-model', { bytes: stored.bytes }, [], 0);
+    renderModel(stored.serverModel ? { ...loaded, remoteOnly: true, loadsHere: true } : loaded);
     await syncAllSources();
       if (stored.optimizer) {
       // Momentum, so training continues where it left off instead of

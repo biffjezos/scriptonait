@@ -278,7 +278,7 @@ export class RemoteBackend extends Backend {
       return { state: 'gone' };
     }
     const status = await this.readJsonResponse(res);
-    if (!this.remoteOnly) await this.syncCheckpoint(sessionId, status.step ?? 0);
+    if (!this.remoteOnly || status.state !== 'training') await this.syncCheckpoint(sessionId, status.step ?? 0, { final: status.state !== 'training' });
     if (status.state === 'training') {
       this.lastSyncStep = status.step ?? 0;
       this.setSession(sessionId);
@@ -437,16 +437,16 @@ export class RemoteBackend extends Backend {
   /// copy of a remotely-trained model, at the same cadence the Settings
   /// tab's own Autosave Frequency already governs for local runs (no
   /// second, hidden copy of that setting).
-  async syncCheckpoint(sessionId, step) {
-    // A server-constructed model may be larger than this browser can
-    // represent. Keep it server-side; do not download its checkpoint.
-    if (this.remoteOnly) return;
+  /// A model built on the server is downloaded too, so it is on file; the
+  /// page decides whether it also loads (`serverModel`), since it may be
+  /// larger than the browser can hold. `final` marks the run's last one.
+  async syncCheckpoint(sessionId, step, { final = false } = {}) {
     const res = await fetch(`${this.baseUrl}/session/${sessionId}/checkpoint`, {
       headers: this.authHeaders(),
     });
     if (!res.ok) throw new Error(`could not fetch the remote checkpoint (HTTP ${res.status})`);
     const bytes = await res.arrayBuffer();
-    this.emit('remote-checkpoint', { step, bytes });
+    this.emit('remote-checkpoint', { step, bytes, serverModel: this.remoteOnly, final });
   }
 
   /// Follows a run's progress stream and keeps following it through a bad
@@ -628,9 +628,10 @@ export class RemoteBackend extends Backend {
 
   async handleStopped(event, sessionId) {
     try {
-      await this.syncCheckpoint(sessionId, event.step);
+      await this.syncCheckpoint(sessionId, event.step, { final: true });
     } catch (error) {
       console.warn('[scriptonait] could not pull the final remote checkpoint', error);
+      this.emit('remote-download-failed', { step: event.step, error: (error && error.message) || String(error) });
     }
     this.emit('train-stopped', { step: event.step, reason: event.reason });
     if (this.remoteOnly) {

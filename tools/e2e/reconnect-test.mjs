@@ -80,15 +80,15 @@ const cutStreams = () => { for (const res of streams) res.socket.destroy(); stre
 
 // --- the page -------------------------------------------------------------------
 const backend = new RemoteBackend({ baseUrl, token: 't', onFatalError: (m) => events.fatal.push(m) });
-const events = { progress: [], stopped: [], connection: [], recovered: [], fatal: [] };
+const events = { progress: [], stopped: [], connection: [], recovered: [], fatal: [], checkpoints: [] };
 backend.onStream('train-progress', (e) => events.progress.push(e));
 backend.onStream('train-stopped', (e) => events.stopped.push(e));
 backend.onStream('remote-connection', (e) => events.connection.push(e));
 backend.onStream('remote-recovered', (e) => events.recovered.push(e));
-backend.remoteOnly = true;
+backend.onStream('remote-checkpoint', (e) => events.checkpoints.push(e));
 
 try {
-  const picked = await backend.call('recover', { sessionId: run.id });
+  const picked = await backend.call('recover', { sessionId: run.id, remoteOnly: true });
   check('a job is resumed by its id', picked.state === 'training' && backend.sessionId === run.id, JSON.stringify(picked));
   const missing = await new RemoteBackend({ baseUrl, token: 't' }).call('recover', { sessionId: 'no-such-job' });
   check('an unknown job id is reported, not swapped for another run', missing.state === 'gone', missing.state);
@@ -124,6 +124,8 @@ try {
   run.finished = { type: 'train-stopped', step: run.step, reason: 'finished' };
   await until('the end of the run', () => events.stopped.length > 0, 40000);
   check('a run that finished while away is still heard to end', events.stopped[0].reason === 'finished' && events.stopped[0].step === run.step, JSON.stringify(events.stopped[0]));
+  const last = events.checkpoints.at(-1);
+  check('a server-built model is downloaded at the end, marked final', last && last.serverModel === true && last.final === true && last.bytes.byteLength === 16, JSON.stringify(last && { step: last.step, serverModel: last.serverModel, final: last.final }));
   const opensAtEnd = streamOpens;
   await sleep(1500);
   check('nothing reconnects after the run ended', streamOpens === opensAtEnd && streams.size === 0);

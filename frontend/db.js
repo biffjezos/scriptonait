@@ -200,13 +200,26 @@ export async function updateSourceStats(id, changes) {
 
 const CURRENT_MODEL = 'current';
 
-export async function putModel({ bytes, step, params, optimizer = null }) {
+export async function putModel({ bytes, step, params, optimizer = null, serverModel = null }) {
   // The optimizer's moment buffers ride along with the weights: a model
   // restored without them resumes with Adam's momentum reset, and the
   // loss jumps at every visit.
-  const record = { id: CURRENT_MODEL, bytes, step, params, optimizer, savedAt: Date.now() };
+  //
+  // `serverModel` marks weights of a model built and trained on the server:
+  // { loadsHere } says whether this browser has loaded them once. Until it
+  // has, a visit does not load them, so a model too large for the browser
+  // cannot crash every page load.
+  const record = { id: CURRENT_MODEL, bytes, step, params, optimizer, serverModel, savedAt: Date.now() };
   await withStore(MODELS_STORE, 'readwrite', (store) => store.put(record));
   return record;
+}
+
+/// Records that the stored server-built model loaded in this browser.
+export async function markServerModelLoadsHere() {
+  const record = await getModel();
+  if (!record || !record.serverModel) return;
+  record.serverModel = { ...record.serverModel, loadsHere: true };
+  await withStore(MODELS_STORE, 'readwrite', (store) => store.put(record));
 }
 
 export async function getModel() {
