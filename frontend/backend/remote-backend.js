@@ -145,6 +145,8 @@ export class RemoteBackend extends Backend {
   }
 
   emit(type, data) {
+    // A call still in flight on a replaced backend has nothing more to tell.
+    if (this.closed) return;
     const handler = this.streamHandlers.get(type);
     if (handler) handler({ type, ...data });
   }
