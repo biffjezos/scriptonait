@@ -52,6 +52,20 @@ jobs:
       - name: Compile CUDA backend and NVRTC kernels
         run: cargo test --manifest-path crates/llm-cuda/Cargo.toml --no-run
 
+      # NVRTC alone (no GPU, no toolkit) compiles every GPU class's kernel
+      # entry file to PTX, so a broken class is caught before deployment.
+      - name: Install NVRTC
+        run: |
+          python3 -m pip install --user "nvidia-cuda-nvrtc-cu12==12.9.86"
+          echo "LD_LIBRARY_PATH=$(python3 -c 'import nvidia.cuda_nvrtc, os; print(os.path.join(nvidia.cuda_nvrtc.__path__[0], "lib"))')" >> "$GITHUB_ENV"
+
+      - name: Compile every GPU class's kernels with NVRTC
+        env:
+          LLM_CUDA_NVRTC_CHECK: "1"
+        run: |
+          cargo test --manifest-path crates/hmmly-compute-cuda/Cargo.toml
+          cargo test --manifest-path crates/llm-cuda/Cargo.toml --lib -- every_class launch_tiles
+
       - name: Test LLM-specific parameter contracts
         run: cargo test --manifest-path crates/hmmly-ml-llm/Cargo.toml
 
