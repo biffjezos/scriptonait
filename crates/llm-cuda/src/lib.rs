@@ -708,10 +708,7 @@ impl CudaLlmDevice {
     }
 
     fn shape_i32(&self, rows: usize, input: usize, output: usize) -> Result<(i32, i32, i32), ComputeError> {
-        if rows > i32::MAX as usize || input > i32::MAX as usize || output > i32::MAX as usize {
-            return Err(ComputeError::Unsupported("tensor dimension exceeds CUDA int32 range".into()));
-        }
-        Ok((rows as i32, input as i32, output as i32))
+        Ok((self.dimension_i32(rows)?, self.dimension_i32(input)?, self.dimension_i32(output)?))
     }
 
     fn check_count(&self, requested: usize, available: usize) -> Result<(), ComputeError> {

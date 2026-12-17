@@ -7,9 +7,9 @@ __device__ __forceinline__ void llm_cp_async4(float* shared, const float* global
     unsigned address = (unsigned)__cvta_generic_to_shared(shared);
     asm volatile("cp.async.ca.shared.global [%0], [%1], 4;\n" :: "r"(address), "l"(global));
 }
-__device__ __forceinline__ void llm_cp_async_commit() { asm volatile("cp.async.commit_group;\n" ::); }
-__device__ __forceinline__ void llm_cp_async_wait_all() { asm volatile("cp.async.wait_group 0;\n" ::); }
-__device__ __forceinline__ void llm_cp_async_wait_one() { asm volatile("cp.async.wait_group 1;\n" ::); }
+__device__ __forceinline__ void llm_cp_async_commit() { asm volatile("cp.async.commit_group;\n" :: : "memory"); }
+__device__ __forceinline__ void llm_cp_async_wait_all() { asm volatile("cp.async.wait_group 0;\n" :: : "memory"); }
+__device__ __forceinline__ void llm_cp_async_wait_one() { asm volatile("cp.async.wait_group 1;\n" :: : "memory"); }
 
 __device__ __forceinline__ void llm_load_stage(
     const float* a, int sam, int sak, const float* b, int sbk, int sbn,
