@@ -214,11 +214,12 @@ export async function putModel({ bytes, step, params, optimizer = null, serverMo
   return record;
 }
 
-/// Records that the stored server-built model loaded in this browser.
-export async function markServerModelLoadsHere() {
+/// Updates the stored server-built model's load record: `tried` before a
+/// load is attempted, `loadsHere` once it succeeded.
+export async function markServerModel(change) {
   const record = await getModel();
   if (!record || !record.serverModel) return;
-  record.serverModel = { ...record.serverModel, loadsHere: true };
+  record.serverModel = { ...record.serverModel, ...change };
   await withStore(MODELS_STORE, 'readwrite', (store) => store.put(record));
 }
 

@@ -2538,14 +2538,24 @@ async function handleServerModelCheckpoint({ step, bytes, final }) {
     return;
   }
   while (autosaveInFlight) await new Promise((resolve) => setTimeout(resolve, 100));
-  await autosave(step, { bytes, force: true, serverModel: { loadsHere: false } });
+  // The same download already tried and never confirmed: that attempt most
+  // likely took the tab down, so it is not repeated.
+  const before = await db.getModel().catch(() => null);
+  const crashedBefore = Boolean(before && before.step === step && before.serverModel
+    && before.serverModel.tried && !before.serverModel.loadsHere);
+  await autosave(step, { bytes, force: true, serverModel: { loadsHere: false, tried: crashedBefore } });
   if (!autosaveHandle && !(autosaveMode === 'add' && autosaveDirHandle)) {
     notice('The model is saved in this browser only. Connect an auto-save file in Settings, or use Export Project.', 'error');
   }
+  if (crashedBefore) {
+    notice('The model is saved. It did not load in this browser last time, so it is not loaded again.', 'error');
+    return;
+  }
   try {
+    await db.markServerModel({ tried: true });
     const info = await call('import-checkpoint', { bytes });
     if (!info || info.error) throw new Error((info && info.error) || 'no model came back');
-    await db.markServerModelLoadsHere();
+    await db.markServerModel({ loadsHere: true });
     renderModel({ ...info, remoteOnly: true, loadsHere: true });
   } catch (error) {
     console.warn('[scriptonait] the server-built model would not load in this browser', error);
