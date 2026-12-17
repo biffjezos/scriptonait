@@ -1611,8 +1611,8 @@ function readImportOptions() {
     maxLineChars: Number($('import-line-width').value),
     timeoutSeconds: Number($('import-timeout').value),
     parallel: Number($('import-parallel').value),
-    viaServer: $('import-via-server').checked,
-    keepOnServer: $('import-via-server').checked && $('import-keep-on-server').checked,
+    mode: importMode(),
+    keepOnServer: importMode() === 'proxy' && $('import-keep-on-server').checked,
     metaHeader: readMetaUse().header,
     metaSubject: readMetaUse().subject,
   };
@@ -1641,11 +1641,19 @@ function applyMetaUse(options) {
     if (saved) for (const f of META_FIELDS) $(`meta-${column}-${f}`).checked = Boolean(saved[f]);
   }
 }
-function applyServerDownloadChoice() {
-  $('import-keep-on-server').disabled = !$('import-via-server').checked;
+/// 'local' | 'proxy' | 'server': where a download job's files are fetched
+/// and prepared. Exactly one is active.
+function importMode() {
+  const chosen = document.querySelector('input[name="import-mode"]:checked');
+  return chosen ? chosen.value : 'local';
 }
-$('import-via-server').addEventListener('change', applyServerDownloadChoice);
-for (const id of ['import-line-width', 'import-timeout', 'import-parallel', 'import-via-server', 'import-keep-on-server']) {
+function applyServerDownloadChoice() {
+  $('import-keep-on-server').disabled = importMode() !== 'proxy';
+}
+for (const radio of document.querySelectorAll('input[name="import-mode"]')) {
+  radio.addEventListener('change', applyServerDownloadChoice);
+}
+for (const id of ['import-line-width', 'import-timeout', 'import-parallel', 'import-mode-local', 'import-mode-proxy', 'import-mode-server', 'import-keep-on-server']) {
   $(id).addEventListener('change', () =>
     withNotice('Saving setting', 'Setting saved', () => db.putImportOptions(readImportOptions())));
 }
@@ -1691,13 +1699,13 @@ async function startImportJob(entries) {
   entries = todo;
   const options = readImportOptions();
   let server = null;
-  if (options.viaServer) {
+  if (options.mode !== 'local') {
     const { url, token } = await currentRemoteServerConfig();
     if (!url) {
       showError('Set the server address in Settings first.');
       return;
     }
-    server = { baseUrl: url, token, keep: options.keepOnServer };
+    server = { baseUrl: url, token, keep: options.keepOnServer, prepare: options.mode === 'server' };
   }
   const controller = new AbortController();
   const job = { controller, done: false };
@@ -5093,7 +5101,8 @@ async function applyLoadedSettings() {
       if (importOptions.maxLineChars >= 0) $('import-line-width').value = String(importOptions.maxLineChars);
       if (importOptions.timeoutSeconds >= 0) $('import-timeout').value = String(importOptions.timeoutSeconds);
       if (importOptions.parallel > 0) $('import-parallel').value = String(importOptions.parallel);
-      $('import-via-server').checked = Boolean(importOptions.viaServer);
+      const mode = ['local', 'proxy', 'server'].includes(importOptions.mode) ? importOptions.mode : 'local';
+      $(`import-mode-${mode}`).checked = true;
       $('import-keep-on-server').checked = Boolean(importOptions.keepOnServer);
       applyServerDownloadChoice();
       applyMetaUse(importOptions);

@@ -33,6 +33,7 @@ pub fn router(state: AppState) -> Router {
         .route("/sessions", get(list_sessions))
         .route("/settings", post(update_settings))
         .route("/fetch", post(crate::library::fetch))
+        .route("/import", post(crate::library::import))
         .route("/library", get(crate::library::list))
         .route("/library/:id", get(crate::library::get_document).delete(crate::library::delete_document))
         .route("/session/:id", get(session_status).delete(delete_session))

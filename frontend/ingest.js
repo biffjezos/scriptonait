@@ -408,15 +408,19 @@ export function bytesToPlainText(bytes, { contentType = '', name = '', maxLineCh
 // --- Download jobs ------------------------------------------------------
 
 /// The same download, made by the llm-server (`server` is
-/// `{ baseUrl, token, keep }`): it reads sites a browser may not, and with
-/// `keep` also stores the document on the server's volume.
-function fetchThroughServer(server, url, signal) {
+/// `{ baseUrl, token, keep, prepare }`): it reads sites a browser may not,
+/// and with `keep` also stores the document on the server's volume. With
+/// `prepare` the server also does the whole preparation: it keeps the
+/// document and answers with the finished plain text.
+function fetchThroughServer(server, url, maxLineChars, signal) {
   const headers = { 'Content-Type': 'application/json' };
   if (server.token) headers.Authorization = `Bearer ${server.token}`;
-  return fetch(`${server.baseUrl.replace(/\/+$/, '')}/fetch`, {
+  const route = server.prepare ? 'import' : 'fetch';
+  const body = server.prepare ? { url, max_line_chars: maxLineChars } : { url, keep: Boolean(server.keep) };
+  return fetch(`${server.baseUrl.replace(/\/+$/, '')}/${route}`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ url, keep: Boolean(server.keep) }),
+    body: JSON.stringify(body),
     signal,
   });
 }
@@ -450,16 +454,21 @@ export async function runDownloadJob(entries, { parallel, timeoutSeconds, maxLin
         if (!url) throw new Error('missing url');
         onUpdate(index, 'downloading');
         const response = server
-          ? await fetchThroughServer(server, url, controller.signal)
+          ? await fetchThroughServer(server, url, maxLineChars, controller.signal)
           : await fetch(url, { signal: controller.signal });
         if (!response.ok) throw new Error(await failureReason(response));
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        onUpdate(index, 'processing');
-        const text = await bytesToPlainText(bytes, {
-          contentType: response.headers.get('content-type') || '',
-          name: url,
-          maxLineChars,
-        });
+        let text;
+        if (server && server.prepare) {
+          text = await response.text();
+        } else {
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          onUpdate(index, 'processing');
+          text = await bytesToPlainText(bytes, {
+            contentType: response.headers.get('content-type') || '',
+            name: url,
+            maxLineChars,
+          });
+        }
         await onDocument(index, text);
       } catch (error) {
         let reason = error && error.message ? error.message : String(error);
