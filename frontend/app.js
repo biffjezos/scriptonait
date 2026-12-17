@@ -3233,6 +3233,8 @@ async function applyTrainingBackendPref(pref, { persist } = {}) {
     throw new Error('a training run is going — press Stop first');
   }
   trainingBackendPref = pref;
+  // A replaced remote backend would otherwise keep following its run.
+  if (trainingBackend !== localBackend) trainingBackend.close();
   $('remote-server-settings').hidden = pref !== 'remote';
   $('remote-job-row').hidden = pref !== 'remote';
   if (pref === 'remote') {

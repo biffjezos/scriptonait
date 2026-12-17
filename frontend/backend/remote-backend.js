@@ -207,11 +207,20 @@ export class RemoteBackend extends Backend {
   /// per timeout, so one lost ping is not a stop.
   startPing() {
     this.stopPing();
+    if (this.closed) return;
     if (!(this.idleTimeoutSeconds > 0)) return;
     const every = Math.max(1000, (this.idleTimeoutSeconds * 1000) / 4);
     this.pingTimer = setInterval(() => {
       fetch(`${this.baseUrl}/health`, { headers: this.authHeaders() }).catch(() => {});
     }, every);
+  }
+
+  /// Ends everything this backend does on its own: following a run's
+  /// progress and the keep-alive ping. The run itself goes on on the server.
+  close() {
+    this.closed = true;
+    if (this.abortController) this.abortController.abort();
+    this.stopPing();
   }
 
   stopPing() {
@@ -222,6 +231,8 @@ export class RemoteBackend extends Backend {
   /// The session this page is attached to, remembered by the project so a
   /// reload can find the run again.
   setSession(sessionId) {
+    // A replaced backend must not overwrite the page's record of its session.
+    if (this.closed) return;
     this.sessionId = sessionId;
     if (sessionId) this.startPing();
     else this.stopPing();
@@ -461,6 +472,8 @@ export class RemoteBackend extends Backend {
   /// moves on to another session. Each reopen first refills the loss curve
   /// from the server, so steps missed while away still show.
   async connectEvents(sessionId) {
+    // A call still in flight when the page replaced this backend.
+    if (this.closed) return;
     if (this.abortController) this.abortController.abort();
     const controller = new AbortController();
     this.abortController = controller;

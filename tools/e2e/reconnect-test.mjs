@@ -137,6 +137,18 @@ try {
   check('nothing reconnects after the run ended', streamOpens === opensAtEnd && streams.size === 0);
   check('no fatal error was raised', events.fatal.length === 0, events.fatal.join('; '));
 
+  // A backend the page replaces while it is still finding the run never
+  // starts following it.
+  run.state = 'training';
+  run.finished = null;
+  const replaced = new RemoteBackend({ baseUrl, token: 't' });
+  const opensBefore = streamOpens;
+  const finding = replaced.call('recover', { sessionId: run.id, remoteOnly: true });
+  replaced.close();
+  await finding.catch(() => {});
+  await sleep(500);
+  check('a replaced backend does not follow the run', streamOpens === opensBefore && replaced.sessionId === null, `${streamOpens - opensBefore} opens`);
+
   // The token stops being accepted mid-run: reported once, never retried.
   run.state = 'training';
   run.finished = null;
