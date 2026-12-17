@@ -934,7 +934,7 @@ async function refreshShapeEstimate() {
 function renderModel(info) {
 
   model = info;
-  $('generate-btn').disabled = !info || Boolean(info.remoteOnly);
+  $('generate-btn').disabled = !info || (Boolean(info.remoteOnly) && !info.loadsHere);
   $('train-btn').disabled = !info;
   renderModelShape(info);
   if (!info) return;
@@ -2470,6 +2470,12 @@ onStream('remote-phase', ({ text }) => {
   $('train-stats').textContent = text;
 });
 
+/// The progress stream of a remote run dropped and is being reopened.
+onStream('remote-connection', ({ state, attempt }) => {
+  if (state === 'lost') $('train-stats').textContent = `Connection lost — reconnecting (attempt ${attempt})…`;
+  else if (state === 'connected' && training) $('train-stats').textContent = 'Reconnected';
+});
+
 /// A remote run has no sampling of its own, so the samples come from the
 /// checkpoint just downloaded: the local model generates from it with the
 /// Settings the training samples use, at the sample interval.
@@ -2522,9 +2528,50 @@ async function remoteSample(step) {
   });
 }
 
-async function handleRemoteCheckpoint({ step, bytes }) {
+function noticeDownloaded(step, bytes) {
+  notice(`Downloaded the model from the server at step ${step.toLocaleString()} (${(bytes.byteLength / 1048576).toFixed(1)} MB)`, 'info');
+}
+
+/// A model built on the server is written to file before anything tries to
+/// load it: it may be larger than this browser can hold, and a crashed tab
+/// must not cost the download. Only the run's final download is loaded.
+async function handleServerModelCheckpoint({ step, bytes, final }) {
+  noticeDownloaded(step, bytes);
+  if (!final) {
+    autosave(step, { bytes, serverModel: { loadsHere: false } });
+    return;
+  }
+  while (autosaveInFlight) await new Promise((resolve) => setTimeout(resolve, 100));
+  // The same download already tried and never confirmed: that attempt most
+  // likely took the tab down, so it is not repeated.
+  const before = await db.getModel().catch(() => null);
+  const crashedBefore = Boolean(before && before.step === step && before.serverModel
+    && before.serverModel.tried && !before.serverModel.loadsHere);
+  await autosave(step, { bytes, force: true, serverModel: { loadsHere: false, tried: crashedBefore } });
+  if (!autosaveHandle && !(autosaveMode === 'add' && autosaveDirHandle)) {
+    notice('The model is saved in this browser only. Connect an auto-save file in Settings, or use Export Project.', 'error');
+  }
+  if (crashedBefore) {
+    notice('The model is saved. It did not load in this browser last time, so it is not loaded again.', 'error');
+    return;
+  }
   try {
-    notice(`Downloaded the model from the server at step ${step.toLocaleString()} (${(bytes.byteLength / 1048576).toFixed(1)} MB)`, 'info');
+    await db.markServerModel({ tried: true });
+    const info = await call('import-checkpoint', { bytes });
+    if (!info || info.error) throw new Error((info && info.error) || 'no model came back');
+    await db.markServerModel({ loadsHere: true });
+    renderModel({ ...info, remoteOnly: true, loadsHere: true });
+  } catch (error) {
+    console.warn('[scriptonait] the server-built model would not load in this browser', error);
+    notice(`The model is saved but would not load in this browser: ${(error && error.message) || error}`, 'error');
+  }
+}
+
+async function handleRemoteCheckpoint(checkpoint) {
+  if (checkpoint.serverModel) return handleServerModelCheckpoint(checkpoint);
+  const { step, bytes } = checkpoint;
+  try {
+    noticeDownloaded(step, bytes);
     const info = await call('import-checkpoint', { bytes });
     if (info && !info.error) renderModel(info);
     // Saved before the slower measuring and sampling, so a crash there
@@ -2550,6 +2597,10 @@ let remoteCheckpointWaiting = null;
 /// sampled: the run's closing record waits on it, so the last measurement
 /// lands before the run is marked ended.
 let remoteCheckpointsDone = Promise.resolve();
+onStream('remote-download-failed', ({ step, error }) => {
+  notice(`Could not download the model from the server at step ${step.toLocaleString()}: ${error}. It is still on the server under the job ID.`, 'error');
+});
+
 onStream('remote-checkpoint', (checkpoint) => {
   if (remoteCheckpointRunning) {
     remoteCheckpointWaiting = checkpoint;
@@ -3182,7 +3233,10 @@ async function applyTrainingBackendPref(pref, { persist } = {}) {
     throw new Error('a training run is going — press Stop first');
   }
   trainingBackendPref = pref;
+  // A replaced remote backend would otherwise keep following its run.
+  if (trainingBackend !== localBackend) trainingBackend.close();
   $('remote-server-settings').hidden = pref !== 'remote';
+  $('remote-job-row').hidden = pref !== 'remote';
   if (pref === 'remote') {
     const { url, token } = await currentRemoteServerConfig();
     trainingBackend = new RemoteBackend({ baseUrl: url, token, onFatalError: (error) => showError(error) });
@@ -3226,6 +3280,7 @@ onStream('remote-session', ({
     remoteMeasured = null;
     lastRemoteQuality = null;
   }
+  if (sessionId) $('remote-job-id').value = sessionId;
   const change = sessionId
     ? { sessionId, sessionUrl: url, remoteOnly: Boolean(remoteOnly) }
     : { sessionId: null, remoteOnly: Boolean(remoteOnly), ...(lastSessionId ? { lastSessionId } : {}) };
@@ -3251,6 +3306,24 @@ $('remote-server-token').addEventListener('change', async (event) => {
       if (url) reattachRemoteRun().catch((error) => showError(error));
     }
   });
+});
+
+$('remote-resume-btn').addEventListener('click', async () => {
+  const id = $('remote-job-id').value.trim();
+  if (!id) return;
+  if (training) {
+    notice('A run is already being followed.', 'error');
+    return;
+  }
+  $('remote-resume-btn').disabled = true;
+  try {
+    const result = await reattachRemoteRun(id);
+    if (result === 'gone') notice(`No job ${id} on the server.`, 'error');
+  } catch (error) {
+    showError(error);
+  } finally {
+    $('remote-resume-btn').disabled = false;
+  }
 });
 
 $('remote-test-btn').addEventListener('click', async () => {
@@ -3313,7 +3386,7 @@ function remoteModelInfo(config, created) {
 /// server's last snapshot comes down first (so the local model is current
 /// before anything else), then, if the run is still going, the page
 /// follows it again as if it had just started it.
-async function reattachRemoteRun() {
+async function reattachRemoteRun(sessionId = null) {
   await trainCall('update-training-settings', readTrainingSettings());
   $('train-stats').textContent = 'Looking for a run on the remote server…';
   const config = await db.getRemoteServerConfig();
@@ -3323,6 +3396,7 @@ async function reattachRemoteRun() {
   const knownSessionId = config && config.sessionId && config.sessionUrl === config.url ? config.sessionId : null;
   const result = await trainCall('recover', {
     knownSessionId,
+    sessionId,
     localStep: (model && model.step) || 0,
     remoteOnly: Boolean(config && config.remoteOnly),
     remoteModelConfig: config && config.remoteModelConfig,
@@ -3346,6 +3420,7 @@ async function reattachRemoteRun() {
     $('train-stats').textContent = '';
   } else if (result.state === 'gone') {
     $('train-stats').textContent = 'The remote run is gone from the server.';
+    return 'gone';
   } else {
     $('train-stats').textContent = 'Restored the remote snapshot — press Train to continue.';
   }
@@ -3834,8 +3909,12 @@ async function readProjectSettings() {
 /// save chain first, so a source added moments ago is never missed.
 async function snapshotProjectBlob() {
   await persistChain;
-  const checkpointBytes = model ? (await call('export-checkpoint')).bytes : null;
-  const optimizerBytes = model
+  // A server-built model that is not loaded here is exported from its
+  // downloaded copy; this browser's worker does not hold its weights.
+  const serverCopy = model && model.remoteOnly && !model.loadsHere ? await db.getModel() : null;
+  const checkpointBytes = serverCopy ? (serverCopy.bytes || null)
+    : model ? (await call('export-checkpoint')).bytes : null;
+  const optimizerBytes = model && !serverCopy
     ? await call('export-optimizer').then((r) => r.bytes).catch(() => null)
     : null;
   const exportedSources = await db.listSources();
@@ -4481,10 +4560,10 @@ async function exportCheckpointWithRetry() {
   }
 }
 
-async function autosave(step, { force = false, bytes: given = null } = {}) {
+async function autosave(step, { force = false, bytes: given = null, serverModel = null } = {}) {
   if (!autosaveEnabled && !force) return;
   if (autosaveInFlight) {
-    autosavePending = { step, force, given };
+    autosavePending = { step, force, given, serverModel };
     return;
   }
   if (!force && !given && step - lastAutosaveStep < autosaveFrequencySteps) return;
@@ -4519,7 +4598,7 @@ async function autosave(step, { force = false, bytes: given = null } = {}) {
         /* no stored copy yet: there is nothing to preserve */
       }
       const params = model ? model.params : 0;
-      await db.putModel({ bytes, step, params, optimizer });
+      await db.putModel({ bytes, step, params, optimizer, serverModel });
       let wroteFile = false;
       let fileDescription = '';
       if (autosaveMode === 'add' && autosaveDirHandle) {
@@ -4561,7 +4640,7 @@ async function autosave(step, { force = false, bytes: given = null } = {}) {
     if (autosavePending) {
       const pending = autosavePending;
       autosavePending = null;
-      autosave(pending.step, { force: pending.force, bytes: pending.given });
+      autosave(pending.step, { force: pending.force, bytes: pending.given, serverModel: pending.serverModel });
     }
   }
 }
@@ -4783,8 +4862,12 @@ async function restoreModel() {
     return;
   }
   if (!stored || !stored.bytes) return;
+  // A server-built model this browser has never loaded stays on file; the
+  // remote run's own reattach shows it.
+  if (stored.serverModel && !stored.serverModel.loadsHere) return;
   try {
-    renderModel(await call('load-model', { bytes: stored.bytes }, [], 0));
+    const loaded = await call('load-model', { bytes: stored.bytes }, [], 0);
+    renderModel(stored.serverModel ? { ...loaded, remoteOnly: true, loadsHere: true } : loaded);
     await syncAllSources();
       if (stored.optimizer) {
       // Momentum, so training continues where it left off instead of
