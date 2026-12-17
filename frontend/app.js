@@ -2548,11 +2548,20 @@ async function handleServerModelCheckpoint({ step, bytes, final }) {
   const crashedBefore = Boolean(before && before.step === step && before.serverModel
     && before.serverModel.tried && !before.serverModel.loadsHere);
   await autosave(step, { bytes, force: true, serverModel: { loadsHere: false, tried: crashedBefore } });
-  if (!autosaveHandle && !(autosaveMode === 'add' && autosaveDirHandle)) {
-    notice('The model is saved in this browser only. Connect an auto-save file in Settings, or use Export Project.', 'error');
+  if (!autosaveTargetConnected()) {
+    const name = `${autosaveTargetBaseName()}.snp`;
+    await writeSaveFile(null, await snapshotProjectBlob(), name)
+      .then(() => notice(`Downloaded ${name}`, 'info'))
+      .catch((error) => notice(`The model is saved in this browser only: ${(error && error.message) || error}`, 'error'));
   }
   if (crashedBefore) {
     notice('The model is saved. It did not load in this browser last time, so it is not loaded again.', 'error');
+    return;
+  }
+  const refused = await browserCannotHold(bytes.byteLength)
+    .catch((error) => `the check failed: ${(error && error.message) || error}`);
+  if (refused) {
+    notice(`The model is saved to file and not loaded in this browser: ${refused}`, 'info');
     return;
   }
   try {
@@ -4429,6 +4438,35 @@ let autosaveInFlight = false;
 /// just replaces this, since only the latest state is worth catching up
 /// to.
 let autosavePending = null;
+
+function autosaveTargetConnected() {
+  return Boolean(autosaveHandle || (autosaveMode === 'add' && autosaveDirHandle));
+}
+
+/// The same estimate Model Shape shows for this shape, held against what
+/// this browser and machine report. Returns why it would not fit, or null.
+async function browserCannotHold(checkpointBytes) {
+  if (!model) return 'the model shape is unknown';
+  const estimate = await call('describe-shape', { ...model, corpusChars: 0 });
+  // Not `valid`: that also refuses a shape too large to train here, and
+  // this only asks whether it can generate here.
+  if (!estimate || !(estimate.inferenceBytes > 0)) return (estimate && estimate.problem) || 'the model shape is unknown';
+  const needed = checkpointBytes + estimate.inferenceBytes;
+  if (needed > estimate.memoryLimitBytes) {
+    return `needs ${formatBytes(needed)}, browser limit ${formatBytes(estimate.memoryLimitBytes)}`;
+  }
+  if (navigator.deviceMemory && needed > navigator.deviceMemory * 2 ** 30) {
+    return `needs ${formatBytes(needed)}, machine reports ${formatBytes(navigator.deviceMemory * 2 ** 30)}`;
+  }
+  const adapter = navigator.gpu ? await navigator.gpu.requestAdapter().catch(() => null) : null;
+  if (!adapter) return null;
+  const largest = estimate.vocabSize * model.hidden * 4;
+  const limit = Math.min(adapter.limits.maxBufferSize, adapter.limits.maxStorageBufferBindingSize);
+  if (largest > limit) {
+    return `largest tensor ${formatBytes(largest)}, GPU buffer limit ${formatBytes(limit)}`;
+  }
+  return null;
+}
 
 function autosaveSupported() {
   return saveFileSupported();

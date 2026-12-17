@@ -538,7 +538,7 @@ impl ModelConfig {
         // temporaries backward holds while walking one layer.
         let shared = 3 * t * h + 2 * t * self.vocab_size() + 6 * t * h + 3 * t * f;
 
-        (self.num_layers * per_layer + shared) * 4
+        self.num_layers.saturating_mul(per_layer).saturating_add(shared).saturating_mul(4)
     }
 
     /// Rough memory estimate in bytes, f32 throughout (WebGPU's baseline
@@ -591,10 +591,12 @@ impl ModelConfig {
 
     pub fn memory_bytes(&self, training: bool) -> usize {
         let bytes_per_param = 4;
-        let weight_bytes = self.param_count() * bytes_per_param;
+        // Saturating: on wasm32 usize is 32 bits, and a shape past 4 GiB
+        // would otherwise wrap to a small number and pass every limit.
+        let weight_bytes = self.param_count().saturating_mul(bytes_per_param);
         if training {
             // weights + grad + adam.m + adam.v, plus one step's activations
-            weight_bytes * 4 + self.activation_bytes()
+            weight_bytes.saturating_mul(4).saturating_add(self.activation_bytes())
         } else {
             weight_bytes
         }
