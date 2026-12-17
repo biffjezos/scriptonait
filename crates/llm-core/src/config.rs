@@ -160,8 +160,8 @@ pub enum ConfigError {
     /// The config's training memory can't fit in a 32-bit wasm heap. See
     /// `MAX_TRAINING_BYTES`.
     TooLarge {
-        training_bytes: usize,
-        limit: usize,
+        training_bytes: u64,
+        limit: u64,
     },
     /// `unique_layers` doesn't evenly divide `num_layers` — some depth
     /// positions would have no well-defined group to share weights with.
@@ -375,9 +375,9 @@ impl ModelConfig {
                 }
             }
         }
-        let training_bytes = self.memory_bytes(true);
-        if training_bytes > MAX_TRAINING_BYTES {
-            return Err(ConfigError::TooLarge { training_bytes, limit: MAX_TRAINING_BYTES });
+        let training_bytes = self.memory_bytes_wide(true);
+        if training_bytes > MAX_TRAINING_BYTES as u64 {
+            return Err(ConfigError::TooLarge { training_bytes, limit: MAX_TRAINING_BYTES as u64 });
         }
         Ok(())
     }
@@ -486,14 +486,18 @@ impl ModelConfig {
     }
 
     pub fn param_count(&self) -> usize {
-        // Saturating throughout: usize is 32 bits on wasm32, and a large
-        // shape would otherwise wrap to a small count that passes every limit.
-        let (mul, add) = (usize::saturating_mul, usize::saturating_add);
-        let v = self.vocab_size();
-        let h = self.hidden_dim;
-        let f = self.ffn_dim();
+        usize::try_from(self.param_count_wide()).unwrap_or(usize::MAX)
+    }
 
-        let kv = self.kv_dim();
+    /// `param_count` in 64 bits: wasm32's `usize` cannot hold a large
+    /// model's count, and the size shown for a shape has to be the real one.
+    pub fn param_count_wide(&self) -> u64 {
+        let (mul, add) = (u64::saturating_mul, u64::saturating_add);
+        let v = self.vocab_size() as u64;
+        let h = self.hidden_dim as u64;
+        let f = self.ffn_dim() as u64;
+
+        let kv = self.kv_dim() as u64;
 
         let embedding = mul(v, h); // weight-tied with the output head, counted once
                                    // One PLE table per layer, same shape as the input embedding -
@@ -506,7 +510,7 @@ impl ModelConfig {
         let per_layer = add(per_layer_ple, add(per_layer_attn, per_layer_mlp));
         let final_norm = h;
 
-        add(add(embedding, mul(self.unique_layer_count(), per_layer)), final_norm)
+        add(add(embedding, mul(self.unique_layer_count() as u64, per_layer)), final_norm)
     }
 
     /// Bytes of activation memory one training step holds live, f32
@@ -525,27 +529,38 @@ impl ModelConfig {
     /// time and accumulates gradients, so a bigger batch costs time, not
     /// activation memory.
     pub fn activation_bytes(&self) -> usize {
-        let t = self.context_len;
-        let h = self.hidden_dim;
-        let f = self.ffn_dim();
-        let band = self.effective_window();
+        usize::try_from(self.activation_bytes_wide()).unwrap_or(usize::MAX)
+    }
+
+    /// `activation_bytes` in 64 bits, for the same reason as `param_count_wide`.
+    pub fn activation_bytes_wide(&self) -> u64 {
+        let t = self.context_len as u64;
+        let h = self.hidden_dim as u64;
+        let f = self.ffn_dim() as u64;
+        let band = self.effective_window() as u64;
 
         // Per layer, from model.rs's LayerCache: h_after_ple, normed1, q,
         // concat, h_after_attn, normed2 (6 x [T,h]), k and v (2 x [T,kv]),
         // gate and up (2 x [T,f]), the banded attention probabilities, and
         // the two per-row inv_rms vectors.
-        let (mul, add) = (usize::saturating_mul, usize::saturating_add);
-        let kv = self.kv_dim();
-        let per_layer =
-            [mul(6, mul(t, h)), mul(2, mul(t, kv)), mul(2, mul(t, f)), mul(self.num_heads, mul(t, band)), mul(2, t)]
-                .into_iter()
-                .fold(0, add);
+        let (mul, add) = (u64::saturating_mul, u64::saturating_add);
+        let kv = self.kv_dim() as u64;
+        let per_layer = [
+            mul(6, mul(t, h)),
+            mul(2, mul(t, kv)),
+            mul(2, mul(t, f)),
+            mul(self.num_heads as u64, mul(t, band)),
+            mul(2, t),
+        ]
+        .into_iter()
+        .fold(0, add);
         // Plus the residual stream and final-norm cache, logits and
         // d_logits, and - generously - the handful of [T,h]/[T,f]
         // temporaries backward holds while walking one layer.
-        let shared = [mul(9, mul(t, h)), mul(2, mul(t, self.vocab_size())), mul(3, mul(t, f))].into_iter().fold(0, add);
+        let shared =
+            [mul(9, mul(t, h)), mul(2, mul(t, self.vocab_size() as u64)), mul(3, mul(t, f))].into_iter().fold(0, add);
 
-        mul(add(mul(self.num_layers, per_layer), shared), 4)
+        mul(add(mul(self.num_layers as u64, per_layer), shared), 4)
     }
 
     /// Rough memory estimate in bytes, f32 throughout (WebGPU's baseline
@@ -599,13 +614,17 @@ impl ModelConfig {
     }
 
     pub fn memory_bytes(&self, training: bool) -> usize {
+        usize::try_from(self.memory_bytes_wide(training)).unwrap_or(usize::MAX)
+    }
+
+    /// `memory_bytes` in 64 bits: what the page shows for a shape, which on
+    /// wasm32 can be larger than any `usize`.
+    pub fn memory_bytes_wide(&self, training: bool) -> u64 {
         let bytes_per_param = 4;
-        // Saturating: on wasm32 usize is 32 bits, and a shape past 4 GiB
-        // would otherwise wrap to a small number and pass every limit.
-        let weight_bytes = self.param_count().saturating_mul(bytes_per_param);
+        let weight_bytes = self.param_count_wide().saturating_mul(bytes_per_param);
         if training {
             // weights + grad + adam.m + adam.v, plus one step's activations
-            weight_bytes.saturating_mul(4).saturating_add(self.activation_bytes())
+            weight_bytes.saturating_mul(4).saturating_add(self.activation_bytes_wide())
         } else {
             weight_bytes
         }
@@ -865,6 +884,24 @@ mod tests {
         assert_eq!(cfg.memory_bytes(true), usize::MAX);
         assert!(matches!(cfg.validate(), Err(ConfigError::TooLarge { .. })));
         assert!(cfg.tile_efficiency().is_finite());
+    }
+
+    #[test]
+    fn the_wide_estimates_hold_what_a_32_bit_usize_cannot() {
+        let cfg = ModelConfig {
+            num_layers: 32,
+            hidden_dim: 4096,
+            num_heads: 32,
+            num_kv_heads: 32,
+            context_len: 512,
+            local_window: 512,
+            ..Default::default()
+        };
+        let params = cfg.param_count_wide();
+        assert!(params > u64::from(u32::MAX), "{params}");
+        assert_eq!(cfg.memory_bytes_wide(false), params * 4);
+        assert_eq!(cfg.memory_bytes_wide(true), params * 16 + cfg.activation_bytes_wide());
+        assert_eq!(cfg.param_count() as u64, params);
     }
 
     #[test]
