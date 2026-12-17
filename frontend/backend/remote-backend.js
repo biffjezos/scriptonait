@@ -484,7 +484,7 @@ export class RemoteBackend extends Backend {
         this.emit('remote-connection', { state: 'lost', attempt });
         await this.waitToRetry(attempt, controller.signal);
         if (!following()) return;
-        const back = await this.refreshAfterReconnect(sessionId);
+        const back = await this.refreshAfterReconnect(sessionId).catch(() => 'retry');
         if (back === 'gone' || back === 'refused') return;
         if (back === 'retry') { attempt++; continue; }
       }
