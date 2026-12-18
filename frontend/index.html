@@ -284,21 +284,8 @@
       </section>
 
       <section class="tab-panel" id="tab-settings" hidden>
-        <details class="advanced card mb-3" id="training-mode-panel" open>
-          <summary class="card-header">Training Mode</summary>
-          <div class="card-body">
-            <div class="mb-0">
-              <label class="form-label" for="train-mode">Training mode</label>
-              <select id="train-mode" class="form-select">
-                <option value="auto" selected>Auto</option>
-                <option value="manual">Manual</option>
-              </select>
-            </div>
-          </div>
-        </details>
-
         <details class="advanced card mb-3" id="manual-settings-panel" open>
-          <summary class="card-header">Manual Settings <span class="badge text-bg-secondary">Manual mode only</span></summary>
+          <summary class="card-header">Training Settings</summary>
           <div class="card-body">
             <div class="settings-grid row g-3">
               <div class="col-sm-6 col-md-4">
@@ -312,11 +299,11 @@
               </div>
               <div class="col-sm-6 col-md-4">
                 <label class="form-label" for="train-batch">Batch size</label>
-                <input type="number" id="train-batch" class="form-control" value="0" min="0" max="256" />
+                <input type="number" id="train-batch" class="form-control" value="" placeholder="Auto" min="0" max="256" />
               </div>
               <div class="col-sm-6 col-md-4">
                 <label class="form-label" for="train-lr">Learning rate</label>
-                <input type="number" id="train-lr" class="form-control" value="0" min="0" max="0.01" step="0.00001" />
+                <input type="number" id="train-lr" class="form-control" value="" placeholder="Auto" min="0" max="0.01" step="0.00001" />
               </div>
             </div>
             <p class="hint" id="batch-hint"></p>

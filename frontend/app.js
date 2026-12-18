@@ -327,7 +327,6 @@ const SETTING_HELP = {
   'benchmark-enabled': { url: HELP_TRAIN_BENCH, text: "Re-measures this machine's GPU throughput automatically before training." },
 
   // Mode toggles
-  'train-mode': { url: HELP_TRAIN_MODE, text: "Auto reads batch size and effort from this machine's own benchmark; Manual exposes them directly." },
   'scheduler-mode': { url: HELP_SCHEDULER, text: "Auto uses this app's chosen defaults for all five schedule axes; Manual exposes them." },
 };
 
@@ -2910,38 +2909,6 @@ function chosenEffort() {
   return value === 'auto' ? 1 : Number(value);
 }
 
-/// Auto disables Batch/Effort/Learning-rate and lets the existing
-/// auto-pick logic choose them; Manual hands them back and, per the Train
-/// button handler, refuses to start at learning rate 0 — in Manual mode 0
-/// means "no rate set", not "pick one". Steps stays editable in both
-/// modes: it's the project's planned length, not a choice about how
-/// training happens, so it means the same thing whichever mode picks the
-/// rest.
-function applyTrainMode() {
-  const manual = $('train-mode').value === 'manual';
-  for (const id of ['train-batch', 'train-effort', 'train-lr']) {
-    $(id).disabled = !manual;
-  }
-  // Batch and Effort each have their own "pick one" sentinel (0, "auto")
-  // that the auto-pick logic already reads correctly — but only if a
-  // leftover typed value from a previous Manual session isn't still
-  // sitting in the field. Steps and Learning rate need no such reset:
-  // Steps 0 means "until stopped" in both modes, and the Train button
-  // reads Learning rate only when Manual is selected.
-  if (!manual) {
-    $('train-batch').value = '0';
-    $('train-effort').value = 'auto';
-  }
-  updateGuidance();
-}
-$('train-mode').addEventListener('change', applyTrainMode);
-// Not called eagerly here: it reaches into updateGuidance() ->
-// renderMachineProfile(), which reads module state (benchmarkAutoEnabled)
-// declared later in this file. Calling it at this point in top-level
-// module evaluation throws "Cannot access before initialization" on
-// every page load. start() calls it once, unconditionally, after every
-// module-level `let` above has run — see applyLoadedSettings().
-
 /// The wire value worker.js/llm.set_schedule_kind still expect — 'wsd'
 /// only for a deferred cooldown, 'cosine-cuts' for reactive plateau-cuts
 /// (which always run against an immediate cooldown; see
@@ -2992,7 +2959,7 @@ function applySchedulerCompatibility() {
 }
 
 /// Auto owns every scheduler axis; Manual hands them back, subject to
-/// applySchedulerCompatibility's rules. Mirrors applyTrainMode: Auto
+/// applySchedulerCompatibility's rules. Auto
 /// doesn't just disable the five selects, it resets them to this app's
 /// own considered defaults (plan-based warm-up, flat stable phase,
 /// deferred/WSD cool-down at the fixed fraction, a fixed plan length) —
@@ -3030,7 +2997,6 @@ async function persistTrainingPlanSettings() {
     cooldownShape: $('cooldown-shape').value,
   };
   await db.putTrainingPlanSettings({
-    mode: $('train-mode').value,
     plannedSteps: Number($('train-steps').value) || 0,
     effort: $('train-effort').value,
     batchSize: Number($('train-batch').value) || 0,
@@ -3058,7 +3024,7 @@ async function persistTrainingPlanSettings() {
   });
 }
 for (const id of [
-  'train-mode', 'train-steps', 'train-effort', 'train-batch', 'train-lr', 'sample-toggle',
+  'train-steps', 'train-effort', 'train-batch', 'train-lr', 'sample-toggle',
   'sample-every', 'opening-rate', 'instruction-share-start', 'instruction-share-end', 'source-balance', 'metrics-every', 'show-training-window', 'training-window-chars',
   'scheduler-mode', 'warmup-strategy', 'stable-phase', 'cooldown-shape', 'decay-start', 'plan-length',
 ]) {
@@ -3098,7 +3064,8 @@ for (const id of [
 /// it only ever takes effect on a freshly built model, there is no live
 /// version of it.
 function readTrainingSettings() {
-  const manualMode = $('train-mode').value === 'manual';
+  // A blank or zero Learning rate is Auto, the same as Batch size and Effort.
+  const typedRate = Number($('train-lr').value) > 0;
   return {
     batchSize: chosenBatchSize(),
     // Whether that number was typed. A remote run uses only a typed one: the
@@ -3117,8 +3084,8 @@ function readTrainingSettings() {
     // actually trained. That silently capped Auto mode at the small
     // fine-tuning rate for any model that had survived a single page
     // reload.
-    peakLearningRate: manualMode ? Number($('train-lr').value) : 0,
-    autoLearningRate: !manualMode,
+    peakLearningRate: typedRate ? Number($('train-lr').value) : 0,
+    autoLearningRate: !typedRate,
     scheduleMode: scheduleModeFromAxes({
       stablePhase: $('stable-phase').value,
       cooldownShape: $('cooldown-shape').value,
@@ -3165,7 +3132,7 @@ function pushLiveTrainingSettings() {
   trainCall('update-training-settings', readTrainingSettings()).catch(() => {});
 }
 for (const id of [
-  'train-mode', 'train-steps', 'train-effort', 'train-batch', 'train-lr', 'opening-rate',
+  'train-steps', 'train-effort', 'train-batch', 'train-lr', 'opening-rate',
   'instruction-share-start', 'instruction-share-end', 'source-balance',
   'sample-toggle', 'sample-every', 'metrics-every', 'autosave-frequency', 'remote-idle-timeout', 'prompt-input',
   'scheduler-mode', 'warmup-strategy', 'stable-phase', 'cooldown-shape', 'decay-start', 'plan-length',
@@ -3448,7 +3415,7 @@ onStream('remote-recovered', ({ settings, history }) => {
   if (settings) {
     if (settings.batch_size > 0) $('train-batch').value = settings.batch_size;
     if (settings.max_steps > 0) $('train-steps').value = settings.max_steps;
-    if ($('train-mode').value === 'manual') $('train-lr').value = settings.peak_learning_rate;
+    if (Number($('train-lr').value) > 0) $('train-lr').value = settings.peak_learning_rate;
     $('instruction-share-start').value = Math.round(settings.instruction_share_start * 100);
     $('instruction-share-end').value = Math.round(settings.instruction_share_end * 100);
     $('source-balance').value = settings.source_balance;
@@ -3463,10 +3430,6 @@ onStream('remote-recovered', ({ settings, history }) => {
 $('train-btn').addEventListener('click', async () => {
   if (training) return;
   clearError();
-  if ($('train-mode').value === 'manual' && !(Number($('train-lr').value) > 0)) {
-    notice('Set a learning rate before training in Manual mode.', 'error');
-    return;
-  }
   notice('Training…', 'info');
   training = true;
   lastPhaseKey = null;
@@ -5035,7 +4998,6 @@ async function applyLoadedSettings() {
   try {
     const planSettings = await db.getTrainingPlanSettings();
     if (planSettings) {
-      $('train-mode').value = planSettings.mode === 'manual' ? 'manual' : 'auto';
       if (planSettings.plannedSteps > 0) $('train-steps').value = String(planSettings.plannedSteps);
       if (planSettings.effort) $('train-effort').value = planSettings.effort;
       if (planSettings.batchSize > 0) $('train-batch').value = String(planSettings.batchSize);
@@ -5122,9 +5084,6 @@ async function applyLoadedSettings() {
   } catch (error) {
     console.warn('[scriptonait] could not read inference options', error);
   }
-  // Unconditional: the Batch/Effort/Learning-rate disabled state has to
-  // be set correctly on every load, not only when saved settings exist.
-  applyTrainMode();
   applySchedulerMode();
 }
 
