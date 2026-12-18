@@ -58,16 +58,16 @@ port is also 8420.
 
 ## Browser connectivity and TLS
 
-A direct Vast port mapping is useful for a first network smoke test, but
-it is plain HTTP. If the frontend is served over HTTPS, browsers will
-block its requests to an insecure HTTP API as mixed content. For actual
-browser use, put the API behind HTTPS (for example, an authenticated
-reverse proxy/tunnel) and configure that HTTPS origin in
-`ALLOWED_ORIGINS`. Do not send the bearer token over an untrusted
-plain-HTTP public connection.
+The image starts a Cloudflare quick tunnel by default (`LLM_SERVER_TUNNEL=1`,
+set it to `0` to turn it off). The instance log prints
+`Server address: https://<random>.trycloudflare.com`; that is the address to
+enter under Settings, remote server, together with `LLM_SERVER_TOKEN`. The
+address changes each time the instance starts. A direct Vast port mapping is
+plain HTTP, which a browser blocks as mixed content when the page is served
+over HTTPS.
 
-The browser's Remote Server setting must point to the HTTPS API URL and
-use the same `LLM_SERVER_TOKEN` value configured on the instance.
+Set `ALLOWED_ORIGINS` to the page's origin (for example
+`https://biffjezos.github.io`), or the browser's requests are refused.
 
 ## First boot checks
 
@@ -96,6 +96,7 @@ come from the host/container runtime.
 | `ALLOWED_ORIGINS` | empty | Exact comma-separated CORS origins; empty means no cross-origin browser access |
 | `LLM_SERVER_BIND` | `0.0.0.0` | Bind address |
 | `LLM_SERVER_PORT` | `8420` | HTTP port |
+| `LLM_SERVER_TUNNEL` | `1` | Opens a Cloudflare quick tunnel and prints its https address; `0` turns it off |
 | `LLM_SERVER_DATA_DIR` | `/data` | Persistent server data directory |
 
 The binary also continues to accept `--bind`, `--port`, `--token`, and
