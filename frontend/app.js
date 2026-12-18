@@ -276,7 +276,7 @@ const $ = (id) => document.getElementById(id);
 /// Controls that show something the app is doing rather than a choice, or
 /// that are cleared after use.
 const NOT_SETTINGS = new Set([
-  'remote-job-id', 'live-lr', 'sample-index', 'library-name', 'paste-input', 'paste-title',
+  'live-lr', 'sample-index', 'library-name', 'paste-input', 'paste-title',
 ]);
 
 function isSettingControl(el) {
@@ -607,6 +607,7 @@ function renderServerJobs() {
           <span class="kind-badge">${escapeHtml(job.state)}</span>
           <span class="kind-badge">step ${Number(job.step || 0).toLocaleString()}</span>
           ${job.reason ? `<span class="kind-badge">${escapeHtml(job.reason)}</span>` : ''}
+          ${job.id === followedJobId() ? '<span class="kind-badge">following</span>' : `<button type="button" class="btn btn-secondary secondary server-job-follow" data-id="${escapeHtml(job.id)}">Follow</button>`}
           ${job.state === 'training' ? `<button type="button" class="btn btn-secondary secondary server-job-stop" data-id="${escapeHtml(job.id)}">Stop</button>` : ''}
           <button type="button" class="btn btn-secondary secondary server-job-delete" data-id="${escapeHtml(job.id)}">Delete</button>
         </div>`,
@@ -627,10 +628,16 @@ async function refreshServerJobs() {
 }
 
 $('server-jobs').addEventListener('click', async (event) => {
+  const follow = event.target.closest('.server-job-follow');
   const stop = event.target.closest('.server-job-stop');
   const del = event.target.closest('.server-job-delete');
-  if (!stop && !del) return;
+  if (!follow && !stop && !del) return;
   try {
+    if (follow) {
+      await followJob(follow.dataset.id);
+      await refreshServerJobs();
+      return;
+    }
     const backend = await serverBackend();
     if (stop) await backend.stopSession(stop.dataset.id);
     else if (window.confirm('Delete this job and its saved model from the server?')) {
@@ -638,7 +645,7 @@ $('server-jobs').addEventListener('click', async (event) => {
       trainingBackend.release(del.dataset.id);
     }
   } catch (error) {
-    reportServerError('Could not change the job', error);
+    reportServerError(follow ? 'Could not follow the job' : 'Could not change the job', error);
   }
   await refreshServerJobs();
 });
@@ -3632,7 +3639,6 @@ async function serverBackend() {
 /// The server's URL and token are shown while Training or Inference uses it.
 function refreshRemoteSettings() {
   $('remote-server-settings').hidden = trainingBackendPref !== 'remote' && inferenceDevicePref !== 'remote';
-  $('remote-job-row').hidden = trainingBackendPref !== 'remote';
 }
 
 /// Swaps `trainingBackend` to match `pref` ('gpu' or 'remote'), building
@@ -3673,9 +3679,23 @@ $('remote-server-url').addEventListener('change', async (event) => {
   });
 });
 
+/// The server job this page follows, from the one `remote-session` event.
+let followedSession = null;
+function followedJobId() {
+  return followedSession;
+}
+
+/// The one way to pick up a job on the server: Follow in the Jobs list.
+async function followJob(id) {
+  if (trainingBackendPref !== 'remote') throw new Error('Training is not set to Remote server');
+  if (training) throw new Error('a run is already being followed');
+  if ((await reattachRemoteRun(id)) === 'gone') throw new Error(`no job ${id} on the server`);
+}
+
 onStream('remote-session', ({
   sessionId, url, lastSessionId, remoteOnly, remoteModelConfig, remoteModelCreated,
 }) => {
+  followedSession = sessionId || null;
   if (sessionId) {
     lastRemoteSampleStep = 0;
     lastRemoteMeasureStep = 0;
@@ -3683,7 +3703,6 @@ onStream('remote-session', ({
     remoteMeasured = null;
     lastRemoteQuality = null;
   }
-  if (sessionId) $('remote-job-id').value = sessionId;
   const change = sessionId
     ? { remoteSessionId: sessionId, remoteSessionUrl: url, remoteOnly: Boolean(remoteOnly) }
     : {
@@ -3710,24 +3729,6 @@ $('remote-server-token').addEventListener('change', async (event) => {
       await applyTrainingBackendPref('remote');
     }
   });
-});
-
-$('remote-resume-btn').addEventListener('click', async () => {
-  const id = $('remote-job-id').value.trim();
-  if (!id) return;
-  if (training) {
-    notice('A run is already being followed.', 'error');
-    return;
-  }
-  $('remote-resume-btn').disabled = true;
-  try {
-    const result = await reattachRemoteRun(id);
-    if (result === 'gone') notice(`No job ${id} on the server.`, 'error');
-  } catch (error) {
-    showError(error);
-  } finally {
-    $('remote-resume-btn').disabled = false;
-  }
 });
 
 /// What the remote server says its device is, e.g. "NVIDIA GeForce RTX 4090 (CUDA, remote)".
