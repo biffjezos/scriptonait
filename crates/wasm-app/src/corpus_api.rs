@@ -5,7 +5,7 @@ use wasm_bindgen::prelude::*;
 
 use llm_core::model::ModelWeights;
 
-use crate::dto::{json_string, SourceStats};
+use crate::dto::SourceStats;
 use crate::WasmLLM;
 
 #[wasm_bindgen]
@@ -45,7 +45,7 @@ impl WasmLLM {
             .map(|s| {
                 format!(
                     "{{\"id\":{},\"trainTokens\":{},\"heldOutTokens\":{},\"sampled\":{}}}",
-                    json_string(&s.id),
+                    llm_core::json::string(&s.id),
                     s.train_tokens,
                     s.held_out_tokens,
                     s.sampled,

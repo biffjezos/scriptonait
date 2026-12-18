@@ -1365,6 +1365,8 @@ fn run_training(
                 tokens_per_second: if elapsed > 0.0 { tokens_total as f64 / elapsed } else { 0.0 },
                 elapsed_seconds: elapsed,
                 fraction_done: train.progress_at(session.step) as f64,
+                sources: serde_json::from_str(&llm_core::json::batch_draws(session.corpus.last_batch_draws()))
+                    .expect("batch_draws writes valid JSON"),
             };
             if let Some(run) = events.lock().unwrap().get_mut(&session_id) {
                 run.record(&event);

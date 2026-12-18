@@ -240,6 +240,9 @@ pub enum TrainEvent {
         elapsed_seconds: f64,
         #[serde(rename = "fractionDone")]
         fraction_done: f64,
+        /// This step's batch, in draw order: `{id, excerpt}` per window, the
+        /// same as the browser's trainer reports.
+        sources: serde_json::Value,
     },
     #[serde(rename = "train-stopped")]
     Stopped { step: u64, reason: String },

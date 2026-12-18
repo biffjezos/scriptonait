@@ -52,8 +52,6 @@ use llm_core::model::ModelWeights;
 use llm_core::rng::Rng;
 use llm_core::train::TrainConfig;
 
-use dto::json_string;
-
 /// A frozen model to distill from, held until the next training step
 /// uploads it: see `WasmLLM::set_teacher`.
 struct TeacherSpec {
@@ -285,7 +283,7 @@ pub fn describe_shape(
          \"kvDim\":{},\"ffnDim\":{},\"trainingBytes\":{},\"inferenceBytes\":{},\
          \"memoryLimitBytes\":{},\"tileEfficiency\":{:.4},\"band\":{}}}",
         problem.is_empty(),
-        json_string(&problem),
+        llm_core::json::string(&problem),
         params,
         vocab,
         head_dim,

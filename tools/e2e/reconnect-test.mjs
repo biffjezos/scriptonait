@@ -79,7 +79,7 @@ const step = () => {
   run.step += 1;
   const loss = 5 - run.step * 0.01;
   run.history.push({ step: run.step, loss });
-  const event = { type: 'train-progress', step: run.step, loss, lr: 1e-3, gradNorm: 1, elapsedSeconds: run.step, tokensPerSecond: 100, fractionDone: run.step / 1000 };
+  const event = { type: 'train-progress', step: run.step, loss, lr: 1e-3, gradNorm: 1, elapsedSeconds: run.step, tokensPerSecond: 100, fractionDone: run.step / 1000, sources: [{ id: 'a', excerpt: 'text' }] };
   for (const res of streams) res.write(`data: ${JSON.stringify(event)}\n\n`);
 };
 const cutStreams = () => { for (const res of streams) res.socket.destroy(); streams.clear(); };
@@ -136,6 +136,12 @@ try {
   await sleep(1500);
   check('nothing reconnects after the run ended', streamOpens === opensAtEnd && streams.size === 0);
   check('no fatal error was raised', events.fatal.length === 0, events.fatal.join('; '));
+  const bare = [];
+  const old = new RemoteBackend({ baseUrl, token: 't', onFatalError: (m) => bare.push(m) });
+  const seen = [];
+  old.onStream('train-progress', (e) => seen.push(e));
+  for (let i = 0; i < 3; i++) old.handleProgress({ type: 'train-progress', step: i, loss: 1, lr: 1, gradNorm: 1, elapsedSeconds: 1, tokensPerSecond: 1, fractionDone: 0 }, 'x');
+  check('a progress event without its batch is reported once, not padded', bare.length === 1 && seen.length === 0, `${bare.length} report(s), ${seen.length} event(s)`);
 
   // A backend the page replaces while it is still finding the run never
   // starts following it.

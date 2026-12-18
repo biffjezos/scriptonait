@@ -5,6 +5,7 @@ pub mod corpus;
 pub mod eval;
 pub mod generate;
 pub mod instruct;
+pub mod json;
 pub mod mix;
 pub mod model;
 pub mod ops;

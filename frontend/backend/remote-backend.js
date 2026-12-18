@@ -88,6 +88,24 @@ export function cleanLibrary(list) {
     .map((d) => ({ id: d.id, url: d.url, bytes: finiteNumber(d.bytes), plain: d.plain === true }));
 }
 
+/// What a progress event may carry of a batch, however much a server sends:
+/// the first `MAX_DRAWS` windows (the server reports no more, and so does a
+/// local run), each id cut at `MAX_ID_CHARS` and each excerpt at
+/// `MAX_EXCERPT_CHARS` (the producer cuts at 48 tokens).
+export const MAX_DRAWS = 8;
+export const MAX_ID_CHARS = 128;
+export const MAX_EXCERPT_CHARS = 1024;
+
+/// A step's batch as the server reports it: `{id, excerpt}` per window, the
+/// same as a local run, bounded. Entries without both are dropped; the caller
+/// has already checked that `list` is an array.
+export function cleanDraws(list) {
+  return list
+    .filter((d) => d && typeof d.id === 'string' && typeof d.excerpt === 'string')
+    .slice(0, MAX_DRAWS)
+    .map((d) => ({ id: d.id.slice(0, MAX_ID_CHARS), excerpt: d.excerpt.slice(0, MAX_EXCERPT_CHARS) }));
+}
+
 export function cleanRuns(list) {
   if (!Array.isArray(list)) return [];
   return list
@@ -287,6 +305,7 @@ export class RemoteBackend extends Backend {
     if (this.closed) return;
     this.sessionId = sessionId;
     if (!sessionId) this.running = false;
+    this.sourcesErrorShown = false;
     if (sessionId) this.startPing();
     else this.stopPing();
     this.emit('remote-session', {
@@ -759,13 +778,20 @@ export class RemoteBackend extends Backend {
     return event.type || null;
   }
 
-  /// Fills in the fields `app.js`'s existing `onStream('train-progress',
-  /// ...)` handler reads that this server's smaller v1 loop doesn't
-  /// compute (`smoothedLoss` — the same 0.9/0.1 EMA worker.js itself
-  /// uses; `sources`, since the server doesn't report per-batch draws)
+  /// Fills in the field `app.js`'s existing `onStream('train-progress',
+  /// ...)` handler reads that the server doesn't send (`smoothedLoss` — the
+  /// same 0.9/0.1 EMA worker.js itself uses; the batch's `sources` come from
+  /// the server, as they do from a local run)
   /// so that handler runs unmodified whether the event came from the
   /// worker or from here.
   handleProgress(event, sessionId) {
+    if (!Array.isArray(event.sources)) {
+      if (!this.sourcesErrorShown) {
+        this.sourcesErrorShown = true;
+        this.onFatalError('the remote server sent a progress event without its batch — it is older than this page');
+      }
+      return;
+    }
     this.smoothedLoss = this.smoothedLoss === null ? event.loss : this.smoothedLoss * 0.9 + event.loss * 0.1;
     this.emit('train-progress', {
       step: event.step,
@@ -776,7 +802,7 @@ export class RemoteBackend extends Backend {
       elapsedSeconds: event.elapsedSeconds,
       tokensPerSecond: event.tokensPerSecond,
       fractionDone: event.fractionDone,
-      sources: [],
+      sources: cleanDraws(event.sources),
     });
     if (event.step - this.lastSyncStep >= this.syncEveryStep) {
       this.lastSyncStep = event.step;

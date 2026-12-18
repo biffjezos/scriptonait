@@ -10,7 +10,7 @@ use wasm_bindgen::prelude::*;
 use llm_core::model::AdamState;
 use llm_core::train::{ScheduleKind, TrainConfig};
 
-use crate::dto::{json_batch_draws, StepReport};
+use crate::dto::StepReport;
 use crate::{js_err, TeacherSpec, WasmLLM};
 
 #[wasm_bindgen]
@@ -334,7 +334,7 @@ impl WasmLLM {
             let Some(batch) = inner.corpus.sample_batch(batch_size as usize, context_len, &mut inner.rng) else {
                 return Ok(None);
             };
-            let sources_json = json_batch_draws(inner.corpus.last_batch_draws());
+            let sources_json = llm_core::json::batch_draws(inner.corpus.last_batch_draws());
             // Sampled once per step, not per sequence: every sequence in
             // this batch decodes at the same depth. See llm-core's
             // train.rs (the native/CPU trainer) for the same choice and

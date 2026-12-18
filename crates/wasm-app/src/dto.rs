@@ -86,49 +86,6 @@ pub(crate) fn layer_sharing_to_raw(sharing: LayerSharing) -> (u32, u32, u32, u32
     }
 }
 
-/// Encode `s` as a JSON string literal, quotes included.
-///
-/// Not `{:?}` (Rust's `Debug` format for `str`), which every hand-rolled
-/// JSON `format!` in this file used to reach for because it happens to
-/// look like a JSON string for ordinary text. It isn't one: `Debug`
-/// renders some control characters as `\u{1}` — variable-width, curly
-/// braces — which is not valid JSON syntax (JSON requires exactly four
-/// hex digits, no braces). A source's pasted text needs
-/// nothing more exotic than a stray vertical-tab or form-feed byte (not
-/// uncommon in text copied out of a PDF) to produce one, and
-/// `JSON.parse` on the frontend throws "Bad Unicode escape in JSON" the
-/// moment it does — which doesn't just fail that one read, it throws
-/// out of whatever call in `worker.js` triggered it, including the
-/// training loop's own progress reporting.
-pub(crate) fn json_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// The most recent batch's draws as a JSON array of `{"id":..,"excerpt":..}`
-/// objects.
-pub(crate) fn json_batch_draws(draws: &[llm_core::corpus::BatchDraw]) -> String {
-    let rows = draws
-        .iter()
-        .map(|d| format!("{{\"id\":{},\"excerpt\":{}}}", json_string(&d.source_id), json_string(&d.excerpt)))
-        .collect::<Vec<_>>()
-        .join(",");
-    format!("[{rows}]")
-}
-
 #[wasm_bindgen]
 pub struct SourceStats {
     pub char_count: u32,
