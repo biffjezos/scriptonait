@@ -186,6 +186,7 @@ async function startRemoteTraining(settings, {
   } else {
     // Existing local models still travel as checkpoints, preserving their
     // learned vocabulary and weights exactly.
+    $('train-stats').textContent = 'Exporting the model…';
     const { bytes } = await call('export-checkpoint', {}, [], 0);
     checkpointBase64 = bytesToBase64(new Uint8Array(bytes));
     if (settings.autoLearningRate) {
@@ -197,9 +198,7 @@ async function startRemoteTraining(settings, {
   }
   // Auto batch size: 0 asks the server to measure its own device after the
   // corpus is uploaded; a typed one is used as it is.
-  $('train-stats').textContent = learnVocabulary
-    ? 'Uploading the corpus, then learning the vocabulary on the server…'
-    : 'Uploading the corpus…';
+  $('train-stats').textContent = 'Checking the server\'s documents…';
   const remoteConfig = await db.getRemoteServerConfig();
   const remoteResult = await trainCall('train', {
     reuseFrom: (remoteConfig && remoteConfig.lastSessionId) || null,
@@ -498,6 +497,9 @@ function setModelStatus(state, text) {
   $('model-status-text').textContent = text;
 }
 
+/// The device the current run trains on, as that device names itself.
+let trainingDeviceLabel = '';
+
 /// Say, in one sentence, what to do next.
 ///
 /// The page has three things you can do and they have an order, but
@@ -539,7 +541,7 @@ function updateGuidance() {
     : '';
 
   if (training) {
-    step.textContent = 'Training on your GPU. Stop any time — progress is kept.';
+    step.textContent = trainingDeviceLabel ? `Training on ${trainingDeviceLabel}` : 'Training';
   } else if (generating) {
     step.textContent = 'Writing…';
   } else if (!model && sources.length === 0) {
@@ -1246,6 +1248,8 @@ let sourceFilter = '';
 /// Documents a download job has not turned into sources yet — queued,
 /// in flight, or failed — drawn at the top of the one sources list.
 let importRows = [];
+/// The running download job, or the last one.
+let importJob = null;
 /// Sources whose text is open under their row.
 const openSourceIds = new Set();
 
@@ -1266,26 +1270,70 @@ function sourceMetaHtml(meta) {
   return rows.length ? `<div class="source-meta">${rows.join('')}</div>` : '';
 }
 
+/// Which download rows the list shows: a view of the job's own states.
+let sourceView = 'all';
+const RUNNING_STATES = ['downloading', 'on the server', 'processing'];
+const SOURCE_VIEWS = [
+  ['all', 'All', () => true],
+  ['added', 'Added', () => false],
+  ['queued', 'Queued', (row) => row.state === 'queued'],
+  ['running', 'Running', (row) => RUNNING_STATES.includes(row.state)],
+  ['failed', 'Failed', (row) => row.state === 'failed'],
+  ['timed out', 'Timed out', (row) => row.state === 'failed' && row.detail === ingest.TIMED_OUT],
+];
+
+function importJobRunning() {
+  return Boolean(importJob && !importJob.done);
+}
+
+function renderViewOptions() {
+  const select = $('sources-view');
+  const counts = { added: sources.length };
+  for (const [value, , matches] of SOURCE_VIEWS) {
+    if (value !== 'all' && value !== 'added') counts[value] = importRows.filter(matches).length;
+  }
+  if (!select.options.length) {
+    for (const [value] of SOURCE_VIEWS) select.add(new Option('', value));
+    select.value = sourceView;
+  }
+  SOURCE_VIEWS.forEach(([value, label], i) => {
+    select.options[i].textContent = value in counts ? `${label} (${counts[value].toLocaleString()})` : label;
+  });
+  const idle = !importJobRunning();
+  $('retry-failed-btn').hidden = !(idle && counts.failed > 0);
+  $('remove-failed-btn').hidden = !(idle && counts.failed > 0);
+}
+
 function renderSources() {
   const list = $('sources-list');
   const toolbar = $('sources-toolbar');
   // The filter and Remove all only exist to make a long list usable, so
   // they stay out of the way of a short one.
-  toolbar.hidden = sources.length <= MAX_SOURCE_ROWS && !sourceFilter;
+  toolbar.hidden = sources.length <= MAX_SOURCE_ROWS && !sourceFilter && importRows.length === 0;
+  renderViewOptions();
   const needle = sourceFilter.toLowerCase();
-  const matches = needle
-    ? sources.filter((source) => sourceSearchText(source).includes(needle))
-    : sources;
+  const showSources = sourceView === 'all' || sourceView === 'added';
+  const matches = !showSources
+    ? []
+    : needle
+      ? sources.filter((source) => sourceSearchText(source).includes(needle))
+      : sources;
 
-  const pendingRows = importRows
+  const inView = SOURCE_VIEWS.find(([value]) => value === sourceView)[2];
+  const rowMatches = importRows
+    .map((row, index) => ({ row, index }))
+    .filter(({ row }) => inView(row) && (!needle || row.url.toLowerCase().includes(needle)));
+  const shownRows = rowMatches.slice(0, MAX_SOURCE_ROWS);
+  const pendingRows = shownRows
     .map(
-      (row, index) => `
+      ({ row, index }) => `
         <div class="source-entry">
           <div class="source-item">
             <div class="meta">
               <span class="title">${escapeHtml(row.url)}</span>
               <span class="kind-badge">${row.state === 'failed' ? `failed: ${escapeHtml(row.detail)}` : row.state}</span>
             </div>
+            ${row.state === 'failed' && !importJobRunning() ? `<button type="button" class="secondary retry-import" data-index="${index}">Retry</button>` : ''}
             ${row.state === 'failed' ? `<button type="button" class="secondary dismiss-import" data-index="${index}">Remove</button>` : ''}
           </div>
         </div>`,
@@ -1294,11 +1342,13 @@ function renderSources() {
 
   if (sources.length === 0 && importRows.length === 0) {
     list.innerHTML = '<p class="empty-hint">Nothing added yet.</p>';
-  } else if (matches.length === 0 && importRows.length === 0) {
-    list.innerHTML = `<p class="empty-hint">No source matches "${escapeHtml(sourceFilter)}".</p>`;
+  } else if (matches.length === 0 && rowMatches.length === 0) {
+    list.innerHTML = sourceFilter
+      ? `<p class="empty-hint">No source matches "${escapeHtml(sourceFilter)}".</p>`
+      : '<p class="empty-hint">None</p>';
   } else {
     const shown = matches.slice(0, MAX_SOURCE_ROWS);
-    const hidden = matches.length - shown.length;
+    const hidden = matches.length - shown.length + rowMatches.length - shownRows.length;
     list.innerHTML =
       pendingRows +
       shown
@@ -1318,13 +1368,23 @@ function renderSources() {
         </div>`,
         )
         .join('') +
-      (hidden > 0
-        ? `<p class="empty-hint">${hidden.toLocaleString()} more not shown — filter by name to reach them.</p>`
-        : '');
+      (hidden > 0 ? `<p class="empty-hint">${hidden.toLocaleString()} more</p>` : '');
   }
   $('sources-save').hidden = sources.length === 0;
   updateSourceSummary(sources);
   updateGuidance();
+}
+
+/// A download job reports every row's every change; drawing the list for
+/// each would keep the page too busy to take a click. One draw per tenth
+/// of a second covers them all.
+let renderPending = null;
+function renderSourcesSoon() {
+  if (renderPending) return;
+  renderPending = setTimeout(() => {
+    renderPending = null;
+    renderSources();
+  }, 100);
 }
 
 // One listener on the container instead of one per row: with hundreds of
@@ -1336,6 +1396,11 @@ $('sources-list').addEventListener('click', (event) => {
     const id = edit.dataset.id;
     if (!openSourceIds.delete(id)) openSourceIds.add(id);
     renderSources();
+    return;
+  }
+  const retry = event.target.closest('.retry-import');
+  if (retry) {
+    retryImportRows([importRows[Number(retry.dataset.index)]]);
     return;
   }
   const dismiss = event.target.closest('.dismiss-import');
@@ -1350,6 +1415,20 @@ $('sources-list').addEventListener('click', (event) => {
 
 $('sources-filter').addEventListener('input', (event) => {
   sourceFilter = event.target.value.trim();
+  renderSources();
+});
+
+$('sources-view').addEventListener('change', (event) => {
+  sourceView = event.target.value;
+  renderSources();
+});
+
+$('retry-failed-btn').addEventListener('click', () => {
+  retryImportRows(importRows.filter((row) => row.state === 'failed'));
+});
+
+$('remove-failed-btn').addEventListener('click', () => {
+  importRows = importRows.filter((row) => row.state !== 'failed');
   renderSources();
 });
 
@@ -1569,7 +1648,7 @@ async function addSources(entries) {
     // Drawn immediately, and nothing below is awaited: the next file
     // starts reading straight away. Saving and handing it to the model
     // both catch up on their own.
-    renderSources();
+    renderSourcesSoon();
     persistLater('saving a source', () => db.putSource(source));
     syncing.push(syncSource(source));
   }
@@ -1661,7 +1740,6 @@ $('meta-use').addEventListener('change', () =>
 /// Download jobs draw their rows into the sources list itself (see
 /// `importRows`). A document becomes a normal source row the moment it
 /// is added; a failure stays as a row until removed.
-let importJob = null;
 let importAdds = Promise.resolve();
 
 async function startImportJob(entries) {
@@ -1704,46 +1782,72 @@ async function startImportJob(entries) {
   importJob = job;
   const rows = entries.map((entry, index) => ({
     url: entry.url || `Entry ${index + 1}`,
+    entry,
     state: 'queued',
     detail: '',
   }));
-  importRows = rows;
+  const fresh = new Set(rows.map((row) => row.url));
+  importRows = importRows.filter((row) => !fresh.has(row.url)).concat(rows);
   $('import-jobs').hidden = false;
   renderSources();
-  await ingest.runDownloadJob(entries, {
-    parallel: options.parallel,
-    timeoutSeconds: options.timeoutSeconds,
-    maxLineChars: options.maxLineChars,
-    server,
-    signal: controller.signal,
-    onUpdate: (index, state, detail) => {
-      rows[index].state = state;
-      rows[index].detail = detail || '';
-      renderSources();
-    },
-    onDocument: (index, text) => {
-      const { url, meta } = entries[index];
-      const added = importAdds.then(async () => {
-        await addSources([
-          { title: meta.title || url, kind: 'import', sourceUrl: url, meta, read: () => text },
-        ]);
-        if (!sources.some((s) => s.sourceUrl === url)) throw new Error('not added');
-        importRows = importRows.filter((row) => row !== rows[index]);
-        renderSources();
-      });
-      importAdds = added.catch(() => {});
-      return added;
-    },
-  });
-  await importAdds;
-  for (const row of rows) {
-    if (row.state === 'queued') Object.assign(row, { state: 'failed', detail: 'cancelled' });
+  try {
+    await ingest.runDownloadJob(entries, {
+      parallel: options.parallel,
+      timeoutSeconds: options.timeoutSeconds,
+      maxLineChars: options.maxLineChars,
+      server,
+      signal: controller.signal,
+      onUpdate: (index, state, detail) => {
+        rows[index].state = state;
+        rows[index].detail = detail || '';
+        renderSourcesSoon();
+      },
+      onDocument: (index, text) => {
+        const { url, meta } = entries[index];
+        const added = importAdds.then(async () => {
+          if (controller.signal.aborted) throw new Error('cancelled');
+          await addSources([
+            { title: meta.title || url, kind: 'import', sourceUrl: url, meta, read: () => text },
+          ]);
+          if (!sources.some((s) => s.sourceUrl === url)) throw new Error('not added');
+          importRows = importRows.filter((row) => row !== rows[index]);
+          renderSourcesSoon();
+        });
+        importAdds = added.catch(() => {});
+        return added;
+      },
+    });
+    await importAdds;
+    for (const row of rows) {
+      if (row.state === 'queued') Object.assign(row, { state: 'failed', detail: 'cancelled' });
+    }
+    if (skipped) updateSourceSummary(sources, `${skipped} already in corpus`);
+    await refreshPlan();
+  } catch (error) {
+    showError(error);
+  } finally {
+    // Whatever went wrong, the job ends: a job left open refuses every
+    // later one.
+    for (const row of rows) {
+      if (row.state === 'queued' || RUNNING_STATES.includes(row.state)) {
+        Object.assign(row, { state: 'failed', detail: 'cancelled' });
+      }
+    }
+    job.done = true;
+    $('import-jobs').hidden = true;
+    clearTimeout(renderPending);
+    renderPending = null;
+    renderSources();
   }
-  job.done = true;
-  renderSources();
-  $('import-jobs').hidden = true;
-  if (skipped) updateSourceSummary(sources, `${skipped} already in corpus`);
-  await refreshPlan();
+}
+
+/// Runs the entries of failed rows again; they are listed by the job that
+/// takes them over.
+function retryImportRows(retried) {
+  const entries = retried.filter(Boolean).map((row) => row.entry);
+  if (!entries.length) return;
+  importRows = importRows.filter((row) => !retried.includes(row));
+  startImportJob(entries).catch(showError);
 }
 
 $('import-cancel-btn').addEventListener('click', () => {
@@ -3335,6 +3439,17 @@ $('remote-resume-btn').addEventListener('click', async () => {
   }
 });
 
+/// What the remote server says its device is, e.g. "NVIDIA GeForce RTX 4090 (CUDA, remote)".
+async function remoteDeviceLabel() {
+  try {
+    const { url, token } = await currentRemoteServerConfig();
+    const info = await new RemoteBackend({ baseUrl: url, token }).call('health');
+    return `${info.adapter} (${info.backend}${info.isSoftware ? ', software' : ''}, remote)`;
+  } catch (_) {
+    return 'the remote server';
+  }
+}
+
 $('remote-test-btn').addEventListener('click', async () => {
   $('remote-test-btn').disabled = true;
   $('remote-server-status').textContent = 'Testing…';
@@ -3560,6 +3675,8 @@ $('train-btn').addEventListener('click', async () => {
         return;
       }
       const remoteSettings = readTrainingSettings();
+      trainingDeviceLabel = await remoteDeviceLabel();
+      updateGuidance();
       const remoteStart = await startRemoteTraining(remoteSettings, {
         learnVocabulary: learnRemoteVocabulary,
         modelConfig: remoteModelConfig,
@@ -3587,6 +3704,8 @@ $('train-btn').addEventListener('click', async () => {
       showError(error);
       return;
     }
+    trainingDeviceLabel = gpuReport && gpuReport.adapter ? String(gpuReport.adapter) : '';
+    updateGuidance();
     activeTrainingCall = call('train', readTrainingSettings(), [], 0);
     const result = await activeTrainingCall;
 

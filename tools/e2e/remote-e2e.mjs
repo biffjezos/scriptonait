@@ -107,7 +107,7 @@ try {
   check('a request without the token is refused', noToken.status === 401, `HTTP ${noToken.status}`);
 
   // --- downloading through the server ----------------------------------------
-  const privateTarget = await api('POST', '/fetch', { url: 'http://127.0.0.1/', keep: false });
+  const privateTarget = await api('POST', '/fetch', { url: 'http://127.0.0.1/', keep: false, timeout_seconds: 0 });
   check('the fetch proxy refuses a private address', privateTarget.status === 400, privateTarget.json && privateTarget.json.error);
 
   const bookUrl = 'https://raw.githubusercontent.com/GITenberg/The-Turn-of-the-Screw_209/master/209.txt';

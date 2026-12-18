@@ -174,7 +174,7 @@ export class RemoteBackend extends Backend {
         body: JSON.stringify(body),
       });
     } catch (error) {
-      throw new Error(`could not reach the remote server: ${(error && error.message) || error}`);
+      throw new Error(`could not reach the remote server (POST ${path.replace(/\/session\/[^/]+/, '/session/…')}): ${(error && error.message) || error}`);
     }
     return this.readJsonResponse(res);
   }
@@ -354,6 +354,9 @@ export class RemoteBackend extends Backend {
     // The session is made from the checkpoint alone; the corpus follows
     // in pieces, since a real one is far larger than one request may be.
     if (config) this.remoteModelConfig = config;
+    if (!(resumeRemoteOnly && this.remoteOnly && this.sessionId)) {
+      this.emit('remote-phase', { text: 'Creating the model on the server…' });
+    }
     const created = resumeRemoteOnly && this.remoteOnly && this.sessionId
       ? { sessionId: this.sessionId, have: [] }
       : await this.postJson('/session', {
@@ -378,14 +381,17 @@ export class RemoteBackend extends Backend {
       const pieces = splitSources(missing, SOURCE_UPLOAD_CHARS);
       if (!pieces.length) this.emit('remote-phase', { text: 'The corpus is already on the server' });
       for (let i = 0; i < pieces.length; i++) {
-        this.emit('remote-phase', { text: `Uploading the corpus — batch ${i + 1} of ${pieces.length}…` });
+        const stored = pieces[i].filter((s) => s.library).length;
+        this.emit('remote-phase', {
+          text: `Corpus batch ${i + 1} of ${pieces.length}: ${pieces[i].length - stored} uploaded, ${stored} from the server's documents`,
+        });
         const reply = await this.postJson(`/session/${this.sessionId}/sources`, { sources: pieces[i].map(wire) });
         // A document the server built from its own copy must come out the
         // same length as the page's text; if not, the page sends the text.
         const built = new Map(((reply && reply.built) || []).map((b) => [b.id, b.chars]));
         const wrong = pieces[i].filter((s) => s.library && built.get(s.id) !== s.expectedChars);
         if (wrong.length) {
-          console.info(`[scriptonait] ${wrong.length} documents differ from the server's copy; uploading them`);
+          this.emit('remote-phase', { text: `${wrong.length} documents differ from the server's copy — uploading them` });
           for (const group of splitSources(wrong.map((s) => ({ ...s, library: undefined, text: s.fullText })), SOURCE_UPLOAD_CHARS)) {
             await this.postJson(`/session/${this.sessionId}/sources`, { sources: group.map(wire) });
           }
