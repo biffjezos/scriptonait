@@ -445,7 +445,7 @@ export async function getBenchmarkConfig() {
   return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(BENCHMARK_CONFIG));
 }
 
-/// { mode: 'auto'|'manual', plannedSteps, effort, batchSize, learningRate,
+/// { plannedSteps, effort, batchSize, learningRate,
 ///   sampleToggle, sampleEvery, boundarySampleRate, metricsEvery,
 ///   showTrainingWindow, schedulerMode: 'auto'|'manual',
 ///   warmupStrategy: 'plan'|'variance', stablePhase: 'flat'|'reactive-cuts',

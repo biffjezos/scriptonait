@@ -257,7 +257,7 @@ const HELP_MODEL_SHARING = `${DOCS}/model.md#layer-sharing`;
 const HELP_GEN_SAMPLING = `${DOCS}/generation.md#sampling-settings-settings-tab-inference`;
 const HELP_GEN_LENGTH = `${DOCS}/generation.md#length-control`;
 const HELP_TRAIN_OPTIMIZER = `${DOCS}/training.md#optimizer`;
-const HELP_TRAIN_MODE = `${DOCS}/training.md#training-mode-settings-tab`;
+const HELP_TRAIN_MODE = `${DOCS}/training.md#training-settings-settings-tab`;
 const HELP_TRAIN_BENCH = `${DOCS}/training.md#machine-benchmark-settings-tab`;
 const HELP_TRAIN_PLAN = `${DOCS}/training.md#training-plan-settings-tab-live-during-a-run`;
 const HELP_TRAIN_REMOTE = `${DOCS}/training.md#remote-training-settings-tab-training-location`;
@@ -281,7 +281,7 @@ const SETTING_HELP = {
 
   // Manual Settings (Training) — docs/training.md
   'train-effort': { url: HELP_TRAIN_MODE, text: 'Fraction of wall-clock time a step may occupy the GPU before yielding it back.' },
-  'train-batch': { url: HELP_TRAIN_MODE, text: 'Sequences per training step; 0 defers to the machine benchmark.' },
+  'train-batch': { url: HELP_TRAIN_MODE, text: 'Sequences per training step; blank is Auto, which uses the machine benchmark.' },
   'train-lr': { url: HELP_TRAIN_OPTIMIZER, text: "Overrides the scheduler's peak rate entirely. AdamW: Loshchilov & Hutter, 2019 (arXiv:1711.05101)." },
 
   // Scheduler — docs/scheduler.md
@@ -1032,7 +1032,6 @@ onStream('generate-progress', ({ words, tokens, elapsedSeconds, tokensPerSecond 
     `${words} words · ${tokens} tokens · ${tokensPerSecond.toFixed(0)} tokens/s · ${formatDuration(elapsedSeconds)}`;
   setTitleProgress('Writing', 0);
 });
-
 
 /// generate-piece/generate-progress only start arriving once the model
 /// has produced a first token — whatever it takes to
