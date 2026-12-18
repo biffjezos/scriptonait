@@ -393,7 +393,7 @@ export async function getRemoteServerConfig() {
   return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(REMOTE_SERVER_CONFIG));
 }
 
-/// { temperature, topK, topP, minP, repetitionPenalty, seed, lengthMode,
+/// { temperature, topK, topP, minP, repetitionPenalty, seed,
 /// maxTokens } — every field the Settings tab's Inference panel owns
 /// beyond the two device selects (which already have their own
 /// devicePreference record). Both Generate and a training run's own

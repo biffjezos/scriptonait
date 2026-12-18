@@ -319,8 +319,7 @@ const SETTING_HELP = {
   'opt-repetition': { url: HELP_GEN_SAMPLING, text: 'Pushes down the logits of recently-seen tokens. Keskar et al., CTRL, 2019 (arXiv:1909.05858).' },
   'opt-seed': { url: HELP_GEN_SAMPLING, text: 'RNG seed for sampling.' },
   'opt-core-loops': { url: HELP_MODEL_SHARING, text: 'Decoding depth when Layer sharing is Recurrent core — no retraining needed. Geiping et al., 2025 (arXiv:2502.05171).' },
-  'opt-length-mode': { url: HELP_GEN_LENGTH, text: 'Continuous runs to the parsed/estimated target; Limit sets a hard token ceiling.' },
-  'opt-max-tokens': { url: HELP_GEN_LENGTH, text: 'Hard token ceiling used when Length is set to Limit to.' },
+  'opt-max-tokens': { url: HELP_GEN_LENGTH, text: 'Token ceiling for generation and samples; blank or 0 is continuous.' },
 
   // Machine Benchmark — docs/training.md
   'benchmark-enabled': { url: HELP_TRAIN_BENCH, text: "Re-measures this machine's GPU throughput automatically before training." },
@@ -1032,14 +1031,6 @@ onStream('generate-progress', ({ words, tokens, elapsedSeconds, tokensPerSecond 
   setTitleProgress('Writing', 0);
 });
 
-/// Continuous runs to the default budget.
-/// Limit hands the field's value straight through as a hard token
-/// ceiling, overriding that regardless of what the prompt says.
-function applyLengthMode() {
-  $('opt-max-tokens').disabled = $('opt-length-mode').value !== 'limit';
-}
-$('opt-length-mode').addEventListener('change', applyLengthMode);
-applyLengthMode();
 
 /// generate-piece/generate-progress only start arriving once the model
 /// has produced a first token — whatever it takes to
@@ -1091,7 +1082,7 @@ $('generate-btn').addEventListener('click', async () => {
       minP: Number($('opt-min-p').value),
       repetitionPenalty: Number($('opt-repetition').value),
       seed: Number($('opt-seed').value) || Math.floor(Math.random() * 1e9),
-      maxTokens: $('opt-length-mode').value === 'limit' ? Number($('opt-max-tokens').value) : 0,
+      maxTokens: Number($('opt-max-tokens').value) || 0,
       coreLoops: Number($('opt-core-loops').value) || 0,
     // A bounded deadline instead of none: the GPU readback generate does
     // before its first token (sync_from_gpu_inner) has no cancellation
@@ -3030,7 +3021,7 @@ for (const id of [
 
 /// Every field the Settings tab's Inference panel owns beyond the two
 /// device selects (inference-device/training-device already have their
-/// own persistence): sampling, seed, and the length-mode/max-tokens pair.
+/// own persistence): sampling, seed, and max tokens.
 async function persistInferenceOptions() {
   await db.putInferenceOptions({
     temperature: Number($('opt-temperature').value),
@@ -3039,13 +3030,12 @@ async function persistInferenceOptions() {
     minP: Number($('opt-min-p').value),
     repetitionPenalty: Number($('opt-repetition').value),
     seed: Number($('opt-seed').value) || 0,
-    lengthMode: $('opt-length-mode').value,
     maxTokens: Number($('opt-max-tokens').value) || 0,
   });
 }
 for (const id of [
   'opt-temperature', 'opt-top-k', 'opt-top-p', 'opt-min-p', 'opt-repetition', 'opt-seed',
-  'opt-length-mode', 'opt-max-tokens',
+  'opt-max-tokens',
 ]) {
   $(id).addEventListener('change', () =>
     withNotice('Saving setting', 'Setting saved', persistInferenceOptions));
@@ -3105,7 +3095,7 @@ function readTrainingSettings() {
     // that field's own placeholder example rather than a second,
     // separately hardcoded one.
     samplePrompt: $('prompt-input').value.trim() || $('prompt-input').placeholder,
-    sampleMaxTokens: $('opt-length-mode').value === 'limit' ? Number($('opt-max-tokens').value) : 0,
+    sampleMaxTokens: Number($('opt-max-tokens').value) || 0,
     sampling: {
       temperature: Number($('opt-temperature').value),
       topK: Number($('opt-top-k').value),
@@ -3132,7 +3122,7 @@ for (const id of [
   'instruction-share-start', 'instruction-share-end', 'source-balance',
   'sample-toggle', 'sample-every', 'metrics-every', 'autosave-frequency', 'remote-idle-timeout', 'prompt-input',
   'scheduler-mode', 'warmup-strategy', 'stable-phase', 'cooldown-shape', 'decay-start', 'plan-length',
-  'opt-temperature', 'opt-top-k', 'opt-top-p', 'opt-min-p', 'opt-repetition', 'opt-length-mode',
+  'opt-temperature', 'opt-top-k', 'opt-top-p', 'opt-min-p', 'opt-repetition',
   'opt-max-tokens',
 ]) {
   $(id).addEventListener('change', pushLiveTrainingSettings);
@@ -5070,9 +5060,7 @@ async function applyLoadedSettings() {
         $('opt-repetition').value = String(inferenceOptions.repetitionPenalty);
       }
       if (inferenceOptions.seed > 0) $('opt-seed').value = String(inferenceOptions.seed);
-      if (inferenceOptions.lengthMode) $('opt-length-mode').value = inferenceOptions.lengthMode;
       if (inferenceOptions.maxTokens > 0) $('opt-max-tokens').value = String(inferenceOptions.maxTokens);
-      applyLengthMode();
     }
   } catch (error) {
     console.warn('[scriptonait] could not read inference options', error);
