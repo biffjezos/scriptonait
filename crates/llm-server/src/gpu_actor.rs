@@ -690,6 +690,8 @@ enum Command {
         session_id: SessionId,
         /// 0 asks for the size computed from the model's shape and the corpus.
         vocab_size: usize,
+        /// Told how far the learning has got, for the status poll.
+        job: Arc<crate::vocabulary::VocabularyJob>,
         reply: oneshot::Sender<Result<(usize, f64), String>>,
     },
     Benchmark {
@@ -814,8 +816,13 @@ impl GpuActorHandle {
 
     /// Learn a vocabulary from the session's corpus and rebuild its (untrained)
     /// model around it. Returns the vocabulary size and parameter count.
-    pub async fn learn_vocabulary(&self, session_id: SessionId, vocab_size: usize) -> Result<(usize, f64), String> {
-        self.call(|reply| Command::LearnVocabulary { session_id, vocab_size, reply }).await?
+    pub async fn learn_vocabulary(
+        &self,
+        session_id: SessionId,
+        vocab_size: usize,
+        job: Arc<crate::vocabulary::VocabularyJob>,
+    ) -> Result<(usize, f64), String> {
+        self.call(|reply| Command::LearnVocabulary { session_id, vocab_size, job, reply }).await?
     }
 
     pub async fn benchmark(&self, session_id: SessionId, ceiling_ms: f64) -> Result<BenchmarkResult, String> {
@@ -1088,7 +1095,7 @@ fn handle(
             let _ = reply.send(Ok(count));
         }
 
-        Command::LearnVocabulary { session_id, vocab_size, reply } => {
+        Command::LearnVocabulary { session_id, vocab_size, job, reply } => {
             let session = match loaded_session(sessions, &session_id, persist) {
                 Ok(session) => session,
                 Err(err) => {
@@ -1107,7 +1114,7 @@ fn handle(
             } else {
                 session.config.auto_vocab_size(session.corpus.cleaned_chars())
             };
-            let Some(size) = session.corpus.learn_vocabulary_exact(target) else {
+            let Some(size) = session.corpus.learn_vocabulary_with_progress(target, &mut |p| job.report(p)) else {
                 let _ = reply.send(Err("there is no text to learn a vocabulary from".to_string()));
                 return;
             };

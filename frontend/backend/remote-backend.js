@@ -26,6 +26,15 @@ const SOURCE_UPLOAD_CHARS = 8_000_000;
 /// The server sends a keep-alive every 15 s; a stream silent for three of
 /// those is dropped and reopened.
 const STREAM_SILENCE_MS = 45_000;
+const VOCABULARY_POLL_MS = 1000;
+const VOCABULARY_POLL_FAILURES = 30;
+
+function vocabularyPhaseText({ phase, done, total, elapsed_seconds: elapsed }) {
+  const seconds = Math.round(elapsed);
+  const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const what = phase === 'counting' ? 'Counting words: document' : 'Learning the vocabulary: token';
+  return `${what} ${done.toLocaleString()} of ${total.toLocaleString()} · ${time}`;
+}
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
 
@@ -245,6 +254,35 @@ export class RemoteBackend extends Backend {
     });
   }
 
+  /// Starts the server's vocabulary job and follows it to the end. The job
+  /// runs for as long as the corpus needs; each request here is short, so a
+  /// tunnel that cuts long requests cannot cut it.
+  async learnVocabulary(vocabSize) {
+    const sessionId = this.sessionId;
+    const path = `/session/${sessionId}/vocabulary`;
+    this.emit('remote-phase', { text: 'Learning the vocabulary on the server…' });
+    await this.postJson(path, { vocab_size: vocabSize });
+    let failures = 0;
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, VOCABULARY_POLL_MS));
+      if (this.closed || this.sessionId !== sessionId) throw new Error('vocabulary learning was left');
+      let status;
+      try {
+        const res = await fetch(`${this.baseUrl}${path}`, { headers: this.authHeaders() });
+        status = await this.readJsonResponse(res);
+        failures = 0;
+      } catch (error) {
+        if (++failures >= VOCABULARY_POLL_FAILURES) {
+          throw new Error(`could not read the vocabulary status (GET /session/…/vocabulary): ${(error && error.message) || error}`);
+        }
+        continue;
+      }
+      if (status.state === 'done') return status;
+      if (status.state === 'failed') throw new Error(status.error);
+      this.emit('remote-phase', { text: vocabularyPhaseText(status) });
+    }
+  }
+
   async listSessions() {
     this.ensureConfigured();
     let res;
@@ -401,8 +439,7 @@ export class RemoteBackend extends Backend {
       // real one from the corpus it was just sent, rebuilds the model, and
       // sends it back so this page's copy has the same vocabulary.
       if (learnVocabulary) {
-        this.emit('remote-phase', { text: 'Learning the vocabulary on the server…' });
-        const learned = await this.postJson(`/session/${this.sessionId}/vocabulary`, { vocab_size: vocabSize });
+        const learned = await this.learnVocabulary(vocabSize);
         console.info('[scriptonait] vocabulary learned on the server', learned);
         created.vocab_size = learned.vocab_size;
         created.params = learned.params;
