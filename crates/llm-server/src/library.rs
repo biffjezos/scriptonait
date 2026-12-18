@@ -26,7 +26,7 @@ pub struct FetchRequest {
     pub url: String,
     #[serde(default)]
     pub keep: bool,
-    /// The page's download timeout; 0 is no timeout.
+    /// The page's download timeout in seconds; see `effective_timeout`.
     pub timeout_seconds: u64,
 }
 
@@ -189,16 +189,13 @@ type Failure = (StatusCode, String);
 
 /// Download `address`, refusing private targets at every redirect hop.
 /// Returns the bytes and the content type the site declared. `timeout_seconds`
-/// bounds the whole download; 0 sets no bound.
+/// is the page's choice, bounded by `effective_timeout`.
 async fn download(address: &str, timeout_seconds: u64) -> Result<(Vec<u8>, String), Failure> {
     let url =
         reqwest::Url::parse(address).map_err(|e| (StatusCode::BAD_REQUEST, format!("not a valid address: {e}")))?;
     check_target(&url).await.map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    let mut builder = reqwest::Client::builder();
-    if timeout_seconds > 0 {
-        builder = builder.timeout(std::time::Duration::from_secs(timeout_seconds));
-    }
-    let client = builder
+    let client = reqwest::Client::builder()
+        .timeout(effective_timeout(timeout_seconds))
         // A redirect could point at a private address, so each hop is checked.
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("scriptonait-server")
@@ -241,10 +238,24 @@ async fn download(address: &str, timeout_seconds: u64) -> Result<(Vec<u8>, Strin
     Ok((bytes, content_type))
 }
 
+/// The longest a download may take, whatever the page asks for.
+const MAX_DOWNLOAD_SECONDS: u64 = 600;
+
+/// The page's timeout, never longer than `MAX_DOWNLOAD_SECONDS`. The page
+/// uses 0 for "no timeout"; the server reads that as its maximum.
+fn effective_timeout(requested: u64) -> std::time::Duration {
+    let seconds = if requested == 0 || requested > MAX_DOWNLOAD_SECONDS { MAX_DOWNLOAD_SECONDS } else { requested };
+    std::time::Duration::from_secs(seconds)
+}
+
+/// The text of a timed-out answer. The page lists a row with this detail
+/// as timed out (`TIMED_OUT` in frontend/ingest.js): keep the two equal.
+const TIMED_OUT: &str = "timed out";
+
 /// A timeout is told apart from any other failure, so the page can list it as one.
 fn download_error(error: reqwest::Error) -> Failure {
     if error.is_timeout() {
-        (StatusCode::GATEWAY_TIMEOUT, "timed out".to_string())
+        (StatusCode::GATEWAY_TIMEOUT, TIMED_OUT.to_string())
     } else {
         (StatusCode::BAD_GATEWAY, format!("download failed: {error}"))
     }
@@ -287,7 +298,7 @@ pub struct ImportRequest {
     pub url: String,
     #[serde(default)]
     pub max_line_chars: usize,
-    /// The page's download timeout; 0 is no timeout.
+    /// The page's download timeout in seconds; see `effective_timeout`.
     pub timeout_seconds: u64,
 }
 
@@ -378,6 +389,16 @@ pub async fn delete_document(State(state): State<AppState>, UrlPath(id): UrlPath
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_download_never_gets_more_than_the_servers_maximum() {
+        let seconds = |requested| effective_timeout(requested).as_secs();
+        assert_eq!(seconds(0), MAX_DOWNLOAD_SECONDS);
+        assert_eq!(seconds(1), 1);
+        assert_eq!(seconds(MAX_DOWNLOAD_SECONDS), MAX_DOWNLOAD_SECONDS);
+        assert_eq!(seconds(MAX_DOWNLOAD_SECONDS + 1), MAX_DOWNLOAD_SECONDS);
+        assert_eq!(seconds(u64::MAX), MAX_DOWNLOAD_SECONDS);
+    }
 
     #[test]
     fn private_addresses_are_refused() {

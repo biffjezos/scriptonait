@@ -435,6 +435,11 @@ async function failureReason(response) {
   return `HTTP ${response.status}`;
 }
 
+/// The detail of a download that ran out of time, from the server's own
+/// answer or the page's timer. The server's `TIMED_OUT` in library.rs is
+/// the same text: keep the two equal.
+export const TIMED_OUT = 'timed out';
+
 /// Runs the entries (`{ url, meta }`) through fetch with at most `parallel` in flight.
 /// `onUpdate(index, state, detail)` reports each URL's progress
 /// ('downloading' | 'on the server' | 'processing' | 'failed') and `onDocument(index,
@@ -475,7 +480,7 @@ export async function runDownloadJob(entries, { parallel, timeoutSeconds, maxLin
       } catch (error) {
         let reason = error && error.message ? error.message : String(error);
         if (signal.aborted) reason = 'cancelled';
-        else if (error && error.name === 'AbortError') reason = 'timed out';
+        else if (error && error.name === 'AbortError') reason = TIMED_OUT;
         else if (error instanceof TypeError) reason = 'blocked or unreachable';
         onUpdate(index, 'failed', reason);
       } finally {

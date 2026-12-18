@@ -1279,7 +1279,7 @@ const SOURCE_VIEWS = [
   ['queued', 'Queued', (row) => row.state === 'queued'],
   ['running', 'Running', (row) => RUNNING_STATES.includes(row.state)],
   ['failed', 'Failed', (row) => row.state === 'failed'],
-  ['timed out', 'Timed out', (row) => row.state === 'failed' && row.detail === 'timed out'],
+  ['timed out', 'Timed out', (row) => row.state === 'failed' && row.detail === ingest.TIMED_OUT],
 ];
 
 function importJobRunning() {
@@ -1288,13 +1288,10 @@ function importJobRunning() {
 
 function renderViewOptions() {
   const select = $('sources-view');
-  const counts = {
-    added: sources.length,
-    queued: importRows.filter((row) => row.state === 'queued').length,
-    running: importRows.filter((row) => RUNNING_STATES.includes(row.state)).length,
-    failed: importRows.filter((row) => row.state === 'failed').length,
-    'timed out': importRows.filter((row) => row.state === 'failed' && row.detail === 'timed out').length,
-  };
+  const counts = { added: sources.length };
+  for (const [value, , matches] of SOURCE_VIEWS) {
+    if (value !== 'all' && value !== 'added') counts[value] = importRows.filter(matches).length;
+  }
   if (!select.options.length) {
     for (const [value] of SOURCE_VIEWS) select.add(new Option('', value));
     select.value = sourceView;
