@@ -271,7 +271,7 @@ const SETTING_HELP = {
   'cfg-context': { url: HELP_MODEL_ARCH, text: "Max sequence length — also RoPE's trained position range. Su et al., RoFormer, 2021 (arXiv:2104.09864)." },
   'cfg-window': { url: HELP_MODEL_ARCH, text: 'Sliding-window attention size, ≤ Context. Jiang et al., Mistral 7B, 2023 (arXiv:2310.06825).' },
 
-  // Manual Settings (Training) — docs/training.md
+  // Training Settings — docs/training.md
   'train-effort': { url: HELP_TRAIN_MODE, text: 'Fraction of wall-clock time a step may occupy the GPU before yielding it back.' },
   'train-batch': { url: HELP_TRAIN_MODE, text: 'Sequences per training step; blank is Auto, which uses the machine benchmark.' },
   'train-lr': { url: HELP_TRAIN_OPTIMIZER, text: "Overrides the scheduler's peak rate entirely. AdamW: Loshchilov & Hutter, 2019 (arXiv:1711.05101)." },

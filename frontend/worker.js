@@ -495,7 +495,7 @@ async function trainingSample(prompt, maxTokens, sampling) {
 /// work".
 const TOKENS_PER_PARAM = 20;
 
-/// The Settings tab's Training Mode "Auto" peak learning rate, before
+/// The "Auto" peak learning rate (the Learning rate field left blank), before
 /// this model has seen its own compute-optimal token budget
 /// (`TOKENS_PER_PARAM * params`, the same "wanted" figure `planActions`
 /// already advises against) — large enough to actually learn a language
@@ -1291,7 +1291,7 @@ function applyLiveSettings({
   // the model (whether it was ever reloaded from storage, which is what
   // `pretrained` used to mean here and got permanently wrong for any
   // model that had survived one page reload). `peakLearningRate` is
-  // still what Manual mode's typed rate arrives as.
+  // still the typed rate when one was typed.
   let effectiveLr = peakLearningRate;
   if (live.autoLearningRate && llm) {
     const plan = JSON.parse(llm.training_plan());
