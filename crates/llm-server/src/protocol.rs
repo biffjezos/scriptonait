@@ -85,6 +85,72 @@ pub struct CreateSessionRequest {
     pub keep_ids: Vec<String>,
 }
 
+/// The most tokens one generation may produce. The same ceiling the length
+/// guard puts on a generation that asks for no length (`max_tokens` 0), so 0
+/// and the cap never disagree: a generation, and the text its job holds, is
+/// never longer than this.
+pub const MAX_GENERATION_TOKENS: usize = 8192;
+/// The longest prompt, and the longest extra context, in characters.
+pub const MAX_PROMPT_CHARS: usize = 20_000;
+const MAX_TEMPERATURE: f32 = 10.0;
+const MAX_REPETITION_PENALTY: f32 = 10.0;
+const MAX_TOP_K: usize = 100_000;
+
+/// A generation from a session's model: the sampling settings the page's
+/// Inference panel holds, and the prompt.
+#[derive(Deserialize)]
+pub struct GenerateRequest {
+    pub prompt: String,
+    #[serde(default)]
+    pub extra_context: String,
+    pub temperature: f32,
+    pub top_k: usize,
+    pub top_p: f32,
+    #[serde(default)]
+    pub min_p: f32,
+    pub repetition_penalty: f32,
+    pub seed: u64,
+    /// 0 leaves the length to the prompt.
+    #[serde(default)]
+    pub max_tokens: usize,
+    /// 0 is the model's own maximum.
+    #[serde(default)]
+    pub core_loops: usize,
+}
+
+impl GenerateRequest {
+    /// Refuses, with the reason, what the sampler or the budget cannot take.
+    /// The one check, made before a job starts. `core_loops` needs none: the
+    /// model clamps it to the range its shape was sized for.
+    pub fn validate(&self) -> Result<(), String> {
+        for (name, text) in [("prompt", &self.prompt), ("extra_context", &self.extra_context)] {
+            if text.chars().count() > MAX_PROMPT_CHARS {
+                return Err(format!("{name} is longer than {MAX_PROMPT_CHARS} characters"));
+            }
+        }
+        if self.max_tokens > MAX_GENERATION_TOKENS {
+            return Err(format!("max_tokens is above {MAX_GENERATION_TOKENS}"));
+        }
+        let in_range = |value: f32, low: f32, high: f32| value.is_finite() && value >= low && value <= high;
+        if !in_range(self.temperature, 0.0, MAX_TEMPERATURE) {
+            return Err(format!("temperature must be between 0 and {MAX_TEMPERATURE}"));
+        }
+        if self.top_k > MAX_TOP_K {
+            return Err(format!("top_k is above {MAX_TOP_K}"));
+        }
+        if !(in_range(self.top_p, 0.0, 1.0) && self.top_p > 0.0) {
+            return Err("top_p must be above 0 and at most 1".to_string());
+        }
+        if !(in_range(self.min_p, 0.0, 1.0) && self.min_p < 1.0) {
+            return Err("min_p must be at least 0 and below 1".to_string());
+        }
+        if !(in_range(self.repetition_penalty, 0.0, MAX_REPETITION_PENALTY) && self.repetition_penalty > 0.0) {
+            return Err(format!("repetition_penalty must be above 0 and at most {MAX_REPETITION_PENALTY}"));
+        }
+        Ok(())
+    }
+}
+
 /// More sources for a session that already exists: a corpus too big for
 /// one request goes up in pieces, each of these, before training starts.
 #[derive(Deserialize)]
@@ -270,4 +336,67 @@ pub struct HealthResponse {
 #[derive(Serialize)]
 pub struct ErrorResponse {
     pub error: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> GenerateRequest {
+        GenerateRequest {
+            prompt: "a story".to_string(),
+            extra_context: String::new(),
+            temperature: 0.9,
+            top_k: 40,
+            top_p: 0.95,
+            min_p: 0.05,
+            repetition_penalty: 1.1,
+            seed: 1,
+            max_tokens: 0,
+            core_loops: 0,
+        }
+    }
+
+    fn refused(change: impl FnOnce(&mut GenerateRequest)) -> String {
+        let mut req = request();
+        change(&mut req);
+        req.validate().expect_err("the request is outside the limits")
+    }
+
+    #[test]
+    fn a_request_inside_the_limits_is_accepted() {
+        assert!(request().validate().is_ok());
+    }
+
+    #[test]
+    fn a_request_at_exactly_the_limits_is_accepted() {
+        let mut req = request();
+        req.max_tokens = MAX_GENERATION_TOKENS;
+        req.prompt = "x".repeat(MAX_PROMPT_CHARS);
+        req.extra_context = "y".repeat(MAX_PROMPT_CHARS);
+        req.temperature = MAX_TEMPERATURE;
+        req.top_k = MAX_TOP_K;
+        req.top_p = 1.0;
+        req.min_p = 0.0;
+        req.repetition_penalty = MAX_REPETITION_PENALTY;
+        assert!(req.validate().is_ok());
+    }
+
+    #[test]
+    fn each_request_outside_the_limits_is_refused_with_its_reason() {
+        assert!(refused(|r| r.max_tokens = MAX_GENERATION_TOKENS + 1).contains("max_tokens"));
+        assert!(refused(|r| r.max_tokens = 4_000_000_000).contains("max_tokens"));
+        assert!(refused(|r| r.prompt = "x".repeat(MAX_PROMPT_CHARS + 1)).contains("prompt"));
+        assert!(refused(|r| r.extra_context = "x".repeat(MAX_PROMPT_CHARS + 1)).contains("extra_context"));
+        assert!(refused(|r| r.temperature = -0.1).contains("temperature"));
+        assert!(refused(|r| r.temperature = f32::NAN).contains("temperature"));
+        assert!(refused(|r| r.temperature = MAX_TEMPERATURE + 0.1).contains("temperature"));
+        assert!(refused(|r| r.top_k = MAX_TOP_K + 1).contains("top_k"));
+        assert!(refused(|r| r.top_p = 0.0).contains("top_p"));
+        assert!(refused(|r| r.top_p = 1.1).contains("top_p"));
+        assert!(refused(|r| r.min_p = -0.1).contains("min_p"));
+        assert!(refused(|r| r.min_p = 1.0).contains("min_p"));
+        assert!(refused(|r| r.repetition_penalty = 0.0).contains("repetition_penalty"));
+        assert!(refused(|r| r.repetition_penalty = f32::INFINITY).contains("repetition_penalty"));
+    }
 }

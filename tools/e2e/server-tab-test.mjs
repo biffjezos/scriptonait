@@ -11,7 +11,10 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { MAX_DRAWS, MAX_EXCERPT_CHARS, cleanDraws, cleanLibrary, cleanRuns } from '../../frontend/backend/remote-backend.js';
+import {
+  MAX_DRAWS, MAX_EXCERPT_CHARS, MAX_GENERATED_CHARS, RemoteBackend, cleanDraws, cleanGenerationResult,
+  cleanGenerationStatus, cleanLibrary, cleanRuns,
+} from '../../frontend/backend/remote-backend.js';
 
 let failures = 0;
 const check = (name, ok, detail = '') => {
@@ -99,5 +102,31 @@ if (siteDir) {
   await browser.close();
   web.close();
 }
+
+// --- a generation's status and result ---------------------------------------
+const status = { text: 'once', done: 1, total: 2, elapsed_seconds: 0.5 };
+const result = { text: 'once upon', word_count: 2, tokens_generated: 3, stop_reason: 'length', elapsed_seconds: 1, tokens_per_second: 3 };
+const lacks = (clean, answer, field) => {
+  try { clean(answer); } catch (error) { return error.message.includes(`lacks ${field}`); }
+  return false;
+};
+check('a complete generation status is read', cleanGenerationStatus(status).words === 1 && cleanGenerationStatus(status).tokens === 2);
+check('a status without text is an error naming text', lacks(cleanGenerationStatus, { ...status, text: undefined }, 'text'));
+check('a status without done is an error naming done', lacks(cleanGenerationStatus, { ...status, done: undefined }, 'done'));
+check('a status with a non-number total is an error naming total', lacks(cleanGenerationStatus, { ...status, total: '2' }, 'total'));
+check('a status with a negative elapsed time is an error', lacks(cleanGenerationStatus, { ...status, elapsed_seconds: -1 }, 'elapsed_seconds'));
+check('no status at all is an error', lacks(cleanGenerationStatus, null, 'text'));
+check('status text is cut at the cap', cleanGenerationStatus({ ...status, text: 'x'.repeat(MAX_GENERATED_CHARS + 5) }).text.length === MAX_GENERATED_CHARS);
+check('a complete generation result is read in the worker\'s shape', cleanGenerationResult(result).wordCount === 2 && cleanGenerationResult(result).stopReason === 'length');
+check('a result with an unknown stop reason is an error', lacks(cleanGenerationResult, { ...result, stop_reason: 'busy' }, 'stop_reason'));
+check('a result without tokens_per_second is an error', lacks(cleanGenerationResult, { ...result, tokens_per_second: undefined }, 'tokens_per_second'));
+check('result text is cut at the cap', cleanGenerationResult({ ...result, text: 'x'.repeat(MAX_GENERATED_CHARS + 5) }).text.length === MAX_GENERATED_CHARS);
+
+// --- Stop names its target ----------------------------------------------------
+const remote = new RemoteBackend({ baseUrl: 'http://127.0.0.1:1', token: '' });
+const stopError = async (payload) => { try { await remote.call('stop', payload); } catch (error) { return error.message; } return ''; };
+check('stop without a target is refused', (await stopError({})) === 'stop needs a target: train or generate');
+check('stop with an unknown target is refused', (await stopError({ target: 'everything' })) === 'stop needs a target: train or generate');
+check('stop of a generation with none running stops nothing', (await remote.call('stop', { target: 'generate' })).stopping === false);
 
 process.exit(failures ? 1 : 0);

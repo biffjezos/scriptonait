@@ -126,6 +126,48 @@ export function cleanRuns(list) {
     }));
 }
 
+/// The most a generation may produce (the server refuses a request above
+/// `MAX_GENERATION_TOKENS` = 8192 tokens), and the longest text that can be:
+/// a token is never longer than `MAX_TOKEN_CHARS` characters.
+export const MAX_GENERATION_TOKENS = 8192;
+export const MAX_TOKEN_CHARS = 32;
+export const MAX_GENERATED_CHARS = MAX_GENERATION_TOKENS * MAX_TOKEN_CHARS;
+export const STOP_REASONS = ['end-of-text', 'length', 'stopped'];
+
+/// A required field of a server's answer: present and of the right type, or an
+/// error that names it. Nothing is filled in for a field that is missing.
+function required(what, answer, field, kind) {
+  const value = answer ? answer[field] : undefined;
+  const ok = kind === 'string' ? typeof value === 'string'
+    : kind === 'count' ? Number.isFinite(value) && value >= 0
+      : kind === 'reason' ? STOP_REASONS.includes(value) : false;
+  if (!ok) throw new Error(`the server's generation ${what} lacks ${field}`);
+  return value;
+}
+
+/// A generation job's status as the page uses it: the text so far (cut at
+/// `MAX_GENERATED_CHARS`), words, tokens and seconds, all required.
+export function cleanGenerationStatus(status) {
+  return {
+    text: required('status', status, 'text', 'string').slice(0, MAX_GENERATED_CHARS),
+    words: required('status', status, 'done', 'count'),
+    tokens: required('status', status, 'total', 'count'),
+    elapsedSeconds: required('status', status, 'elapsed_seconds', 'count'),
+  };
+}
+
+/// A finished generation in the shape the local worker answers with.
+export function cleanGenerationResult(result) {
+  return {
+    text: required('result', result, 'text', 'string').slice(0, MAX_GENERATED_CHARS),
+    wordCount: required('result', result, 'word_count', 'count'),
+    tokensGenerated: required('result', result, 'tokens_generated', 'count'),
+    stopReason: required('result', result, 'stop_reason', 'reason'),
+    elapsedSeconds: required('result', result, 'elapsed_seconds', 'count'),
+    tokensPerSecond: required('result', result, 'tokens_per_second', 'count'),
+  };
+}
+
 /// The one place a session id becomes part of a request path, so an id
 /// from anywhere (the server, a stored record, a project file) can only
 /// ever be one path segment.
@@ -150,6 +192,8 @@ export class RemoteBackend extends Backend {
     this.remoteOnly = false;
     this.remoteModelConfig = null;
     this.remoteModelCreated = null;
+    /// The session a generation is running on, for Stop.
+    this.generatingSession = null;
     /// A client-side guard: true while the server has a run going on this
     /// session. Written only by startTraining, reattach, setSession(null) and
     /// handleStopped. It goes away with the shared session state machine
@@ -162,7 +206,11 @@ export class RemoteBackend extends Backend {
       case 'train':
         return this.startTraining(payload);
       case 'stop':
-        return this.stopTraining();
+        if (payload.target === 'train') return this.stopTraining();
+        if (payload.target === 'generate') return this.stopGenerating();
+        return Promise.reject(new Error('stop needs a target: train or generate'));
+      case 'generate':
+        return this.generate(payload);
       case 'health':
         return this.health();
       case 'reattach':
@@ -368,15 +416,16 @@ export class RemoteBackend extends Backend {
 
   /// Starts a job on the server and follows it until it ends: one request
   /// starts it, short polls read how far it has got (each request is short, so a
-  /// tunnel that cuts long requests cannot cut it). Returns the job's result.
-  async runJob(kind, body, phaseText) {
-    const sessionId = this.sessionId;
+  /// tunnel that cuts long requests cannot cut it). `onStatus` is told every
+  /// status that is not the end. Returns the job's result.
+  async runJob(kind, body, onStatus, sessionId = this.sessionId) {
+    const followed = sessionId === this.sessionId;
     const path = sessionPath(sessionId, `/${kind}`);
     await this.postJson(path, body);
     let failures = 0;
     for (;;) {
       await new Promise((resolve) => setTimeout(resolve, JOB_POLL_MS));
-      if (this.closed || this.sessionId !== sessionId) throw new Error(`${kind} was left`);
+      if (this.closed || (followed && this.sessionId !== sessionId)) throw new Error(`${kind} was left`);
       let status;
       try {
         status = await this.getJson(path);
@@ -389,13 +438,64 @@ export class RemoteBackend extends Backend {
       }
       if (status.state === 'done') return status.result;
       if (status.state === 'failed') throw new Error(status.error);
-      this.emit('remote-phase', { text: phaseText(status) });
+      onStatus(status);
     }
   }
 
   async learnVocabulary(vocabSize) {
     this.emit('remote-phase', { text: 'Learning the vocabulary on the server…' });
-    return this.runJob('vocabulary', { vocab_size: vocabSize }, vocabularyPhaseText);
+    return this.runJob('vocabulary', { vocab_size: vocabSize }, (status) =>
+      this.emit('remote-phase', { text: vocabularyPhaseText(status) }));
+  }
+
+  /// Generates from the model a session holds, on the server's CPU, and hands
+  /// the text on as it arrives in the same events the local worker sends.
+  /// The answer has the local worker's shape.
+  async generate({
+    sessionId, prompt, extraContext = '', temperature, topK, topP, minP = 0, repetitionPenalty, seed,
+    maxTokens = 0, coreLoops = 0,
+  }) {
+    if (!sessionId) throw new Error('the server holds no model to generate from yet — train one on it first');
+    this.generatingSession = sessionId;
+    let shown = 0;
+    const show = (text) => {
+      if (text.length > shown) this.emit('generate-piece', { piece: text.slice(shown) });
+      shown = Math.max(shown, text.length);
+    };
+    try {
+      const result = await this.runJob('generate', {
+        prompt,
+        extra_context: extraContext,
+        temperature,
+        top_k: topK,
+        top_p: topP,
+        min_p: minP,
+        repetition_penalty: repetitionPenalty,
+        seed,
+        max_tokens: maxTokens,
+        core_loops: coreLoops,
+      }, (raw) => {
+        const status = cleanGenerationStatus(raw);
+        show(status.text);
+        this.emit('generate-progress', {
+          words: status.words,
+          tokens: status.tokens,
+          elapsedSeconds: status.elapsedSeconds,
+          tokensPerSecond: status.elapsedSeconds > 0 ? status.tokens / status.elapsedSeconds : 0,
+        });
+      }, sessionId);
+      const answer = cleanGenerationResult(result);
+      show(answer.text);
+      return answer;
+    } finally {
+      this.generatingSession = null;
+    }
+  }
+
+  async stopGenerating() {
+    if (!this.generatingSession) return { stopping: false };
+    await this.postJson(sessionPath(this.generatingSession, '/generate/stop'), {});
+    return { stopping: true };
   }
 
   async listSessions() {
@@ -561,7 +661,8 @@ export class RemoteBackend extends Backend {
       let batch = batchSize;
       if (!(batch > 0)) {
         this.emit('remote-phase', { text: 'Measuring the server…' });
-        const measured = await this.runJob('benchmark', {}, benchmarkPhaseText);
+        const measured = await this.runJob('benchmark', {}, (status) =>
+          this.emit('remote-phase', { text: benchmarkPhaseText(status) }));
         batch = measured.batch_size;
         console.info('[scriptonait] server benchmark', measured);
       }

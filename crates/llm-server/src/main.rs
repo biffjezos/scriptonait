@@ -1,5 +1,6 @@
 mod activity;
 mod auth;
+mod generation;
 mod gpu_actor;
 mod jobs;
 mod library;

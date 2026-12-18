@@ -113,8 +113,10 @@ is Auto.
   runs on their own GPU machine (`crates/llm-server`) — job-based, not
   per-step: the browser uploads a checkpoint snapshot and the corpus
   once, the server runs its own training loop, and progress streams
-  back over Server-Sent Events. Only training is ever remote; generation
-  always runs locally, in this browser.
+  back over Server-Sent Events. Training and generation are set
+  separately: Inference can be GPU or CPU in this browser, or **Remote
+  server**, which generates on the server's CPU from the model of its
+  current or last session (`POST /session/:id/generate`).
 - **Remote server URL** / **Remote server token** / **Test Connection**
   configure and check the connection. The server defaults to port 8420
   and requires a bearer token (`--token`/`LLM_SERVER_TOKEN`) unless

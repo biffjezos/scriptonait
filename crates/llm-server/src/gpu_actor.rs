@@ -561,6 +561,15 @@ pub struct BenchmarkResult {
     pub rows: Vec<BenchmarkRow>,
 }
 
+/// What a generation needs of a session: its weights as a checkpoint, and
+/// which tokens its corpus contains (a generation never emits any other).
+pub struct GenerationModel {
+    pub checkpoint: Vec<u8>,
+    pub seen_tokens: Vec<bool>,
+    /// False while the corpus holds no tokens at all: there is nothing to generate from.
+    pub has_text: bool,
+}
+
 pub struct SessionStatus {
     pub step: u64,
     pub training: bool,
@@ -605,6 +614,14 @@ fn checkpoint_bytes(session: &Session) -> Vec<u8> {
         1.0,
         WeightDtype::Bf16,
     )
+}
+
+fn generation_model(session: &Session) -> GenerationModel {
+    GenerationModel {
+        checkpoint: checkpoint_bytes(session),
+        seen_tokens: session.corpus.seen_tokens().to_vec(),
+        has_text: session.corpus.total_tokens() > 0,
+    }
 }
 
 /// Copy the trained weights from the device into the session's own copy.
@@ -720,6 +737,10 @@ enum Command {
         patch: TrainSettingsPatch,
         reply: oneshot::Sender<Result<TrainSettings, String>>,
     },
+    GetGenerationModel {
+        session_id: SessionId,
+        reply: oneshot::Sender<Result<GenerationModel, String>>,
+    },
     GetCheckpoint {
         session_id: SessionId,
         reply: oneshot::Sender<Result<Vec<u8>, String>>,
@@ -777,6 +798,9 @@ fn reject_busy(cmd: Command) {
             let _ = reply.send(Err("no run is going on that session".to_string()));
         }
         Command::GetCheckpoint { reply, .. } => {
+            let _ = reply.send(Err(busy));
+        }
+        Command::GetGenerationModel { reply, .. } => {
             let _ = reply.send(Err(busy));
         }
         Command::GetOptimizerState { reply, .. } => {
@@ -854,6 +878,10 @@ impl GpuActorHandle {
 
     pub async fn get_checkpoint(&self, session_id: SessionId) -> Result<Vec<u8>, String> {
         self.call(|reply| Command::GetCheckpoint { session_id, reply }).await?
+    }
+
+    pub async fn get_generation_model(&self, session_id: SessionId) -> Result<GenerationModel, String> {
+        self.call(|reply| Command::GetGenerationModel { session_id, reply }).await?
     }
 
     pub async fn get_optimizer_state(&self, session_id: SessionId) -> Result<Vec<u8>, String> {
@@ -1187,6 +1215,11 @@ fn handle(
             let _ = reply.send(Ok(checkpoint_bytes(session)));
         }
 
+        Command::GetGenerationModel { session_id, reply } => {
+            let result = loaded_session(sessions, &session_id, persist).map(|session| generation_model(session));
+            let _ = reply.send(result);
+        }
+
         Command::DeleteSession { session_id, reply } => {
             sessions.remove(&session_id);
             events.lock().unwrap().remove(&session_id);
@@ -1318,6 +1351,10 @@ fn run_training(
                 Ok(Command::GetCheckpoint { session_id: id, reply }) if id == session_id => {
                     pull_weights(ctx, session);
                     let _ = reply.send(Ok(checkpoint_bytes(session)));
+                }
+                Ok(Command::GetGenerationModel { session_id: id, reply }) if id == session_id => {
+                    pull_weights(ctx, session);
+                    let _ = reply.send(Ok(generation_model(session)));
                 }
                 Ok(Command::Status { session_id: id, reply }) if id == session_id => {
                     let _ = reply.send(Ok(SessionStatus { step: session.step, training: true }));
@@ -1604,6 +1641,90 @@ mod tests {
         let spec = SessionSpec { origin: SessionOrigin::Fresh { config, seed: 1 }, sources: Vec::new(), reuse: None };
         let err = build_session(spec).err().expect("the shape cannot fit");
         assert!(err.contains("needs about"), "{err}");
+    }
+
+    fn tiny_model(text: &str) -> GenerationModel {
+        let config = ModelConfig {
+            num_layers: 1,
+            hidden_dim: 16,
+            num_heads: 2,
+            num_kv_heads: 2,
+            context_len: 64,
+            local_window: 64,
+            ..Default::default()
+        };
+        let spec = SessionSpec {
+            origin: SessionOrigin::Fresh { config, seed: 3 },
+            sources: if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![SourceSpec {
+                    id: "a".to_string(),
+                    text: text.to_string(),
+                    is_html: false,
+                    subject: String::new(),
+                    weight: 1.0,
+                }]
+            },
+            reuse: None,
+        };
+        let built = build_session(spec).expect("a tiny session builds");
+        GenerationModel {
+            checkpoint: llm_core::checkpoint::write_checkpoint(
+                &built.config,
+                &built.weights,
+                built.corpus.tokenizer(),
+                0,
+                0,
+                0,
+                1.0,
+                WeightDtype::Bf16,
+            ),
+            seen_tokens: built.corpus.seen_tokens().to_vec(),
+            has_text: built.corpus.total_tokens() > 0,
+        }
+    }
+
+    fn generate_request(max_tokens: usize) -> crate::protocol::GenerateRequest {
+        crate::protocol::GenerateRequest {
+            prompt: "a story".to_string(),
+            extra_context: String::new(),
+            temperature: 0.8,
+            top_k: 5,
+            top_p: 0.95,
+            min_p: 0.0,
+            repetition_penalty: 1.0,
+            seed: 7,
+            max_tokens,
+            core_loops: 0,
+        }
+    }
+
+    #[test]
+    fn a_generation_returns_the_page_s_fields_and_shows_its_text_while_it_runs() {
+        let model = tiny_model("the cat sat on the mat. the dog sat on the log. ".repeat(20).as_str());
+        let job = crate::jobs::Jobs::default().start("s", crate::jobs::GENERATE).unwrap();
+        let answer = crate::generation::run(model, generate_request(12), &job).expect("generates");
+        assert_eq!(answer["stop_reason"], "length");
+        assert!(answer["tokens_generated"].as_u64().unwrap() > 0);
+        assert_eq!(job.status().text, answer["text"].as_str().unwrap());
+    }
+
+    #[test]
+    fn a_stop_request_ends_a_generation_as_stopped() {
+        let model = tiny_model("the cat sat on the mat. ".repeat(20).as_str());
+        let job = crate::jobs::Jobs::default().start("s", crate::jobs::GENERATE).unwrap();
+        job.request_stop();
+        let answer = crate::generation::run(model, generate_request(500), &job).expect("generates");
+        assert_eq!(answer["stop_reason"], "stopped");
+    }
+
+    #[test]
+    fn a_session_with_no_text_says_no_data() {
+        let model = tiny_model("");
+        let job = crate::jobs::Jobs::default().start("s", crate::jobs::GENERATE).unwrap();
+        let answer = crate::generation::run(model, generate_request(5), &job).expect("answers");
+        assert_eq!(answer["stop_reason"], "no-data");
     }
 
     fn settings() -> TrainSettings {
