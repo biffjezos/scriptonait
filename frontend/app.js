@@ -607,7 +607,7 @@ function renderServerJobs() {
           <span class="kind-badge">${escapeHtml(job.state)}</span>
           <span class="kind-badge">step ${Number(job.step || 0).toLocaleString()}</span>
           ${job.reason ? `<span class="kind-badge">${escapeHtml(job.reason)}</span>` : ''}
-          ${job.id === followedJobId() ? '<span class="kind-badge">following</span>' : `<button type="button" class="btn btn-secondary secondary server-job-follow" data-id="${escapeHtml(job.id)}">Follow</button>`}
+          ${job.id === followedJobId() ? '<span class="kind-badge">following</span>' : trainingBackendPref !== 'remote' ? '' : `<button type="button" class="btn btn-secondary secondary server-job-follow" data-id="${escapeHtml(job.id)}">Follow</button>`}
           ${job.state === 'training' ? `<button type="button" class="btn btn-secondary secondary server-job-stop" data-id="${escapeHtml(job.id)}">Stop</button>` : ''}
           <button type="button" class="btn btn-secondary secondary server-job-delete" data-id="${escapeHtml(job.id)}">Delete</button>
         </div>`,
@@ -3656,6 +3656,7 @@ async function applyTrainingBackendPref(pref) {
   // A replaced remote backend would otherwise keep following its run.
   if (trainingBackend !== localBackend) trainingBackend.close();
   refreshRemoteSettings();
+  renderServerJobs();
   if (pref === 'remote') {
     const { url, token } = await currentRemoteServerConfig();
     trainingBackend = newRemoteBackend({ url, token });
@@ -3696,6 +3697,7 @@ onStream('remote-session', ({
   sessionId, url, lastSessionId, remoteOnly, remoteModelConfig, remoteModelCreated,
 }) => {
   followedSession = sessionId || null;
+  renderServerJobs();
   if (sessionId) {
     lastRemoteSampleStep = 0;
     lastRemoteMeasureStep = 0;
