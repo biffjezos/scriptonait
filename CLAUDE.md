@@ -34,3 +34,6 @@ without being asked again.
   everything in it.** Never before, never for a part of it.
 - **Never merge a pull request.** The owner merges. Don't ask whether to
   merge either.
+- **Every setting and every state persists.** Anything the user can change
+  or that the app is in survives a reload, through one store with one save
+  and one load. No control keeps its value only in the page.

@@ -20,6 +20,7 @@ use llm_core::tokenizer::Tokenizer;
 
 use crate::auth;
 use crate::gpu_actor::{self, TrainSettings, TrainStream};
+use crate::jobs;
 use crate::protocol::{
     AddSourcesRequest, AddSourcesResponse, BenchmarkResponse, BenchmarkRowOut, CreateSessionRequest,
     CreateSessionResponse, ErrorResponse, HealthResponse, LearnVocabularyRequest, SettingsRequest, StatusResponse,
@@ -39,7 +40,7 @@ pub fn router(state: AppState) -> Router {
         .route("/session/:id", get(session_status).delete(delete_session))
         .route("/session/:id/sources", post(add_sources))
         .route("/session/:id/vocabulary", post(learn_vocabulary).get(vocabulary_status))
-        .route("/session/:id/benchmark", post(benchmark))
+        .route("/session/:id/benchmark", post(benchmark).get(benchmark_status))
         .route("/session/:id/train/start", post(start_training))
         .route("/session/:id/train/stop", post(stop_training))
         .route("/session/:id/train/settings", post(update_train_settings))
@@ -224,7 +225,7 @@ async fn delete_session(
             let _ = std::fs::remove_dir_all(gpu_actor::sources_path(dir, &id));
         }
     }
-    state.vocabulary.remove(&id);
+    state.jobs.remove(&id);
     match state.gpu.delete_session(id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => error_response(StatusCode::SERVICE_UNAVAILABLE, err),
@@ -283,24 +284,16 @@ async fn learn_vocabulary(
     Path(id): Path<String>,
     Json(req): Json<LearnVocabularyRequest>,
 ) -> Response {
-    let Some(job) = state.vocabulary.start(&id) else {
+    let Some(job) = state.jobs.start(&id, jobs::VOCABULARY) else {
         return error_response(StatusCode::CONFLICT, "the vocabulary is already being learned".to_string());
     };
     let gpu = state.gpu.clone();
     tokio::spawn(async move {
+        let _ends = jobs::EndsJob(job.clone());
         let result = gpu.learn_vocabulary(id, req.vocab_size, job.clone()).await;
-        job.finish(result);
+        job.finish(result.map(|(vocab_size, params)| serde_json::json!({ "vocab_size": vocab_size, "params": params })));
     });
     StatusCode::ACCEPTED.into_response()
-}
-
-/// How far the vocabulary job of a session has got, or its outcome. Read from
-/// shared numbers, not from the GPU actor, which is busy doing the learning.
-async fn vocabulary_status(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    match state.vocabulary.get(&id) {
-        Some(job) => Json(job.status()).into_response(),
-        None => error_response(StatusCode::NOT_FOUND, "no vocabulary job on that session".to_string()),
-    }
 }
 
 /// Time steps on this server's own device and report the batch size to
@@ -309,22 +302,47 @@ async fn benchmark(State(state): State<AppState>, Path(id): Path<String>) -> Res
     // A step past this is slow to stop, the same ceiling the page's local
     // benchmark uses.
     const CEILING_MS: f64 = 1500.0;
-    match state.gpu.benchmark(id, CEILING_MS).await {
-        Ok(result) => Json(BenchmarkResponse {
-            batch_size: result.batch_size,
-            rows: result
-                .rows
-                .into_iter()
-                .map(|r| BenchmarkRowOut {
-                    batch_size: r.batch_size,
-                    ms_per_step: r.ms_per_step,
-                    tokens_per_second: r.tokens_per_second,
-                })
-                .collect(),
-        })
-        .into_response(),
-        Err(err) => error_response(StatusCode::CONFLICT, err),
+    let Some(job) = state.jobs.start(&id, jobs::BENCHMARK) else {
+        return error_response(StatusCode::CONFLICT, "the server is already being measured".to_string());
+    };
+    let gpu = state.gpu.clone();
+    tokio::spawn(async move {
+        let _ends = jobs::EndsJob(job.clone());
+        let result = gpu.benchmark(id, CEILING_MS, job.clone()).await.map(|result| {
+            serde_json::to_value(BenchmarkResponse {
+                batch_size: result.batch_size,
+                rows: result
+                    .rows
+                    .into_iter()
+                    .map(|r| BenchmarkRowOut {
+                        batch_size: r.batch_size,
+                        ms_per_step: r.ms_per_step,
+                        tokens_per_second: r.tokens_per_second,
+                    })
+                    .collect(),
+            })
+            .expect("a benchmark answer is plain numbers")
+        });
+        job.finish(result);
+    });
+    StatusCode::ACCEPTED.into_response()
+}
+
+/// How far a job of a session has got, or its outcome. Read from shared
+/// numbers, not from the GPU actor, which is busy doing the work.
+fn job_status(state: &AppState, id: &str, kind: &'static str) -> Response {
+    match state.jobs.get(id, kind) {
+        Some(job) => Json(job.status()).into_response(),
+        None => error_response(StatusCode::NOT_FOUND, format!("no {kind} job on that session")),
     }
+}
+
+async fn vocabulary_status(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    job_status(&state, &id, jobs::VOCABULARY)
+}
+
+async fn benchmark_status(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    job_status(&state, &id, jobs::BENCHMARK)
 }
 
 async fn start_training(
