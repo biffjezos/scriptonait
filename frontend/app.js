@@ -418,7 +418,10 @@ function switchTab(name) {
   for (const panel of document.querySelectorAll('.tab-panel')) {
     panel.hidden = panel.id !== `tab-${name}`;
   }
-  if (name === 'server') refreshServerLibrary();
+  if (name === 'server') {
+    refreshServerJobs();
+    refreshServerLibrary();
+  }
 }
 
 for (const button of document.querySelectorAll('#tabs .tab-button')) {
@@ -474,6 +477,53 @@ function renderServerLibrary() {
     .join('');
 }
 
+/// Every run the server knows of (`GET /sessions`): training, finished, or a
+/// snapshot on the volume. Stop ends a running one; Delete removes it.
+let serverJobs = [];
+
+function renderServerJobs() {
+  $('server-jobs').innerHTML = serverJobs.length
+    ? serverJobs
+        .map(
+          (job) => `
+        <div class="source-item server-job">
+          <span class="title">${escapeHtml(job.id)}</span>
+          <span class="kind-badge">${escapeHtml(job.state)}</span>
+          <span class="kind-badge">step ${Number(job.step || 0).toLocaleString()}</span>
+          ${job.reason ? `<span class="kind-badge">${escapeHtml(job.reason)}</span>` : ''}
+          ${job.state === 'training' ? `<button type="button" class="btn btn-secondary secondary server-job-stop" data-id="${job.id}">Stop</button>` : ''}
+          <button type="button" class="btn btn-secondary secondary server-job-delete" data-id="${job.id}">Delete</button>
+        </div>`,
+        )
+        .join('')
+    : '<span class="stats">No jobs</span>';
+}
+
+async function refreshServerJobs() {
+  try {
+    serverJobs = await (await serverRequest('/sessions')).json();
+  } catch (error) {
+    serverJobs = [];
+    showError(`Could not read the server's jobs: ${(error && error.message) || error}`);
+  }
+  renderServerJobs();
+}
+
+$('server-jobs').addEventListener('click', async (event) => {
+  const stop = event.target.closest('.server-job-stop');
+  const del = event.target.closest('.server-job-delete');
+  if (!stop && !del) return;
+  try {
+    if (stop) await serverRequest(`/session/${stop.dataset.id}/train/stop`, { method: 'POST' });
+    else if (window.confirm('Delete this job and its saved model from the server?')) {
+      await serverRequest(`/session/${del.dataset.id}`, { method: 'DELETE' });
+    }
+  } catch (error) {
+    showError(`Could not change the job: ${(error && error.message) || error}`);
+  }
+  await refreshServerJobs();
+});
+
 async function refreshServerLibrary() {
   try {
     serverDocuments = await (await serverRequest('/library')).json();
@@ -487,7 +537,14 @@ async function refreshServerLibrary() {
   renderServerLibrary();
 }
 
-$('server-refresh-btn').addEventListener('click', refreshServerLibrary);
+setInterval(() => {
+  if (!$('tab-server').hidden) refreshServerJobs();
+}, 5000);
+
+$('server-refresh-btn').addEventListener('click', () => {
+  refreshServerJobs();
+  refreshServerLibrary();
+});
 $('server-filter').addEventListener('input', renderServerLibrary);
 $('server-select-shown-btn').addEventListener('click', () => {
   for (const d of shownServerDocuments()) serverSelected.add(d.id);
