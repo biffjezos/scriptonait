@@ -66,6 +66,31 @@ function expectedLength(source) {
   return source.library ? source.expectedChars : source.text.length;
 }
 
+/// What the Server tab reads from the server, cleaned before anything is drawn:
+/// whatever a server (a wrong or hostile address included) sends is coerced to
+/// the shapes the page expects, and an entry that cannot be is dropped.
+const LIBRARY_ID = /^[0-9a-f]{16}$/;
+const finiteNumber = (value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0);
+
+export function cleanLibrary(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((d) => d && typeof d.id === 'string' && LIBRARY_ID.test(d.id) && typeof d.url === 'string')
+    .map((d) => ({ id: d.id, url: d.url, bytes: finiteNumber(d.bytes), plain: d.plain === true }));
+}
+
+export function cleanRuns(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((r) => r && typeof r.id === 'string' && typeof r.state === 'string')
+    .map((r) => ({
+      id: r.id,
+      state: r.state,
+      step: finiteNumber(r.step),
+      reason: typeof r.reason === 'string' ? r.reason : '',
+    }));
+}
+
 export class RemoteBackend extends Backend {
   constructor({ baseUrl, token, onFatalError } = {}) {
     super();
@@ -243,6 +268,43 @@ export class RemoteBackend extends Backend {
       remoteModelConfig: this.remoteModelConfig,
       remoteModelCreated: this.remoteModelCreated,
     });
+  }
+
+  async listRuns() {
+    return cleanRuns(await this.listSessions());
+  }
+
+  /// Every document the server's library holds, cleaned.
+  async listLibrary() {
+    return cleanLibrary(await this.getJson('/library'));
+  }
+
+  async deleteLibraryDocument(id) {
+    await this.sendRequest('DELETE', `/library/${id}`);
+  }
+
+  async stopSession(sessionId) {
+    await this.postJson(`/session/${sessionId}/train/stop`, {});
+  }
+
+  async removeSession(sessionId) {
+    await this.sendRequest('DELETE', `/session/${sessionId}`);
+  }
+
+  async getJson(path) {
+    return this.readJsonResponse(await this.sendRequest('GET', path));
+  }
+
+  async sendRequest(method, path) {
+    this.ensureConfigured();
+    let res;
+    try {
+      res = await fetch(`${this.baseUrl}${path}`, { method, headers: this.authHeaders() });
+    } catch (error) {
+      throw new Error(`could not reach the remote server (${method} ${path.replace(/\/(session|library)\/[^/]+/, '/$1/…')}): ${(error && error.message) || error}`);
+    }
+    if (!res.ok) throw new Error(`${method} ${path.replace(/\/(session|library)\/[^/]+/, '/$1/…')}: HTTP ${res.status}`);
+    return res;
   }
 
   async listSessions() {

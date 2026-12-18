@@ -103,17 +103,17 @@ function trainingText(source) {
 
 const libraryId = ingest.libraryId;
 
+/// The server's whole library, cleaned (`GET /library`); throws when there is
+/// no server or it cannot be read.
+async function serverLibraryList() {
+  return (await serverBackend()).listLibrary();
+}
+
 /// The plain-text documents the server already holds, by id; empty when
 /// there is no server or it cannot say.
 async function serverLibrary() {
-  const { url, token } = await currentRemoteServerConfig();
-  if (!url) return new Map();
   try {
-    const response = await fetch(`${url.replace(/\/+$/, '')}/library`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!response.ok) return new Map();
-    return new Map((await response.json()).filter((d) => d.plain).map((d) => [d.id, d]));
+    return new Map((await serverLibraryList()).filter((d) => d.plain).map((d) => [d.id, d]));
   } catch (_) {
     return new Map();
   }
@@ -437,15 +437,17 @@ let serverDocuments = [];
 let serverSelected = new Set();
 const SERVER_ROWS_SHOWN = 100;
 
-async function serverRequest(path, options = {}) {
-  const { url, token } = await currentRemoteServerConfig();
-  if (!url) throw new Error('Set the server address in Settings first.');
-  const response = await fetch(`${url.replace(/\/+$/, '')}${path}`, {
-    ...options,
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  if (!response.ok) throw new Error(`${options.method || 'GET'} ${path.replace(/[0-9a-f]{16}/, '…')}: HTTP ${response.status}`);
-  return response;
+/// One message per distinct failure: a server that stays unreachable would
+/// otherwise raise the same error again on every refresh.
+let lastServerError = '';
+function reportServerError(prefix, error) {
+  const message = `${prefix}: ${(error && error.message) || error}`;
+  if (message !== lastServerError) showError(message);
+  lastServerError = message;
+}
+function serverReadOk() {
+  if (lastServerError) clearError();
+  lastServerError = '';
 }
 
 function shownServerDocuments() {
@@ -501,10 +503,11 @@ function renderServerJobs() {
 
 async function refreshServerJobs() {
   try {
-    serverJobs = await (await serverRequest('/sessions')).json();
+    serverJobs = await (await serverBackend()).listRuns();
+    serverReadOk();
   } catch (error) {
     serverJobs = [];
-    showError(`Could not read the server's jobs: ${(error && error.message) || error}`);
+    reportServerError("Could not read the server's jobs", error);
   }
   renderServerJobs();
 }
@@ -514,25 +517,26 @@ $('server-jobs').addEventListener('click', async (event) => {
   const del = event.target.closest('.server-job-delete');
   if (!stop && !del) return;
   try {
-    if (stop) await serverRequest(`/session/${stop.dataset.id}/train/stop`, { method: 'POST' });
+    const backend = await serverBackend();
+    if (stop) await backend.stopSession(stop.dataset.id);
     else if (window.confirm('Delete this job and its saved model from the server?')) {
-      await serverRequest(`/session/${del.dataset.id}`, { method: 'DELETE' });
+      await backend.removeSession(del.dataset.id);
     }
   } catch (error) {
-    showError(`Could not change the job: ${(error && error.message) || error}`);
+    reportServerError('Could not change the job', error);
   }
   await refreshServerJobs();
 });
 
 async function refreshServerLibrary() {
   try {
-    serverDocuments = await (await serverRequest('/library')).json();
+    serverDocuments = await serverLibraryList();
     const ids = new Set(serverDocuments.map((d) => d.id));
     serverSelected = new Set([...serverSelected].filter((id) => ids.has(id)));
-    clearError();
+    serverReadOk();
   } catch (error) {
     serverDocuments = [];
-    showError(`Could not read the server's documents: ${(error && error.message) || error}`);
+    reportServerError("Could not read the server's documents", error);
   }
   renderServerLibrary();
 }
@@ -571,10 +575,10 @@ $('server-delete-btn').addEventListener('click', async () => {
   if (!window.confirm(`Delete ${picked.length.toLocaleString()} documents from the server?`)) return;
   for (const d of picked) {
     try {
-      await serverRequest(`/library/${d.id}`, { method: 'DELETE' });
+      await (await serverBackend()).deleteLibraryDocument(d.id);
       serverSelected.delete(d.id);
     } catch (error) {
-      showError(`Could not delete a document: ${(error && error.message) || error}`);
+      reportServerError('Could not delete a document', error);
       break;
     }
   }
@@ -3483,6 +3487,12 @@ async function currentRemoteServerConfig() {
     url: $('remote-server-url').value.trim(),
     token: $('remote-server-token').value,
   };
+}
+
+/// A client for the configured server, for one-off requests.
+async function serverBackend() {
+  const { url, token } = await currentRemoteServerConfig();
+  return new RemoteBackend({ baseUrl: url, token });
 }
 
 /// Swaps `trainingBackend` to match `pref` ('gpu' or 'remote'), building

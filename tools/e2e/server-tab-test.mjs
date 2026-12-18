@@ -1,0 +1,89 @@
+// The Server tab against a stand-in server that sends hostile lists.
+//
+//   node tools/e2e/server-tab-test.mjs [site-dir]
+//
+// Without a site directory it checks the cleaning of the server's lists. With
+// one (the frontend plus its built pkg/ folder, and Playwright installed) it
+// also loads the page, opens the tab, and checks that no markup from the
+// server reaches the page. Exit code 1 if any check fails.
+
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { cleanLibrary, cleanRuns } from '../../frontend/backend/remote-backend.js';
+
+let failures = 0;
+const check = (name, ok, detail = '') => {
+  if (!ok) failures += 1;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
+};
+
+const payload = '<img src=x onerror="window.__injected = 1">';
+const hostileLibrary = [
+  { id: '0123456789abcdef', url: `https://example.org/${payload}`, bytes: payload, plain: payload },
+  { id: payload, url: 'https://example.org/bad-id', bytes: 10, plain: true },
+  { id: 'fedcba9876543210', url: 'https://example.org/ok', bytes: 2048, plain: true },
+  { id: 'aaaaaaaaaaaaaaaa', url: 7, bytes: 1, plain: true },
+  null,
+];
+const hostileRuns = [
+  { id: payload, state: payload, step: payload, reason: payload },
+  { id: 'run-2', state: 'finished', step: 12, reason: 'stopped' },
+  { id: 5, state: 'training' },
+];
+
+// --- the cleaning ----------------------------------------------------------
+const library = cleanLibrary(hostileLibrary);
+check('a library entry with a bad id or url is dropped', library.length === 2 && library.every((d) => /^[0-9a-f]{16}$/.test(d.id)), JSON.stringify(library.map((d) => d.id)));
+check('bytes that are not a number become 0, and plain only when true', library[0].bytes === 0 && library[0].plain === false && library[1].bytes === 2048 && library[1].plain === true);
+check('anything that is not a list is an empty list', cleanLibrary({ a: 1 }).length === 0 && cleanRuns('x').length === 0);
+const runs = cleanRuns(hostileRuns);
+check('a run without a string id and state is dropped; its step is a number', runs.length === 2 && runs.every((r) => typeof r.step === 'number'), JSON.stringify(runs.map((r) => r.step)));
+
+// --- the page --------------------------------------------------------------
+const siteDir = process.argv[2];
+if (siteDir) {
+  const { chromium } = createRequire(import.meta.url)('playwright');
+  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' };
+  const web = http.createServer(async (req, res) => {
+    const u = new URL(req.url, 'http://x').pathname;
+    if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
+    const json = (body) => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    if (u === '/api/library') return json(hostileLibrary);
+    if (u === '/api/sessions') return json(hostileRuns);
+    const file = path.join(siteDir, decodeURIComponent(u).replace(/\/$/, '/index.html'));
+    try { const b = await readFile(file); res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' }); res.end(b); }
+    catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise((r) => web.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${web.address().port}`;
+  const browser = await chromium.launch();
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(`${base}/`);
+  await page.waitForTimeout(2500);
+  await page.evaluate((url) => {
+    const el = document.getElementById('remote-server-url');
+    el.value = url;
+    el.dispatchEvent(new Event('change'));
+  }, `${base}/api`);
+  await page.click('[data-tab="server"]');
+  await page.waitForTimeout(1500);
+  const seen = await page.evaluate(() => ({
+    injected: window.__injected === 1,
+    images: document.querySelectorAll('#tab-server img').length,
+    rows: document.querySelectorAll('#tab-server .server-row').length,
+    jobs: document.querySelectorAll('#tab-server .server-job').length,
+    summary: document.getElementById('server-summary').textContent,
+  }));
+  check('no markup from the server reaches the page', !seen.injected && seen.images === 0, JSON.stringify(seen));
+  check('the clean entries are drawn', seen.rows === 2 && seen.jobs === 2, `${seen.rows} documents, ${seen.jobs} jobs`);
+  check('no page error', errors.length === 0, errors.join(' | '));
+  await browser.close();
+  web.close();
+}
+
+process.exit(failures ? 1 : 0);
