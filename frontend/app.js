@@ -3536,7 +3536,6 @@ $('remote-server-url').addEventListener('change', async (event) => {
     await db.putRemoteServerConfig({ url, token, sessionId: null, lastSessionId: null });
     if (trainingBackendPref === 'remote') {
       await applyTrainingBackendPref('remote');
-      if (url) reattachRemoteRun().catch((error) => showError(error));
     }
   });
 });
@@ -3578,7 +3577,6 @@ $('remote-server-token').addEventListener('change', async (event) => {
     await db.putRemoteServerConfig({ url, token: event.target.value });
     if (trainingBackendPref === 'remote') {
       await applyTrainingBackendPref('remote');
-      if (url) reattachRemoteRun().catch((error) => showError(error));
     }
   });
 });
