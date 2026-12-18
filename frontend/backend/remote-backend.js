@@ -75,6 +75,31 @@ function expectedLength(source) {
   return source.library ? source.expectedChars : source.text.length;
 }
 
+/// What the Server tab reads from the server, cleaned before anything is drawn:
+/// whatever a server (a wrong or hostile address included) sends is coerced to
+/// the shapes the page expects, and an entry that cannot be is dropped.
+const LIBRARY_ID = /^[0-9a-f]{16}$/;
+const finiteNumber = (value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0);
+
+export function cleanLibrary(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((d) => d && typeof d.id === 'string' && LIBRARY_ID.test(d.id) && typeof d.url === 'string')
+    .map((d) => ({ id: d.id, url: d.url, bytes: finiteNumber(d.bytes), plain: d.plain === true }));
+}
+
+export function cleanRuns(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((r) => r && typeof r.id === 'string' && typeof r.state === 'string')
+    .map((r) => ({
+      id: r.id,
+      state: r.state,
+      step: finiteNumber(r.step),
+      reason: typeof r.reason === 'string' ? r.reason : '',
+    }));
+}
+
 export class RemoteBackend extends Backend {
   constructor({ baseUrl, token, onFatalError } = {}) {
     super();
@@ -173,19 +198,30 @@ export class RemoteBackend extends Backend {
     if (!this.baseUrl) throw new Error('no remote server URL is set');
   }
 
-  async postJson(path, body) {
+  /// The one place a request to the server is made: its address, its token,
+  /// and the same wording when it cannot be reached (the id in the path elided).
+  async request(method, path, body) {
     this.ensureConfigured();
-    let res;
-    try {
-      res = await fetch(`${this.baseUrl}${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...this.authHeaders() },
-        body: JSON.stringify(body),
-      });
-    } catch (error) {
-      throw new Error(`could not reach the remote server (POST ${path.replace(/\/session\/[^/]+/, '/session/…')}): ${(error && error.message) || error}`);
+    const headers = { ...this.authHeaders() };
+    const init = { method, headers };
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
     }
-    return this.readJsonResponse(res);
+    try {
+      return await fetch(`${this.baseUrl}${path}`, init);
+    } catch (error) {
+      const named = path.replace(/\/(session|library)\/[^/]+/, '/$1/…');
+      throw new Error(`could not reach the remote server (${method} ${named}): ${(error && error.message) || error}`);
+    }
+  }
+
+  async postJson(path, body) {
+    return this.readJsonResponse(await this.request('POST', path, body));
+  }
+
+  async getJson(path) {
+    return this.readJsonResponse(await this.request('GET', path));
   }
 
   async readJsonResponse(res) {
@@ -254,6 +290,28 @@ export class RemoteBackend extends Backend {
     });
   }
 
+  async listRuns() {
+    return cleanRuns(await this.listSessions());
+  }
+
+  /// Every document the server's library holds, cleaned.
+  async listLibrary() {
+    return cleanLibrary(await this.getJson('/library'));
+  }
+
+  /// An id from a server is one path segment, whatever it contains.
+  async deleteLibraryDocument(id) {
+    await this.readJsonResponse(await this.request('DELETE', `/library/${encodeURIComponent(id)}`));
+  }
+
+  async stopSession(sessionId) {
+    await this.postJson(`/session/${encodeURIComponent(sessionId)}/train/stop`, {});
+  }
+
+  async removeSession(sessionId) {
+    await this.readJsonResponse(await this.request('DELETE', `/session/${encodeURIComponent(sessionId)}`));
+  }
+
   /// Starts the server's vocabulary job and follows it to the end. The job
   /// runs for as long as the corpus needs; each request here is short, so a
   /// tunnel that cuts long requests cannot cut it.
@@ -268,8 +326,7 @@ export class RemoteBackend extends Backend {
       if (this.closed || this.sessionId !== sessionId) throw new Error('vocabulary learning was left');
       let status;
       try {
-        const res = await fetch(`${this.baseUrl}${path}`, { headers: this.authHeaders() });
-        status = await this.readJsonResponse(res);
+        status = await this.getJson(path);
         failures = 0;
       } catch (error) {
         if (++failures >= VOCABULARY_POLL_FAILURES) {
@@ -284,14 +341,7 @@ export class RemoteBackend extends Backend {
   }
 
   async listSessions() {
-    this.ensureConfigured();
-    let res;
-    try {
-      res = await fetch(`${this.baseUrl}/sessions`, { headers: this.authHeaders() });
-    } catch (error) {
-      throw new Error(`could not reach the remote server: ${(error && error.message) || error}`);
-    }
-    return this.readJsonResponse(res);
+    return this.getJson('/sessions');
   }
 
   /// The one way back to a run: asks the server what it has and follows

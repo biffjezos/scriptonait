@@ -101,27 +101,19 @@ function trainingText(source) {
   return header ? `${header}\n\n${source.rawText}` : source.rawText;
 }
 
-/// The id the server files a downloaded document under: FNV-1a over the
-/// address, the same function as `id_for` in llm-server's library.rs.
-function libraryId(url) {
-  let hash = 0xcbf29ce484222325n;
-  for (const byte of new TextEncoder().encode(url)) {
-    hash = ((hash ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn;
-  }
-  return hash.toString(16).padStart(16, '0');
+const libraryId = ingest.libraryId;
+
+/// The server's whole library, cleaned (`GET /library`); throws when there is
+/// no server or it cannot be read.
+async function serverLibraryList() {
+  return (await serverBackend()).listLibrary();
 }
 
 /// The plain-text documents the server already holds, by id; empty when
 /// there is no server or it cannot say.
 async function serverLibrary() {
-  const { url, token } = await currentRemoteServerConfig();
-  if (!url) return new Map();
   try {
-    const response = await fetch(`${url.replace(/\/+$/, '')}/library`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!response.ok) return new Map();
-    return new Map((await response.json()).filter((d) => d.plain).map((d) => [d.id, d]));
+    return new Map((await serverLibraryList()).filter((d) => d.plain).map((d) => [d.id, d]));
   } catch (_) {
     return new Map();
   }
@@ -423,11 +415,173 @@ function switchTab(name) {
   for (const panel of document.querySelectorAll('.tab-panel')) {
     panel.hidden = panel.id !== `tab-${name}`;
   }
+  if (name === 'server') {
+    refreshServerJobs();
+    refreshServerLibrary();
+  }
 }
 
 for (const button of document.querySelectorAll('#tabs .tab-button')) {
   button.addEventListener('click', () => switchTab(button.dataset.tab));
 }
+
+// --- Server library --------------------------------------------------------
+
+/// The documents the server holds (`GET /library`), what is ticked, and the
+/// filter text. Adding reads each ticked document from the server into this
+/// page's corpus; nothing is uploaded.
+let serverDocuments = [];
+let serverSelected = new Set();
+const SERVER_ROWS_SHOWN = 100;
+
+/// One message per distinct failure: a server that stays unreachable would
+/// otherwise raise the same error again on every refresh.
+let lastServerError = '';
+function reportServerError(prefix, error) {
+  const message = `${prefix}: ${(error && error.message) || error}`;
+  if (message !== lastServerError) showError(message);
+  lastServerError = message;
+}
+function serverReadOk() {
+  if (lastServerError) clearError();
+  lastServerError = '';
+}
+
+function shownServerDocuments() {
+  const filter = $('server-filter').value.trim().toLowerCase();
+  return filter ? serverDocuments.filter((d) => d.url.toLowerCase().includes(filter)) : serverDocuments;
+}
+
+function renderServerLibrary() {
+  const shown = shownServerDocuments();
+  const inCorpus = new Set(sources.map((s) => s.sourceUrl).filter(Boolean));
+  const selectedBytes = serverDocuments.filter((d) => serverSelected.has(d.id)).reduce((n, d) => n + d.bytes, 0);
+  $('server-summary').textContent =
+    `${serverDocuments.length.toLocaleString()} documents · ${shown.length.toLocaleString()} shown · ` +
+    `${serverSelected.size.toLocaleString()} selected (${formatBytes(selectedBytes)})`;
+  $('server-add-btn').disabled = serverSelected.size === 0;
+  $('server-delete-btn').disabled = serverSelected.size === 0;
+  $('server-library').innerHTML = shown
+    .slice(0, SERVER_ROWS_SHOWN)
+    .map(
+      (d) => `
+        <label class="source-item server-row">
+          <input type="checkbox" class="form-check-input server-pick" data-id="${escapeHtml(d.id)}" ${serverSelected.has(d.id) ? 'checked' : ''} />
+          <span class="title">${escapeHtml(d.url)}</span>
+          <span class="kind-badge">${formatBytes(d.bytes)}</span>
+          ${d.plain ? '' : '<span class="kind-badge">not plain</span>'}
+          ${inCorpus.has(d.url) ? '<span class="kind-badge">in corpus</span>' : ''}
+        </label>`,
+    )
+    .join('');
+}
+
+/// Every run the server knows of (`GET /sessions`): training, finished, or a
+/// snapshot on the volume. Stop ends a running one; Delete removes it.
+let serverJobs = [];
+
+function renderServerJobs() {
+  $('server-jobs').innerHTML = serverJobs.length
+    ? serverJobs
+        .map(
+          (job) => `
+        <div class="source-item server-job">
+          <span class="title">${escapeHtml(job.id)}</span>
+          <span class="kind-badge">${escapeHtml(job.state)}</span>
+          <span class="kind-badge">step ${Number(job.step || 0).toLocaleString()}</span>
+          ${job.reason ? `<span class="kind-badge">${escapeHtml(job.reason)}</span>` : ''}
+          ${job.state === 'training' ? `<button type="button" class="btn btn-secondary secondary server-job-stop" data-id="${escapeHtml(job.id)}">Stop</button>` : ''}
+          <button type="button" class="btn btn-secondary secondary server-job-delete" data-id="${escapeHtml(job.id)}">Delete</button>
+        </div>`,
+        )
+        .join('')
+    : '<span class="stats">No jobs</span>';
+}
+
+async function refreshServerJobs() {
+  try {
+    serverJobs = await (await serverBackend()).listRuns();
+    serverReadOk();
+  } catch (error) {
+    serverJobs = [];
+    reportServerError("Could not read the server's jobs", error);
+  }
+  renderServerJobs();
+}
+
+$('server-jobs').addEventListener('click', async (event) => {
+  const stop = event.target.closest('.server-job-stop');
+  const del = event.target.closest('.server-job-delete');
+  if (!stop && !del) return;
+  try {
+    const backend = await serverBackend();
+    if (stop) await backend.stopSession(stop.dataset.id);
+    else if (window.confirm('Delete this job and its saved model from the server?')) {
+      await backend.removeSession(del.dataset.id);
+    }
+  } catch (error) {
+    reportServerError('Could not change the job', error);
+  }
+  await refreshServerJobs();
+});
+
+async function refreshServerLibrary() {
+  try {
+    serverDocuments = await serverLibraryList();
+    const ids = new Set(serverDocuments.map((d) => d.id));
+    serverSelected = new Set([...serverSelected].filter((id) => ids.has(id)));
+    serverReadOk();
+  } catch (error) {
+    serverDocuments = [];
+    reportServerError("Could not read the server's documents", error);
+  }
+  renderServerLibrary();
+}
+
+setInterval(() => {
+  if (!$('tab-server').hidden) refreshServerJobs();
+}, 5000);
+
+$('server-refresh-btn').addEventListener('click', () => {
+  refreshServerJobs();
+  refreshServerLibrary();
+});
+$('server-filter').addEventListener('input', renderServerLibrary);
+$('server-select-shown-btn').addEventListener('click', () => {
+  for (const d of shownServerDocuments()) serverSelected.add(d.id);
+  renderServerLibrary();
+});
+$('server-clear-btn').addEventListener('click', () => {
+  serverSelected.clear();
+  renderServerLibrary();
+});
+$('server-library').addEventListener('change', (event) => {
+  const box = event.target.closest('.server-pick');
+  if (!box) return;
+  if (box.checked) serverSelected.add(box.dataset.id);
+  else serverSelected.delete(box.dataset.id);
+  renderServerLibrary();
+});
+$('server-add-btn').addEventListener('click', async () => {
+  const entries = serverDocuments.filter((d) => serverSelected.has(d.id)).map((d) => ({ url: d.url, meta: {} }));
+  switchTab('corpus');
+  await startImportJob(entries, { fromLibrary: true });
+});
+$('server-delete-btn').addEventListener('click', async () => {
+  const picked = serverDocuments.filter((d) => serverSelected.has(d.id));
+  if (!window.confirm(`Delete ${picked.length.toLocaleString()} documents from the server?`)) return;
+  const backend = await serverBackend();
+  for (const d of picked) {
+    try {
+      await backend.deleteLibraryDocument(d.id);
+      serverSelected.delete(d.id);
+    } catch (error) {
+      reportServerError('Could not delete a document', error);
+      break;
+    }
+  }
+  await refreshServerLibrary();
+});
 
 function formatCount(n) {
   if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
@@ -1730,7 +1884,7 @@ $('meta-use').addEventListener('change', () =>
 /// is added; a failure stays as a row until removed.
 let importAdds = Promise.resolve();
 
-async function startImportJob(entries) {
+async function startImportJob(entries, { fromLibrary = false } = {}) {
   if (importJob && !importJob.done) {
     showError('A download job is already running.');
     return;
@@ -1757,13 +1911,15 @@ async function startImportJob(entries) {
   entries = todo;
   const options = readImportOptions();
   let server = null;
-  if (options.mode !== 'local') {
+  if (fromLibrary || options.mode !== 'local') {
     const { url, token } = await currentRemoteServerConfig();
     if (!url) {
       showError('Set the server address in Settings first.');
       return;
     }
-    server = { baseUrl: url, token, keep: options.keepOnServer, prepare: options.mode === 'server' };
+    server = {
+      baseUrl: url, token, keep: options.keepOnServer, prepare: !fromLibrary && options.mode === 'server', library: fromLibrary,
+    };
   }
   const controller = new AbortController();
   const job = { controller, done: false };
@@ -3284,6 +3440,12 @@ async function currentRemoteServerConfig() {
     url: $('remote-server-url').value.trim(),
     token: $('remote-server-token').value,
   };
+}
+
+/// A client for the configured server, for one-off requests.
+async function serverBackend() {
+  const { url, token } = await currentRemoteServerConfig();
+  return new RemoteBackend({ baseUrl: url, token });
 }
 
 /// Swaps `trainingBackend` to match `pref` ('gpu' or 'remote'), building
