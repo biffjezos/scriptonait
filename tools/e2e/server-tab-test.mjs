@@ -31,6 +31,7 @@ const hostileRuns = [
   { id: payload, state: payload, step: payload, reason: payload },
   { id: 'run-2', state: 'finished', step: 12, reason: 'stopped' },
   { id: 5, state: 'training' },
+  { id: '../x?y', state: 'training', step: 1 },
 ];
 
 // --- the cleaning ----------------------------------------------------------
@@ -39,10 +40,12 @@ check('a library entry with a bad id or url is dropped', library.length === 2 &&
 check('bytes that are not a number become 0, and plain only when true', library[0].bytes === 0 && library[0].plain === false && library[1].bytes === 2048 && library[1].plain === true);
 check('anything that is not a list is an empty list', cleanLibrary({ a: 1 }).length === 0 && cleanRuns('x').length === 0);
 const runs = cleanRuns(hostileRuns);
-check('a run without a string id and state is dropped; its step is a number', runs.length === 2 && runs.every((r) => typeof r.step === 'number'), JSON.stringify(runs.map((r) => r.step)));
+check('a run without a string id and state is dropped; its step is a number', runs.length === 3 && runs.every((r) => typeof r.step === 'number'), JSON.stringify(runs.map((r) => r.step)));
+
 
 // --- the page --------------------------------------------------------------
 const siteDir = process.argv[2];
+const requested = [];
 if (siteDir) {
   const { chromium } = createRequire(import.meta.url)('playwright');
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
@@ -51,6 +54,7 @@ if (siteDir) {
     const u = new URL(req.url, 'http://x').pathname;
     if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
     const json = (body) => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    requested.push(`${req.method} ${req.url}`);
     if (u === '/api/library') return json(hostileLibrary);
     if (u === '/api/sessions') return json(hostileRuns);
     const file = path.join(siteDir, decodeURIComponent(u).replace(/\/$/, '/index.html'));
@@ -80,7 +84,13 @@ if (siteDir) {
     summary: document.getElementById('server-summary').textContent,
   }));
   check('no markup from the server reaches the page', !seen.injected && seen.images === 0, JSON.stringify(seen));
-  check('the clean entries are drawn', seen.rows === 2 && seen.jobs === 2, `${seen.rows} documents, ${seen.jobs} jobs`);
+  check('the clean entries are drawn', seen.rows === 2 && seen.jobs === 3, `${seen.rows} documents, ${seen.jobs} jobs`);
+  page.on('dialog', (dialog) => dialog.accept());
+  await page.click('.server-job-stop[data-id="../x?y"]');
+  await page.click('.server-job-delete[data-id="../x?y"]');
+  await page.waitForTimeout(800);
+  const paths = requested.filter((r) => r.startsWith('POST') || r.startsWith('DELETE'));
+  check('an id with / and ? stays one encoded path segment', paths.length === 2 && paths.every((r) => /\/api\/session\/\.\.%2Fx%3Fy(\/train\/stop)?$/.test(r.split(' ')[1])), paths.join(' | '));
   check('no page error', errors.length === 0, errors.join(' | '));
   await browser.close();
   web.close();

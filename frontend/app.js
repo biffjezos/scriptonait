@@ -573,9 +573,10 @@ $('server-add-btn').addEventListener('click', async () => {
 $('server-delete-btn').addEventListener('click', async () => {
   const picked = serverDocuments.filter((d) => serverSelected.has(d.id));
   if (!window.confirm(`Delete ${picked.length.toLocaleString()} documents from the server?`)) return;
+  const backend = await serverBackend();
   for (const d of picked) {
     try {
-      await (await serverBackend()).deleteLibraryDocument(d.id);
+      await backend.deleteLibraryDocument(d.id);
       serverSelected.delete(d.id);
     } catch (error) {
       reportServerError('Could not delete a document', error);

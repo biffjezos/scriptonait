@@ -116,6 +116,24 @@ pub fn pretokenize(text: &str) -> Vec<&str> {
     chunks
 }
 
+/// Which part of vocabulary training is running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrainPhase {
+    /// Counting words, one text at a time.
+    Counting,
+    /// Learning merges, one at a time.
+    Merging,
+}
+
+/// How far vocabulary training has got: `done` of `total` texts while
+/// counting, or merges learned of merges wanted while merging.
+#[derive(Clone, Copy, Debug)]
+pub struct TrainProgress {
+    pub phase: TrainPhase,
+    pub done: usize,
+    pub total: usize,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Tokenizer {
     /// Learned merges in learned order: `merges[n]` produces id
@@ -252,11 +270,22 @@ impl Tokenizer {
     /// from pair to the words containing it means each merge only touches
     /// the words it actually affects.
     pub fn train(texts: &[&str], target_vocab_size: usize) -> Self {
+        Self::train_with_progress(texts, target_vocab_size, &mut |_| {})
+    }
+
+    /// `train`, reporting where it is: once per text while counting words,
+    /// then once per merge learned.
+    pub fn train_with_progress(
+        texts: &[&str],
+        target_vocab_size: usize,
+        report: &mut dyn FnMut(TrainProgress),
+    ) -> Self {
         let mut word_counts: HashMap<&str, u64> = HashMap::new();
-        for text in texts {
+        for (done, text) in texts.iter().enumerate() {
             for chunk in pretokenize(text) {
                 *word_counts.entry(chunk).or_insert(0) += 1;
             }
+            report(TrainProgress { phase: TrainPhase::Counting, done: done + 1, total: texts.len() });
         }
 
         let mut words: Vec<Vec<u32>> = Vec::with_capacity(word_counts.len());
@@ -291,6 +320,11 @@ impl Tokenizer {
             let Some(pair) = best else { break };
             let new_id = FIRST_MERGE_ID + merges.len() as u32;
             merges.push(pair);
+            report(TrainProgress {
+                phase: TrainPhase::Merging,
+                done: merges.len(),
+                total: target_vocab_size.saturating_sub(BASE_VOCAB_SIZE),
+            });
 
             let affected: Vec<usize> = containing.get(&pair).map(|s| s.iter().copied().collect()).unwrap_or_default();
             for w in affected {
@@ -490,6 +524,23 @@ mod tests {
         ] {
             assert_eq!(t.decode(&t.encode(sample)), sample, "round trip failed for {sample:?}");
         }
+    }
+
+    #[test]
+    fn training_reports_each_text_then_each_merge() {
+        let text = training_text();
+        let texts = [text.as_str(), text.as_str(), text.as_str()];
+        let mut counting = Vec::new();
+        let mut merging = Vec::new();
+        let trained = Tokenizer::train_with_progress(&texts, BASE_VOCAB_SIZE + 20, &mut |p| match p.phase {
+            TrainPhase::Counting => counting.push((p.done, p.total)),
+            TrainPhase::Merging => merging.push((p.done, p.total)),
+        });
+        assert_eq!(counting, vec![(1, 3), (2, 3), (3, 3)]);
+        assert_eq!(merging.len(), trained.vocab_size() - BASE_VOCAB_SIZE);
+        assert!(merging.iter().enumerate().all(|(i, &(done, total))| done == i + 1 && total == 20));
+        let plain = Tokenizer::train(&texts, BASE_VOCAB_SIZE + 20);
+        assert_eq!(plain.to_bytes(), trained.to_bytes());
     }
 
     #[test]

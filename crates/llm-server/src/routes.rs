@@ -22,8 +22,8 @@ use crate::auth;
 use crate::gpu_actor::{self, TrainSettings, TrainStream};
 use crate::protocol::{
     AddSourcesRequest, AddSourcesResponse, BenchmarkResponse, BenchmarkRowOut, CreateSessionRequest,
-    CreateSessionResponse, ErrorResponse, HealthResponse, LearnVocabularyRequest, LearnVocabularyResponse,
-    SettingsRequest, StatusResponse, TrainSettingsPatch, TrainStartRequest,
+    CreateSessionResponse, ErrorResponse, HealthResponse, LearnVocabularyRequest, SettingsRequest, StatusResponse,
+    TrainSettingsPatch, TrainStartRequest,
 };
 use crate::state::AppState;
 
@@ -38,7 +38,7 @@ pub fn router(state: AppState) -> Router {
         .route("/library/:id", get(crate::library::get_document).delete(crate::library::delete_document))
         .route("/session/:id", get(session_status).delete(delete_session))
         .route("/session/:id/sources", post(add_sources))
-        .route("/session/:id/vocabulary", post(learn_vocabulary))
+        .route("/session/:id/vocabulary", post(learn_vocabulary).get(vocabulary_status))
         .route("/session/:id/benchmark", post(benchmark))
         .route("/session/:id/train/start", post(start_training))
         .route("/session/:id/train/stop", post(stop_training))
@@ -224,6 +224,7 @@ async fn delete_session(
             let _ = std::fs::remove_dir_all(gpu_actor::sources_path(dir, &id));
         }
     }
+    state.vocabulary.remove(&id);
     match state.gpu.delete_session(id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => error_response(StatusCode::SERVICE_UNAVAILABLE, err),
@@ -282,9 +283,23 @@ async fn learn_vocabulary(
     Path(id): Path<String>,
     Json(req): Json<LearnVocabularyRequest>,
 ) -> Response {
-    match state.gpu.learn_vocabulary(id, req.vocab_size).await {
-        Ok((vocab_size, params)) => Json(LearnVocabularyResponse { vocab_size, params }).into_response(),
-        Err(err) => error_response(StatusCode::CONFLICT, err),
+    let Some(job) = state.vocabulary.start(&id) else {
+        return error_response(StatusCode::CONFLICT, "the vocabulary is already being learned".to_string());
+    };
+    let gpu = state.gpu.clone();
+    tokio::spawn(async move {
+        let result = gpu.learn_vocabulary(id, req.vocab_size, job.clone()).await;
+        job.finish(result);
+    });
+    StatusCode::ACCEPTED.into_response()
+}
+
+/// How far the vocabulary job of a session has got, or its outcome. Read from
+/// shared numbers, not from the GPU actor, which is busy doing the learning.
+async fn vocabulary_status(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match state.vocabulary.get(&id) {
+        Some(job) => Json(job.status()).into_response(),
+        None => error_response(StatusCode::NOT_FOUND, "no vocabulary job on that session".to_string()),
     }
 }
 

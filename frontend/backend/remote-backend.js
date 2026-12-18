@@ -26,6 +26,15 @@ const SOURCE_UPLOAD_CHARS = 8_000_000;
 /// The server sends a keep-alive every 15 s; a stream silent for three of
 /// those is dropped and reopened.
 const STREAM_SILENCE_MS = 45_000;
+const VOCABULARY_POLL_MS = 1000;
+const VOCABULARY_POLL_FAILURES = 30;
+
+function vocabularyPhaseText({ phase, done, total, elapsed_seconds: elapsed }) {
+  const seconds = Math.round(elapsed);
+  const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const what = phase === 'counting' ? 'Counting words: document' : 'Learning the vocabulary: token';
+  return `${what} ${done.toLocaleString()} of ${total.toLocaleString()} · ${time}`;
+}
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
 
@@ -189,19 +198,30 @@ export class RemoteBackend extends Backend {
     if (!this.baseUrl) throw new Error('no remote server URL is set');
   }
 
-  async postJson(path, body) {
+  /// The one place a request to the server is made: its address, its token,
+  /// and the same wording when it cannot be reached (the id in the path elided).
+  async request(method, path, body) {
     this.ensureConfigured();
-    let res;
-    try {
-      res = await fetch(`${this.baseUrl}${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...this.authHeaders() },
-        body: JSON.stringify(body),
-      });
-    } catch (error) {
-      throw new Error(`could not reach the remote server (POST ${path.replace(/\/session\/[^/]+/, '/session/…')}): ${(error && error.message) || error}`);
+    const headers = { ...this.authHeaders() };
+    const init = { method, headers };
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
     }
-    return this.readJsonResponse(res);
+    try {
+      return await fetch(`${this.baseUrl}${path}`, init);
+    } catch (error) {
+      const named = path.replace(/\/(session|library)\/[^/]+/, '/$1/…');
+      throw new Error(`could not reach the remote server (${method} ${named}): ${(error && error.message) || error}`);
+    }
+  }
+
+  async postJson(path, body) {
+    return this.readJsonResponse(await this.request('POST', path, body));
+  }
+
+  async getJson(path) {
+    return this.readJsonResponse(await this.request('GET', path));
   }
 
   async readJsonResponse(res) {
@@ -279,43 +299,49 @@ export class RemoteBackend extends Backend {
     return cleanLibrary(await this.getJson('/library'));
   }
 
+  /// An id from a server is one path segment, whatever it contains.
   async deleteLibraryDocument(id) {
-    await this.sendRequest('DELETE', `/library/${id}`);
+    await this.readJsonResponse(await this.request('DELETE', `/library/${encodeURIComponent(id)}`));
   }
 
   async stopSession(sessionId) {
-    await this.postJson(`/session/${sessionId}/train/stop`, {});
+    await this.postJson(`/session/${encodeURIComponent(sessionId)}/train/stop`, {});
   }
 
   async removeSession(sessionId) {
-    await this.sendRequest('DELETE', `/session/${sessionId}`);
+    await this.readJsonResponse(await this.request('DELETE', `/session/${encodeURIComponent(sessionId)}`));
   }
 
-  async getJson(path) {
-    return this.readJsonResponse(await this.sendRequest('GET', path));
-  }
-
-  async sendRequest(method, path) {
-    this.ensureConfigured();
-    let res;
-    try {
-      res = await fetch(`${this.baseUrl}${path}`, { method, headers: this.authHeaders() });
-    } catch (error) {
-      throw new Error(`could not reach the remote server (${method} ${path.replace(/\/(session|library)\/[^/]+/, '/$1/…')}): ${(error && error.message) || error}`);
+  /// Starts the server's vocabulary job and follows it to the end. The job
+  /// runs for as long as the corpus needs; each request here is short, so a
+  /// tunnel that cuts long requests cannot cut it.
+  async learnVocabulary(vocabSize) {
+    const sessionId = this.sessionId;
+    const path = `/session/${sessionId}/vocabulary`;
+    this.emit('remote-phase', { text: 'Learning the vocabulary on the server…' });
+    await this.postJson(path, { vocab_size: vocabSize });
+    let failures = 0;
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, VOCABULARY_POLL_MS));
+      if (this.closed || this.sessionId !== sessionId) throw new Error('vocabulary learning was left');
+      let status;
+      try {
+        status = await this.getJson(path);
+        failures = 0;
+      } catch (error) {
+        if (++failures >= VOCABULARY_POLL_FAILURES) {
+          throw new Error(`could not read the vocabulary status (GET /session/…/vocabulary): ${(error && error.message) || error}`);
+        }
+        continue;
+      }
+      if (status.state === 'done') return status;
+      if (status.state === 'failed') throw new Error(status.error);
+      this.emit('remote-phase', { text: vocabularyPhaseText(status) });
     }
-    if (!res.ok) throw new Error(`${method} ${path.replace(/\/(session|library)\/[^/]+/, '/$1/…')}: HTTP ${res.status}`);
-    return res;
   }
 
   async listSessions() {
-    this.ensureConfigured();
-    let res;
-    try {
-      res = await fetch(`${this.baseUrl}/sessions`, { headers: this.authHeaders() });
-    } catch (error) {
-      throw new Error(`could not reach the remote server: ${(error && error.message) || error}`);
-    }
-    return this.readJsonResponse(res);
+    return this.getJson('/sessions');
   }
 
   /// The one way back to a run: asks the server what it has and follows
@@ -463,8 +489,7 @@ export class RemoteBackend extends Backend {
       // real one from the corpus it was just sent, rebuilds the model, and
       // sends it back so this page's copy has the same vocabulary.
       if (learnVocabulary) {
-        this.emit('remote-phase', { text: 'Learning the vocabulary on the server…' });
-        const learned = await this.postJson(`/session/${this.sessionId}/vocabulary`, { vocab_size: vocabSize });
+        const learned = await this.learnVocabulary(vocabSize);
         console.info('[scriptonait] vocabulary learned on the server', learned);
         created.vocab_size = learned.vocab_size;
         created.params = learned.params;
