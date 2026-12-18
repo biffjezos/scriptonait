@@ -117,8 +117,10 @@ export class RemoteBackend extends Backend {
     this.remoteOnly = false;
     this.remoteModelConfig = null;
     this.remoteModelCreated = null;
-    /// True only while the server has a run going on this session. Settings,
-    /// Stop and the final download are for a run; with none, they are not sent.
+    /// A client-side guard: true while the server has a run going on this
+    /// session. Written only by startTraining, reattach, setSession(null) and
+    /// handleStopped. It goes away with the shared session state machine
+    /// (consolidation plan, phase 3), which owns the run state.
     this.running = false;
   }
 
@@ -550,7 +552,9 @@ export class RemoteBackend extends Backend {
   }
 
   async stopTraining() {
-    if (!this.sessionId || !this.running) return { stopping: false };
+    // Stop is the user's own action: it is sent whenever a session is followed,
+    // whatever this side believes, and the server's answer is shown.
+    if (!this.sessionId) return { stopping: false };
     await this.postJson(`/session/${this.sessionId}/train/stop`, {});
     return { stopping: true };
   }

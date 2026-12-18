@@ -518,7 +518,7 @@ $('server-jobs').addEventListener('click', async (event) => {
     if (stop) await backend.stopSession(stop.dataset.id);
     else if (window.confirm('Delete this job and its saved model from the server?')) {
       await backend.removeSession(del.dataset.id);
-      if (trainingBackend !== localBackend && trainingBackend.release) trainingBackend.release(del.dataset.id);
+      trainingBackend.release(del.dataset.id);
     }
   } catch (error) {
     reportServerError('Could not change the job', error);
@@ -3944,7 +3944,13 @@ $('cfg-layer-sharing').addEventListener('change', () => {
 $('train-stop-btn').addEventListener('click', () => {
   $('train-stop-btn').disabled = true;
   $('train-stats').textContent = 'Stopping after this step…';
-  trainCall('stop', {}, [], 0).catch(() => {});
+  trainCall('stop', {}, [], 0)
+    .then((result) => {
+      if (result && result.stopping === false && trainingBackendPref === 'remote') {
+        notice('There is no run to stop.', 'info');
+      }
+    })
+    .catch((error) => showError(error));
 });
 
 /// Both curves on one pair of axes: training loss, and the held-out loss

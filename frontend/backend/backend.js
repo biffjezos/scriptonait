@@ -25,4 +25,10 @@ export class Backend {
   onStream(type, handler) {
     throw new Error('not implemented');
   }
+
+  /// Stop following the run `sessionId`. Only a backend that follows a
+  /// server-side run has one; every other backend has nothing to release.
+  release(sessionId) {
+    return false;
+  }
 }
