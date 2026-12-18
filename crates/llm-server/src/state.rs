@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use crate::activity::Activity;
 use crate::gpu_actor::GpuActorHandle;
-use crate::vocabulary::VocabularyJobs;
+use crate::jobs::Jobs;
 
 /// Shared across every request. `Clone` is cheap: `GpuActorHandle` is
 /// just a channel sender, and `token` is compared, never mutated.
@@ -17,5 +17,5 @@ pub struct AppState {
     pub token: Option<String>,
     pub data_dir: Option<PathBuf>,
     pub activity: Arc<Activity>,
-    pub vocabulary: Arc<VocabularyJobs>,
+    pub jobs: Arc<Jobs>,
 }

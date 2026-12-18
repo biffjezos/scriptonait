@@ -272,14 +272,15 @@ impl Corpus {
 
     /// Learn a vocabulary of exactly `target` tokens (or fewer, if the
     /// text runs out of merges worth learning).
-    pub fn learn_vocabulary_exact(&mut self, target: usize) -> Option<usize> {
-        self.learn_vocabulary_with_progress(target, &mut |_| {})
+    pub fn learn_vocabulary_exact(&mut self, target: usize, cache: &VocabularyCache) -> Option<usize> {
+        self.learn_vocabulary_with_progress(target, cache, &mut |_| {})
     }
 
     /// `learn_vocabulary_exact`, reporting progress as it goes.
     pub fn learn_vocabulary_with_progress(
         &mut self,
         target: usize,
+        cache: &VocabularyCache,
         report: &mut dyn FnMut(crate::tokenizer::TrainProgress),
     ) -> Option<usize> {
         let texts: Vec<&str> =
@@ -287,7 +288,7 @@ impl Corpus {
         if texts.is_empty() {
             return None;
         }
-        let tokenizer = Tokenizer::train_with_progress(&texts, target, report);
+        let tokenizer = cache.learn(&texts, target, report);
         let size = tokenizer.vocab_size();
         self.set_tokenizer(tokenizer);
         Some(size)
@@ -379,6 +380,70 @@ impl Corpus {
     }
 }
 
+/// How many learned vocabularies a `VocabularyCache` keeps.
+const VOCABULARY_CACHE_ENTRIES: usize = 4;
+
+/// What a learned vocabulary was learned from: a hash of the texts, with their
+/// number and total length beside it so that two different corpora do not
+/// share a key on the hash alone.
+#[derive(PartialEq)]
+struct VocabularyKey {
+    fingerprint: u64,
+    bytes: usize,
+    texts: usize,
+    target: usize,
+}
+
+impl VocabularyKey {
+    fn of(texts: &[&str], target: usize) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for text in texts {
+            text.hash(&mut hasher);
+        }
+        Self { fingerprint: hasher.finish(), bytes: texts.iter().map(|t| t.len()).sum(), texts: texts.len(), target }
+    }
+}
+
+/// Vocabularies already learned, so a new run on the same text does not count
+/// the same words again. Whoever learns vocabularies owns one (the server's GPU
+/// thread, the browser's worker) and hands it to every learn; nothing is shared
+/// behind the caller's back. Keeps up to `VOCABULARY_CACHE_ENTRIES`, oldest
+/// dropped first.
+#[derive(Default)]
+pub struct VocabularyCache {
+    entries: std::sync::Mutex<Vec<(VocabularyKey, Vec<u8>)>>,
+}
+
+impl VocabularyCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The vocabulary for `texts` at `target` tokens: the one already learned
+    /// from exactly this text, or a newly learned one, which is kept.
+    fn learn(
+        &self,
+        texts: &[&str],
+        target: usize,
+        report: &mut dyn FnMut(crate::tokenizer::TrainProgress),
+    ) -> Tokenizer {
+        let key = VocabularyKey::of(texts, target);
+        let kept = self.entries.lock().unwrap().iter().find(|(k, _)| *k == key).map(|(_, bytes)| bytes.clone());
+        if let Some(tokenizer) = kept.and_then(|bytes| Tokenizer::from_bytes(&bytes).ok()) {
+            return tokenizer;
+        }
+        let tokenizer = Tokenizer::train_with_progress(texts, target, report);
+        let mut entries = self.entries.lock().unwrap();
+        entries.retain(|(k, _)| *k != key);
+        if entries.len() >= VOCABULARY_CACHE_ENTRIES {
+            entries.remove(0);
+        }
+        entries.push((key, tokenizer.to_bytes()));
+        tokenizer
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,5 +517,56 @@ mod tests {
         assert_eq!(c.cleaned_text("a"), Some("  Hello world"));
         c.remove("a");
         assert_eq!(c.cleaned_text("a"), None);
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_cache_tests {
+    use super::*;
+
+    #[test]
+    fn the_same_text_and_target_reuses_the_vocabulary_instead_of_counting_again() {
+        let cache = VocabularyCache::new();
+        let text = "the quick brown fox jumps over the lazy dog ".repeat(40);
+        let mut first_reports = 0;
+        let first = cache.learn(&[text.as_str()], 300, &mut |_| first_reports += 1);
+        let mut second_reports = 0;
+        let second = cache.learn(&[text.as_str()], 300, &mut |_| second_reports += 1);
+        assert!(first_reports > 0);
+        assert_eq!(second_reports, 0, "a repeat run must not count again");
+        assert_eq!(first.to_bytes(), second.to_bytes());
+        let other = cache.learn(&[text.as_str()], 280, &mut |_| {});
+        assert_ne!(first.to_bytes(), other.to_bytes());
+    }
+
+    #[test]
+    fn a_cache_of_its_own_shares_nothing_with_another() {
+        let text = "the quick brown fox jumps over the lazy dog ".repeat(40);
+        VocabularyCache::new().learn(&[text.as_str()], 300, &mut |_| {});
+        let mut reports = 0;
+        VocabularyCache::new().learn(&[text.as_str()], 300, &mut |_| reports += 1);
+        assert!(reports > 0);
+    }
+
+    #[test]
+    fn the_key_tells_apart_texts_that_differ_in_count_or_length() {
+        let a = VocabularyKey::of(&["ab", "c"], 300);
+        assert!(a == VocabularyKey::of(&["ab", "c"], 300));
+        assert!(a != VocabularyKey::of(&["abc"], 300));
+        assert!(a != VocabularyKey::of(&["ab", "d"], 300));
+        assert!(a != VocabularyKey::of(&["ab", "c"], 301));
+    }
+
+    #[test]
+    fn only_the_newest_vocabularies_are_kept() {
+        let cache = VocabularyCache::new();
+        let text = "the quick brown fox jumps over the lazy dog ".repeat(40);
+        for target in 270..270 + VOCABULARY_CACHE_ENTRIES + 1 {
+            cache.learn(&[text.as_str()], target, &mut |_| {});
+        }
+        assert_eq!(cache.entries.lock().unwrap().len(), VOCABULARY_CACHE_ENTRIES);
+        let mut reports = 0;
+        cache.learn(&[text.as_str()], 270, &mut |_| reports += 1);
+        assert!(reports > 0, "the oldest was dropped");
     }
 }

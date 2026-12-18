@@ -8,6 +8,25 @@ use llm_core::model::ModelWeights;
 use crate::dto::SourceStats;
 use crate::WasmLLM;
 
+/// The vocabularies this page has learned, owned by the worker and handed to
+/// every `learn_vocabulary`, so a new model on the same text reuses them.
+#[wasm_bindgen]
+pub struct WasmVocabularyCache(llm_core::corpus::VocabularyCache);
+
+#[wasm_bindgen]
+impl WasmVocabularyCache {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self(llm_core::corpus::VocabularyCache::new())
+    }
+}
+
+impl Default for WasmVocabularyCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[wasm_bindgen]
 impl WasmLLM {
     /// Cleans and tokenizes `raw_text`, storing (or replacing, if `id`
@@ -140,9 +159,9 @@ impl WasmLLM {
     /// the embedding table. Without it every token is one byte, which
     /// costs about four times the tokens - and therefore four times the
     /// training time - for the same text.
-    pub fn learn_vocabulary(&self, vocab_size: u32) -> Result<u32, JsValue> {
+    pub fn learn_vocabulary(&self, cache: &WasmVocabularyCache, vocab_size: u32) -> Result<u32, JsValue> {
         self.acquire()?;
-        let result = self.learn_vocabulary_inner(vocab_size);
+        let result = self.learn_vocabulary_inner(&cache.0, vocab_size);
         self.release();
         Ok(result)
     }
@@ -194,7 +213,7 @@ impl WasmLLM {
 }
 
 impl WasmLLM {
-    fn learn_vocabulary_inner(&self, vocab_size: u32) -> u32 {
+    fn learn_vocabulary_inner(&self, cache: &llm_core::corpus::VocabularyCache, vocab_size: u32) -> u32 {
         let inner = &mut *self.0.borrow_mut();
         let current = inner.corpus.tokenizer().vocab_size() as u32;
         // A trained model's weights are indexed by the vocabulary that
@@ -208,7 +227,7 @@ impl WasmLLM {
         } else {
             inner.config.auto_vocab_size(inner.corpus.cleaned_chars())
         };
-        let Some(size) = inner.corpus.learn_vocabulary_exact(target) else {
+        let Some(size) = inner.corpus.learn_vocabulary_exact(target, cache) else {
             return current;
         };
         // The embedding table is one row per token, so a new vocabulary

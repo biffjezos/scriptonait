@@ -204,6 +204,15 @@ try {
     check('training from a document kept on the server works', again.started && resumeFrom.stopped[0].reason === 'finished', resumeFrom.phases.join(' | '));
   }
 
+  // --- Auto batch size: the server measures itself as a job the page polls ----
+  const auto = pageBackend();
+  const measuredRun = await auto.backend.call('train', {
+    checkpointBase64: Buffer.from(run.events.checkpoints.at(-1).bytes).toString('base64'),
+    sources, batchSize: 0, peakLearningRate: 1e-3, maxSteps: 1, autosaveFrequencySteps: 1000,
+  });
+  await until('the measured run to end', () => auto.events.stopped.length > 0 || auto.events.fatal.length > 0, 120000);
+  check('an Auto batch size is measured by the server and the run starts', measuredRun.started && auto.events.stopped[0] && auto.events.stopped[0].reason === 'finished' && auto.events.phases.some((p) => /Measuring the server/.test(p)), auto.events.fatal.join('; ') || auto.events.phases.join(' | '));
+
   // --- a run that is over before the page connects ----------------------------
   const quick = pageBackend();
   await quick.backend.call('train', {

@@ -691,12 +691,14 @@ enum Command {
         /// 0 asks for the size computed from the model's shape and the corpus.
         vocab_size: usize,
         /// Told how far the learning has got, for the status poll.
-        job: Arc<crate::vocabulary::VocabularyJob>,
+        job: Arc<crate::jobs::Job>,
         reply: oneshot::Sender<Result<(usize, f64), String>>,
     },
     Benchmark {
         session_id: SessionId,
         ceiling_ms: f64,
+        /// Told how far the timing has got, and the clock its deadline runs on.
+        job: Arc<crate::jobs::Job>,
         reply: oneshot::Sender<Result<BenchmarkResult, String>>,
     },
     StartTraining {
@@ -820,13 +822,18 @@ impl GpuActorHandle {
         &self,
         session_id: SessionId,
         vocab_size: usize,
-        job: Arc<crate::vocabulary::VocabularyJob>,
+        job: Arc<crate::jobs::Job>,
     ) -> Result<(usize, f64), String> {
         self.call(|reply| Command::LearnVocabulary { session_id, vocab_size, job, reply }).await?
     }
 
-    pub async fn benchmark(&self, session_id: SessionId, ceiling_ms: f64) -> Result<BenchmarkResult, String> {
-        self.call(|reply| Command::Benchmark { session_id, ceiling_ms, reply }).await?
+    pub async fn benchmark(
+        &self,
+        session_id: SessionId,
+        ceiling_ms: f64,
+        job: Arc<crate::jobs::Job>,
+    ) -> Result<BenchmarkResult, String> {
+        self.call(|reply| Command::Benchmark { session_id, ceiling_ms, job, reply }).await?
     }
 
     pub async fn start_training(&self, session_id: SessionId, settings: TrainSettings) -> Result<(), String> {
@@ -931,12 +938,12 @@ pub fn spawn(persist: Persist, backend: Backend) -> Result<GpuActorHandle, Strin
 }
 
 fn run(ctx: GpuBackend, rx: std_mpsc::Receiver<Command>, events: EventRegistry, persist: Persist) {
-    let mut sessions: HashMap<SessionId, Session> = HashMap::new();
-    let mut next_id: u64 = 1;
+    let mut actor =
+        Actor { sessions: HashMap::new(), next_id: 1, vocabularies: llm_core::corpus::VocabularyCache::new() };
     loop {
         match rx.recv_timeout(std::time::Duration::from_secs(1)) {
-            Ok(cmd) => handle(&ctx, &mut sessions, &mut next_id, &rx, &events, &persist, cmd),
-            Err(std_mpsc::RecvTimeoutError::Timeout) => evict_idle(&mut sessions, &events, &persist),
+            Ok(cmd) => handle(&ctx, &mut actor, &rx, &events, &persist, cmd),
+            Err(std_mpsc::RecvTimeoutError::Timeout) => evict_idle(&mut actor.sessions, &events, &persist),
             Err(std_mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
@@ -969,15 +976,23 @@ fn evict_idle(sessions: &mut HashMap<SessionId, Session>, events: &EventRegistry
     }
 }
 
+/// What the GPU thread keeps between commands, and nobody else touches.
+struct Actor {
+    sessions: HashMap<SessionId, Session>,
+    next_id: u64,
+    /// Learned vocabularies, kept for the next run on the same text.
+    vocabularies: llm_core::corpus::VocabularyCache,
+}
+
 fn handle(
     ctx: &GpuBackend,
-    sessions: &mut HashMap<SessionId, Session>,
-    next_id: &mut u64,
+    actor: &mut Actor,
     rx: &std_mpsc::Receiver<Command>,
     events: &EventRegistry,
     persist: &Persist,
     cmd: Command,
 ) {
+    let Actor { sessions, next_id, vocabularies } = actor;
     match cmd {
         Command::Health { reply } => {
             let _ = reply.send(health_info(ctx));
@@ -1114,7 +1129,13 @@ fn handle(
             } else {
                 session.config.auto_vocab_size(session.corpus.cleaned_chars())
             };
-            let Some(size) = session.corpus.learn_vocabulary_with_progress(target, &mut |p| job.report(p)) else {
+            let Some(size) = session.corpus.learn_vocabulary_with_progress(target, vocabularies, &mut |p| {
+                let phase = match p.phase {
+                    llm_core::tokenizer::TrainPhase::Counting => "counting",
+                    llm_core::tokenizer::TrainPhase::Merging => "merging",
+                };
+                job.report(phase, p.done, p.total);
+            }) else {
                 let _ = reply.send(Err("there is no text to learn a vocabulary from".to_string()));
                 return;
             };
@@ -1134,7 +1155,7 @@ fn handle(
             let _ = reply.send(Ok((size, session.config.param_count() as f64)));
         }
 
-        Command::Benchmark { session_id, ceiling_ms, reply } => {
+        Command::Benchmark { session_id, ceiling_ms, job, reply } => {
             let session = match loaded_session(sessions, &session_id, persist) {
                 Ok(session) => session,
                 Err(err) => {
@@ -1142,7 +1163,7 @@ fn handle(
                     return;
                 }
             };
-            let result = benchmark_session(ctx, session, ceiling_ms);
+            let result = benchmark_session(ctx, session, ceiling_ms, &job);
             // The timed steps changed the trainer's own copy of the
             // weights and its Adam state. Dropping it means the real run
             // builds a fresh one from the session's untouched weights.
@@ -1418,10 +1439,15 @@ fn run_training(
 /// takes longer than `ceiling_ms` (a long step makes Stop slow to land),
 /// and stopping once a bigger batch is no faster per token. The same rule
 /// the page's local benchmark follows.
-fn benchmark_session(ctx: &GpuBackend, session: &mut Session, ceiling_ms: f64) -> Result<BenchmarkResult, String> {
-    // Total time this may take, so a slow device cannot sit in it for long.
-    // The page waits on one request, and a Cloudflare tunnel ends a request
-    // that runs near 100 seconds, so this stays well under that.
+fn benchmark_session(
+    ctx: &GpuBackend,
+    session: &mut Session,
+    ceiling_ms: f64,
+    job: &crate::jobs::Job,
+) -> Result<BenchmarkResult, String> {
+    // Total time this may take, counted from when the job started (so the
+    // corpus being brought into memory counts too), so a slow device cannot
+    // sit in it for long.
     const BUDGET_SECONDS: f64 = 60.0;
     const CANDIDATES: [usize; 7] = [1, 2, 4, 8, 16, 32, 64];
     const MIN_GAIN: f64 = 1.05;
@@ -1430,16 +1456,17 @@ fn benchmark_session(ctx: &GpuBackend, session: &mut Session, ceiling_ms: f64) -
     let mut trainer = SessionTrainer::new(ctx, &session.config, &session.weights, t_len)
         .map_err(|err| format!("could not allocate training state: {err}"))?;
     let mut rng = Rng::seed_from_u64(7);
-    let started = Instant::now();
     let mut rows: Vec<BenchmarkRow> = Vec::new();
     let mut best: Option<usize> = None;
 
     const REPEATS: usize = 2;
     for &candidate in &CANDIDATES {
         let last = rows.last().map(|row| (row.batch_size, row.ms_per_step));
-        if !fits_budget(started.elapsed().as_secs_f64(), last, candidate, REPEATS, BUDGET_SECONDS) {
+        // The smallest batch is always timed: without one row there is no answer.
+        if !rows.is_empty() && !fits_budget(job.elapsed_seconds(), last, candidate, REPEATS, BUDGET_SECONDS) {
             break;
         }
+        job.report("timing", rows.len(), CANDIDATES.len());
         let Some(batch) = session.corpus.sample_batch(candidate, t_len, &mut rng) else { break };
         // lr 0: the numbers matter, not what the step learns.
         let step = |trainer: &mut SessionTrainer| {

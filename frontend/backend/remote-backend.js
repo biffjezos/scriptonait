@@ -26,12 +26,20 @@ const SOURCE_UPLOAD_CHARS = 8_000_000;
 /// The server sends a keep-alive every 15 s; a stream silent for three of
 /// those is dropped and reopened.
 const STREAM_SILENCE_MS = 45_000;
-const VOCABULARY_POLL_MS = 1000;
-const VOCABULARY_POLL_FAILURES = 30;
+const JOB_POLL_MS = 1000;
+const JOB_POLL_FAILURES = 30;
+
+function elapsedText(elapsed) {
+  const seconds = Math.round(elapsed);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function benchmarkPhaseText({ done, total, elapsed_seconds: elapsed }) {
+  return `Measuring the server: batch size ${done + 1} of ${total} · ${elapsedText(elapsed)}`;
+}
 
 function vocabularyPhaseText({ phase, done, total, elapsed_seconds: elapsed }) {
-  const seconds = Math.round(elapsed);
-  const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const time = elapsedText(elapsed);
   const what = phase === 'counting' ? 'Counting words: document' : 'Learning the vocabulary: token';
   return `${what} ${done.toLocaleString()} of ${total.toLocaleString()} · ${time}`;
 }
@@ -351,32 +359,36 @@ export class RemoteBackend extends Backend {
     await this.readJsonResponse(await this.request('DELETE', `/session/${encodeURIComponent(sessionId)}`));
   }
 
-  /// Starts the server's vocabulary job and follows it to the end. The job
-  /// runs for as long as the corpus needs; each request here is short, so a
-  /// tunnel that cuts long requests cannot cut it.
-  async learnVocabulary(vocabSize) {
+  /// Starts a job on the server and follows it until it ends: one request
+  /// starts it, short polls read how far it has got (each request is short, so a
+  /// tunnel that cuts long requests cannot cut it). Returns the job's result.
+  async runJob(kind, body, phaseText) {
     const sessionId = this.sessionId;
-    const path = `/session/${sessionId}/vocabulary`;
-    this.emit('remote-phase', { text: 'Learning the vocabulary on the server…' });
-    await this.postJson(path, { vocab_size: vocabSize });
+    const path = `/session/${encodeURIComponent(sessionId)}/${kind}`;
+    await this.postJson(path, body);
     let failures = 0;
     for (;;) {
-      await new Promise((resolve) => setTimeout(resolve, VOCABULARY_POLL_MS));
-      if (this.closed || this.sessionId !== sessionId) throw new Error('vocabulary learning was left');
+      await new Promise((resolve) => setTimeout(resolve, JOB_POLL_MS));
+      if (this.closed || this.sessionId !== sessionId) throw new Error(`${kind} was left`);
       let status;
       try {
         status = await this.getJson(path);
         failures = 0;
       } catch (error) {
-        if (++failures >= VOCABULARY_POLL_FAILURES) {
-          throw new Error(`could not read the vocabulary status (GET /session/…/vocabulary): ${(error && error.message) || error}`);
+        if (++failures >= JOB_POLL_FAILURES) {
+          throw new Error(`could not read the ${kind} status (GET /session/…/${kind}): ${(error && error.message) || error}`);
         }
         continue;
       }
-      if (status.state === 'done') return status;
+      if (status.state === 'done') return status.result;
       if (status.state === 'failed') throw new Error(status.error);
-      this.emit('remote-phase', { text: vocabularyPhaseText(status) });
+      this.emit('remote-phase', { text: phaseText(status) });
     }
+  }
+
+  async learnVocabulary(vocabSize) {
+    this.emit('remote-phase', { text: 'Learning the vocabulary on the server…' });
+    return this.runJob('vocabulary', { vocab_size: vocabSize }, vocabularyPhaseText);
   }
 
   async listSessions() {
@@ -542,7 +554,7 @@ export class RemoteBackend extends Backend {
       let batch = batchSize;
       if (!(batch > 0)) {
         this.emit('remote-phase', { text: 'Measuring the server…' });
-        const measured = await this.postJson(`/session/${this.sessionId}/benchmark`, {});
+        const measured = await this.runJob('benchmark', {}, benchmarkPhaseText);
         batch = measured.batch_size;
         console.info('[scriptonait] server benchmark', measured);
       }

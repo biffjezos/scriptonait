@@ -28,6 +28,9 @@
 // naming the file.
 let wasm = null;
 let llm = null;
+/// The vocabularies this worker has learned, kept for the next model built from
+/// the same text.
+let vocabularyCache = null;
 let wasmReady = null;
 /// True while a training run owns the GPU. Anything else that wants the
 /// device waits for it - the wasm side refuses overlapping GPU work, and
@@ -244,6 +247,7 @@ async function ensureWasm() {
       const module = await import('./pkg/wasm_app.js');
       await module.default();
       wasm = module;
+      vocabularyCache = new module.WasmVocabularyCache();
       log('wasm module ready');
     })().catch((error) => {
       // A failed load must not be cached as a pending promise, or every
@@ -2269,7 +2273,7 @@ const handlers = {
     // size, anything else the chosen one.
     const before = llm.vocab_size();
     const started = performance.now();
-    const size = llm.learn_vocabulary(vocabSize > 0 ? vocabSize : 0);
+    const size = llm.learn_vocabulary(vocabularyCache, vocabSize > 0 ? vocabSize : 0);
     if (size === before) {
       log(`vocabulary unchanged (${size} tokens) - a trained model keeps the one it learned with`);
       return { vocabSize: size, changed: false };
