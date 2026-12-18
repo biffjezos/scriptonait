@@ -167,11 +167,13 @@ impl ModelWeights {
 
     /// Inverse of `to_bytes`, validated against `config`'s expected shapes.
     pub fn from_bytes(bytes: &[u8], config: &ModelConfig) -> Result<Self, String> {
-        let mut w = Self::zeros(config);
-        let expected = w.param_count() * 4;
-        if bytes.len() != expected {
+        // Before `zeros`: the config may come from an untrusted file, and
+        // the buffer is what bounds how much it may ask to allocate.
+        let expected = config.param_count_wide().saturating_mul(4);
+        if bytes.len() as u64 != expected {
             return Err(format!("expected {expected} bytes for this config, got {}", bytes.len()));
         }
+        let mut w = Self::zeros(config);
         let mut offset = 0usize;
         for t in w.tensors_mut() {
             for v in t.iter_mut() {
@@ -788,6 +790,18 @@ mod tests {
         match ModelWeights::from_bytes(&[0u8; 3], &config) {
             Err(err) => assert!(err.contains("expected")),
             Ok(_) => panic!("expected an error for a truncated byte buffer"),
+        }
+    }
+
+    #[test]
+    fn from_bytes_refuses_a_huge_shape_without_allocating_it() {
+        let config =
+            ModelConfig { num_layers: 64, hidden_dim: 1 << 16, num_heads: 16, num_kv_heads: 16, ..Default::default() };
+        assert!(config.validate().is_ok());
+        assert!(config.param_count_wide() * 4 > 1 << 40);
+        match ModelWeights::from_bytes(&[0u8; 16], &config) {
+            Err(err) => assert!(err.contains("expected")),
+            Ok(_) => panic!("a 16-byte buffer cannot hold this shape"),
         }
     }
 

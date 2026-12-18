@@ -1111,6 +1111,11 @@ fn handle(
                 let _ = reply.send(Err("there is no text to learn a vocabulary from".to_string()));
                 return;
             };
+            let widened = ModelConfig { vocab_size: size, ..session.config };
+            if let Err(err) = check_fits_machine(&widened) {
+                let _ = reply.send(Err(err));
+                return;
+            }
             session.config.vocab_size = size;
             // A fresh random start for the new embedding table.
             let seed = std::time::SystemTime::now()
@@ -1461,6 +1466,12 @@ fn benchmark_session(ctx: &GpuBackend, session: &mut Session, ceiling_ms: f64) -
     Ok(BenchmarkResult { batch_size, rows })
 }
 
+/// Refuses a shape this machine's memory cannot hold, before its weights
+/// are allocated. The shape comes from a request or a file.
+fn check_fits_machine(config: &ModelConfig) -> Result<(), String> {
+    config.check_memory(crate::memory::limit_bytes()?).map_err(|err| err.to_string())
+}
+
 struct BuiltSession {
     config: ModelConfig,
     weights: ModelWeights,
@@ -1480,16 +1491,20 @@ fn build_session(spec: SessionSpec) -> Result<BuiltSession, String> {
         // byte-level tokenizer — the only kind this server builds a
         // from-scratch model with today, matching `wasm-app`'s own
         // `WasmLLM::new`.
-        SessionOrigin::Fresh { config, seed } => BuiltSession {
-            weights: ModelWeights::init(&config, seed),
-            config,
-            corpus: Corpus::with_tokenizer(Tokenizer::byte_level()),
-            step: 0,
-            tokens_seen: 0,
-            cuda_optimizer_state: None,
-        },
+        SessionOrigin::Fresh { config, seed } => {
+            check_fits_machine(&config)?;
+            BuiltSession {
+                weights: ModelWeights::init(&config, seed),
+                config,
+                corpus: Corpus::with_tokenizer(Tokenizer::byte_level()),
+                step: 0,
+                tokens_seen: 0,
+                cuda_optimizer_state: None,
+            }
+        }
         SessionOrigin::Checkpoint { bytes } => {
             let checkpoint = Checkpoint::from_bytes(&bytes)?;
+            check_fits_machine(&checkpoint.config)?;
             BuiltSession {
                 config: checkpoint.config,
                 weights: checkpoint.weights,
@@ -1509,6 +1524,16 @@ fn build_session(spec: SessionSpec) -> Result<BuiltSession, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shape_over_the_machines_memory_is_refused_before_it_is_allocated() {
+        let config =
+            ModelConfig { num_layers: 64, hidden_dim: 1 << 16, num_heads: 16, num_kv_heads: 16, ..Default::default() };
+        assert!(config.validate().is_ok());
+        let spec = SessionSpec { origin: SessionOrigin::Fresh { config, seed: 1 }, sources: Vec::new(), reuse: None };
+        let err = build_session(spec).err().expect("the shape cannot fit");
+        assert!(err.contains("needs about"), "{err}");
+    }
 
     fn settings() -> TrainSettings {
         TrainSettings {
