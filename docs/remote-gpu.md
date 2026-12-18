@@ -7,7 +7,7 @@ Any NVIDIA card works, tensor cores or not: the engine does FP32 math.
 ## Image
 
 `ghcr.io/biffjezos/scriptonait-llm-server:gpu`, built by
-`.github/workflows/llm-server-image.yml` from `dev`. Make the package public
+`.github/workflows/vast-server-image.yml` (`Dockerfile.vast`) from `dev`. Make the package public
 in the repository's package settings, or give the host registry credentials.
 
 ## vast.ai
