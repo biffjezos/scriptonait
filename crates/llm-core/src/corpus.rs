@@ -401,12 +401,7 @@ impl VocabularyKey {
         for text in texts {
             text.hash(&mut hasher);
         }
-        Self {
-            fingerprint: hasher.finish(),
-            bytes: texts.iter().map(|t| t.len()).sum(),
-            texts: texts.len(),
-            target,
-        }
+        Self { fingerprint: hasher.finish(), bytes: texts.iter().map(|t| t.len()).sum(), texts: texts.len(), target }
     }
 }
 

@@ -291,7 +291,9 @@ async fn learn_vocabulary(
     tokio::spawn(async move {
         let _ends = jobs::EndsJob(job.clone());
         let result = gpu.learn_vocabulary(id, req.vocab_size, job.clone()).await;
-        job.finish(result.map(|(vocab_size, params)| serde_json::json!({ "vocab_size": vocab_size, "params": params })));
+        job.finish(
+            result.map(|(vocab_size, params)| serde_json::json!({ "vocab_size": vocab_size, "params": params })),
+        );
     });
     StatusCode::ACCEPTED.into_response()
 }

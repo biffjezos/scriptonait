@@ -938,7 +938,8 @@ pub fn spawn(persist: Persist, backend: Backend) -> Result<GpuActorHandle, Strin
 }
 
 fn run(ctx: GpuBackend, rx: std_mpsc::Receiver<Command>, events: EventRegistry, persist: Persist) {
-    let mut actor = Actor { sessions: HashMap::new(), next_id: 1, vocabularies: llm_core::corpus::VocabularyCache::new() };
+    let mut actor =
+        Actor { sessions: HashMap::new(), next_id: 1, vocabularies: llm_core::corpus::VocabularyCache::new() };
     loop {
         match rx.recv_timeout(std::time::Duration::from_secs(1)) {
             Ok(cmd) => handle(&ctx, &mut actor, &rx, &events, &persist, cmd),
