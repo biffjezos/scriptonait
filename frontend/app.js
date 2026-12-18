@@ -297,7 +297,6 @@ const SETTING_HELP = {
   'metrics-every': { url: HELP_TRAIN_PLAN, text: 'Steps between held-out loss measurements.' },
   'opening-rate': { url: HELP_TRAIN_PLAN, text: "% of training windows drawn from a source's opening rather than a random offset." },
   'show-training-window': { url: HELP_TRAIN_PLAN, text: "Whether the current training batch's text is displayed live." },
-  'training-window-chars': { url: HELP_TRAIN_PLAN, text: 'Truncation length for the displayed training window.' },
   'sample-every': { url: HELP_TRAIN_PLAN, text: 'Steps between generating a training sample.' },
 
   // Auto-save — docs/project.md
@@ -1898,14 +1897,12 @@ let chartStats = '';
 /// itself, not just which document, since a batch can (and, thanks to
 /// the source rotation, usually does) draw from several different ones
 /// per step, not the same document run after run.
-function describeBatchSources(draws, maxChars) {
+function describeBatchSources(draws) {
   if (!draws || draws.length === 0) return '';
-  const limit = maxChars > 0 ? maxChars : 200;
   const shown = draws.slice(0, 3).map((draw) => {
     const source = sources.find((s) => s.id === draw.id);
     const title = source ? source.title : draw.id;
-    let excerpt = (draw.excerpt || '').replace(/\s+/g, ' ').trim();
-    if (excerpt.length > limit) excerpt = `${excerpt.slice(0, limit)}…`;
+    const excerpt = (draw.excerpt || '').replace(/\s+/g, ' ').trim();
     return `${title}: "${excerpt}"`;
   });
   const rest = draws.length > 3 ? ` +${draws.length - 3} more` : '';
@@ -1946,7 +1943,7 @@ onStream('train-progress', (progress) => {
   $('train-window').textContent =
     $('show-training-window').value === 'off'
       ? ''
-      : describeBatchSources(progress.sources, Number($('training-window-chars').value));
+      : describeBatchSources(progress.sources);
   setTitleProgress('Fine-tuning', progress.fractionDone);
   lossHistory.push({ step: progress.step, loss: progress.smoothedLoss });
   if (
@@ -3010,7 +3007,6 @@ async function persistTrainingPlanSettings() {
     stageStartStep,
     metricsEvery: Number($('metrics-every').value) || 0,
     showTrainingWindow: $('show-training-window').value !== 'off',
-    trainingWindowChars: Number($('training-window-chars').value) || 0,
     schedulerMode: $('scheduler-mode').value,
     warmupStrategy: $('warmup-strategy').value,
     stablePhase: axes.stablePhase,
@@ -3025,7 +3021,7 @@ async function persistTrainingPlanSettings() {
 }
 for (const id of [
   'train-steps', 'train-effort', 'train-batch', 'train-lr', 'sample-toggle',
-  'sample-every', 'opening-rate', 'instruction-share-start', 'instruction-share-end', 'source-balance', 'metrics-every', 'show-training-window', 'training-window-chars',
+  'sample-every', 'opening-rate', 'instruction-share-start', 'instruction-share-end', 'source-balance', 'metrics-every', 'show-training-window',
   'scheduler-mode', 'warmup-strategy', 'stable-phase', 'cooldown-shape', 'decay-start', 'plan-length',
 ]) {
   $(id).addEventListener('change', () =>
@@ -5017,9 +5013,6 @@ async function applyLoadedSettings() {
       if (planSettings.metricsEvery > 0) $('metrics-every').value = String(planSettings.metricsEvery);
       if (typeof planSettings.showTrainingWindow === 'boolean') {
         $('show-training-window').value = planSettings.showTrainingWindow ? 'on' : 'off';
-      }
-      if (planSettings.trainingWindowChars > 0) {
-        $('training-window-chars').value = String(planSettings.trainingWindowChars);
       }
       // The two axes directly, if this project was saved after they
       // existed; otherwise derived from the old scheduleMode string, so

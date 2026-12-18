@@ -447,7 +447,7 @@ export async function getBenchmarkConfig() {
 
 /// { mode: 'auto'|'manual', plannedSteps, effort, batchSize, learningRate,
 ///   sampleToggle, sampleEvery, boundarySampleRate, metricsEvery,
-///   showTrainingWindow, trainingWindowChars, schedulerMode: 'auto'|'manual',
+///   showTrainingWindow, schedulerMode: 'auto'|'manual',
 ///   warmupStrategy: 'plan'|'variance', stablePhase: 'flat'|'reactive-cuts',
 ///   cooldownShape: 'deferred'|'immediate', decayStartAdaptive, planLengthAdaptive,
 ///   scheduleMode }
