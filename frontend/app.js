@@ -101,15 +101,7 @@ function trainingText(source) {
   return header ? `${header}\n\n${source.rawText}` : source.rawText;
 }
 
-/// The id the server files a downloaded document under: FNV-1a over the
-/// address, the same function as `id_for` in llm-server's library.rs.
-function libraryId(url) {
-  let hash = 0xcbf29ce484222325n;
-  for (const byte of new TextEncoder().encode(url)) {
-    hash = ((hash ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn;
-  }
-  return hash.toString(16).padStart(16, '0');
-}
+const libraryId = ingest.libraryId;
 
 /// The plain-text documents the server already holds, by id; empty when
 /// there is no server or it cannot say.
@@ -426,11 +418,111 @@ function switchTab(name) {
   for (const panel of document.querySelectorAll('.tab-panel')) {
     panel.hidden = panel.id !== `tab-${name}`;
   }
+  if (name === 'server') refreshServerLibrary();
 }
 
 for (const button of document.querySelectorAll('#tabs .tab-button')) {
   button.addEventListener('click', () => switchTab(button.dataset.tab));
 }
+
+// --- Server library --------------------------------------------------------
+
+/// The documents the server holds (`GET /library`), what is ticked, and the
+/// filter text. Adding reads each ticked document from the server into this
+/// page's corpus; nothing is uploaded.
+let serverDocuments = [];
+let serverSelected = new Set();
+const SERVER_ROWS_SHOWN = 100;
+
+async function serverRequest(path, options = {}) {
+  const { url, token } = await currentRemoteServerConfig();
+  if (!url) throw new Error('Set the server address in Settings first.');
+  const response = await fetch(`${url.replace(/\/+$/, '')}${path}`, {
+    ...options,
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) throw new Error(`${options.method || 'GET'} ${path.replace(/[0-9a-f]{16}/, '…')}: HTTP ${response.status}`);
+  return response;
+}
+
+function shownServerDocuments() {
+  const filter = $('server-filter').value.trim().toLowerCase();
+  return filter ? serverDocuments.filter((d) => d.url.toLowerCase().includes(filter)) : serverDocuments;
+}
+
+function renderServerLibrary() {
+  const shown = shownServerDocuments();
+  const inCorpus = new Set(sources.map((s) => s.sourceUrl).filter(Boolean));
+  const selectedBytes = serverDocuments.filter((d) => serverSelected.has(d.id)).reduce((n, d) => n + d.bytes, 0);
+  $('server-summary').textContent =
+    `${serverDocuments.length.toLocaleString()} documents · ${shown.length.toLocaleString()} shown · ` +
+    `${serverSelected.size.toLocaleString()} selected (${formatBytes(selectedBytes)})`;
+  $('server-add-btn').disabled = serverSelected.size === 0;
+  $('server-delete-btn').disabled = serverSelected.size === 0;
+  $('server-library').innerHTML = shown
+    .slice(0, SERVER_ROWS_SHOWN)
+    .map(
+      (d) => `
+        <label class="source-item server-row">
+          <input type="checkbox" class="form-check-input server-pick" data-id="${d.id}" ${serverSelected.has(d.id) ? 'checked' : ''} />
+          <span class="title">${escapeHtml(d.url)}</span>
+          <span class="kind-badge">${formatBytes(d.bytes)}</span>
+          ${d.plain ? '' : '<span class="kind-badge">not plain</span>'}
+          ${inCorpus.has(d.url) ? '<span class="kind-badge">in corpus</span>' : ''}
+        </label>`,
+    )
+    .join('');
+}
+
+async function refreshServerLibrary() {
+  try {
+    serverDocuments = await (await serverRequest('/library')).json();
+    const ids = new Set(serverDocuments.map((d) => d.id));
+    serverSelected = new Set([...serverSelected].filter((id) => ids.has(id)));
+    clearError();
+  } catch (error) {
+    serverDocuments = [];
+    showError(`Could not read the server's documents: ${(error && error.message) || error}`);
+  }
+  renderServerLibrary();
+}
+
+$('server-refresh-btn').addEventListener('click', refreshServerLibrary);
+$('server-filter').addEventListener('input', renderServerLibrary);
+$('server-select-shown-btn').addEventListener('click', () => {
+  for (const d of shownServerDocuments()) serverSelected.add(d.id);
+  renderServerLibrary();
+});
+$('server-clear-btn').addEventListener('click', () => {
+  serverSelected.clear();
+  renderServerLibrary();
+});
+$('server-library').addEventListener('change', (event) => {
+  const box = event.target.closest('.server-pick');
+  if (!box) return;
+  if (box.checked) serverSelected.add(box.dataset.id);
+  else serverSelected.delete(box.dataset.id);
+  renderServerLibrary();
+});
+$('server-add-btn').addEventListener('click', async () => {
+  const entries = serverDocuments.filter((d) => serverSelected.has(d.id)).map((d) => ({ url: d.url, meta: {} }));
+  switchTab('corpus');
+  await startImportJob(entries, { fromLibrary: true });
+});
+$('server-delete-btn').addEventListener('click', async () => {
+  const picked = serverDocuments.filter((d) => serverSelected.has(d.id));
+  if (!window.confirm(`Delete ${picked.length.toLocaleString()} documents from the server?`)) return;
+  for (const d of picked) {
+    try {
+      await serverRequest(`/library/${d.id}`, { method: 'DELETE' });
+      serverSelected.delete(d.id);
+    } catch (error) {
+      showError(`Could not delete a document: ${(error && error.message) || error}`);
+      break;
+    }
+  }
+  await refreshServerLibrary();
+});
 
 function formatCount(n) {
   if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
@@ -1742,7 +1834,7 @@ $('meta-use').addEventListener('change', () =>
 /// is added; a failure stays as a row until removed.
 let importAdds = Promise.resolve();
 
-async function startImportJob(entries) {
+async function startImportJob(entries, { fromLibrary = false } = {}) {
   if (importJob && !importJob.done) {
     showError('A download job is already running.');
     return;
@@ -1769,13 +1861,15 @@ async function startImportJob(entries) {
   entries = todo;
   const options = readImportOptions();
   let server = null;
-  if (options.mode !== 'local') {
+  if (fromLibrary || options.mode !== 'local') {
     const { url, token } = await currentRemoteServerConfig();
     if (!url) {
       showError('Set the server address in Settings first.');
       return;
     }
-    server = { baseUrl: url, token, keep: options.keepOnServer, prepare: options.mode === 'server' };
+    server = {
+      baseUrl: url, token, keep: options.keepOnServer, prepare: !fromLibrary && options.mode === 'server', library: fromLibrary,
+    };
   }
   const controller = new AbortController();
   const job = { controller, done: false };

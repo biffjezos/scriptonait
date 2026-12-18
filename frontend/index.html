@@ -22,6 +22,7 @@
     <nav class="tabs nav nav-tabs mb-3" id="tabs">
       <button class="tab-button nav-link active" type="button" data-tab="overview">Overview</button>
       <button class="tab-button nav-link" type="button" data-tab="corpus">Corpus</button>
+      <button class="tab-button nav-link" type="button" data-tab="server">Server</button>
       <button class="tab-button nav-link" type="button" data-tab="training">Training</button>
       <button class="tab-button nav-link" type="button" data-tab="inference">Inference</button>
       <button class="tab-button nav-link" type="button" data-tab="settings">Settings</button>
@@ -151,6 +152,19 @@
         </div>
         <div id="sources-list" class="sources-list"></div>
         <p id="corpus-stats" class="corpus-stats"></p>
+      </section>
+
+      <section class="tab-panel" id="tab-server" hidden>
+        <div class="row g-2 align-items-center mb-2">
+          <div class="col-auto"><button id="server-refresh-btn" type="button" class="btn btn-secondary secondary">Refresh</button></div>
+          <div class="col"><input type="text" id="server-filter" class="form-control" placeholder="Filter" /></div>
+          <div class="col-auto"><button id="server-select-shown-btn" type="button" class="btn btn-secondary secondary">Select Shown</button></div>
+          <div class="col-auto"><button id="server-clear-btn" type="button" class="btn btn-secondary secondary">Clear Selection</button></div>
+          <div class="col-auto"><button id="server-add-btn" type="button" class="btn btn-primary" disabled>Add Selected</button></div>
+          <div class="col-auto"><button id="server-delete-btn" type="button" class="btn btn-secondary secondary" disabled>Delete Selected</button></div>
+        </div>
+        <p id="server-summary" class="stats"></p>
+        <div id="server-library"></div>
       </section>
 
       <section class="tab-panel" id="tab-training" hidden>

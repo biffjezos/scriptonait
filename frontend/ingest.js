@@ -405,6 +405,16 @@ export function bytesToPlainText(bytes, { contentType = '', name = '', maxLineCh
   return Promise.resolve(done(text));
 }
 
+/// The id the server files a downloaded document under: FNV-1a over the
+/// address, the same function as `id_for` in llm-server's library.rs.
+export function libraryId(url) {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(url)) {
+    hash = ((hash ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash.toString(16).padStart(16, '0');
+}
+
 // --- Download jobs ------------------------------------------------------
 
 /// The same download, made by the llm-server (`server` is
@@ -415,6 +425,11 @@ export function bytesToPlainText(bytes, { contentType = '', name = '', maxLineCh
 function fetchThroughServer(server, url, maxLineChars, signal) {
   const headers = { 'Content-Type': 'application/json' };
   if (server.token) headers.Authorization = `Bearer ${server.token}`;
+  // `library`: the document the server already holds, read back as it was
+  // stored, with no download.
+  if (server.library) {
+    return fetch(`${server.baseUrl.replace(/\/+$/, '')}/library/${libraryId(url)}`, { headers, signal });
+  }
   const route = server.prepare ? 'import' : 'fetch';
   const body = server.prepare
     ? { url, max_line_chars: maxLineChars, timeout_seconds: server.timeoutSeconds }
