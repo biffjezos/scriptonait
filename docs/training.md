@@ -29,21 +29,21 @@ See [architecture.md](architecture.md).
   resumed run continues with Adam's momentum intact rather than
   restarting it from zero.
 
-## Training Mode (Settings tab)
+## Training Settings (Settings tab)
 
-- **Auto** — reads batch size and effort off this machine's own
-  benchmark (below); resets both to their measured defaults whenever
-  switched on.
-- **Manual** exposes:
-  - **Effort** — fraction of wall-clock time a training step is allowed
-    to occupy the GPU for, before yielding it back: Gentle (0.25),
-    Balanced (0.5), Full speed (1), or Auto (full speed, but every step
-    stays interruptible).
-  - **Batch size** — sequences per training step. 0 defers to the
-    machine benchmark. Shown alongside the resulting tokens-per-step
-    (batch × context length), marked "measured" or "default" depending
-    on whether a benchmark for this machine exists.
-  - **Learning rate** — overrides the scheduler's peak rate entirely.
+Each of these is either Auto or typed, on its own: a blank or zero field
+is Auto.
+
+- **Effort** — fraction of wall-clock time a training step is allowed
+  to occupy the GPU for, before yielding it back: Gentle (0.25),
+  Balanced (0.5), Full speed (1), or Auto (full speed, but every step
+  stays interruptible).
+- **Batch size** — sequences per training step. Auto uses the machine
+  benchmark (below). Shown alongside the resulting tokens-per-step
+  (batch × context length), marked "measured" or "default" depending
+  on whether a benchmark for this machine exists.
+- **Learning rate** — a typed rate overrides the scheduler's peak rate
+  entirely; Auto picks one from the model's token count.
 
 ## Machine Benchmark (Settings tab)
 

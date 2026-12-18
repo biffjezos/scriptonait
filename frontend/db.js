@@ -393,7 +393,7 @@ export async function getRemoteServerConfig() {
   return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(REMOTE_SERVER_CONFIG));
 }
 
-/// { temperature, topK, topP, minP, repetitionPenalty, seed, lengthMode,
+/// { temperature, topK, topP, minP, repetitionPenalty, seed,
 /// maxTokens } — every field the Settings tab's Inference panel owns
 /// beyond the two device selects (which already have their own
 /// devicePreference record). Both Generate and a training run's own
@@ -445,9 +445,9 @@ export async function getBenchmarkConfig() {
   return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(BENCHMARK_CONFIG));
 }
 
-/// { mode: 'auto'|'manual', plannedSteps, effort, batchSize, learningRate,
+/// { plannedSteps, effort, batchSize, learningRate,
 ///   sampleToggle, sampleEvery, boundarySampleRate, metricsEvery,
-///   showTrainingWindow, trainingWindowChars, schedulerMode: 'auto'|'manual',
+///   showTrainingWindow, schedulerMode: 'auto'|'manual',
 ///   warmupStrategy: 'plan'|'variance', stablePhase: 'flat'|'reactive-cuts',
 ///   cooldownShape: 'deferred'|'immediate', decayStartAdaptive, planLengthAdaptive,
 ///   scheduleMode }

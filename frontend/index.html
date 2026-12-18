@@ -314,21 +314,8 @@
       </section>
 
       <section class="tab-panel" id="tab-settings" hidden>
-        <details class="advanced card mb-3" id="training-mode-panel" open>
-          <summary class="card-header">Training Mode</summary>
-          <div class="card-body">
-            <div class="mb-0">
-              <label class="form-label" for="train-mode">Training mode</label>
-              <select id="train-mode" class="form-select">
-                <option value="auto" selected>Auto</option>
-                <option value="manual">Manual</option>
-              </select>
-            </div>
-          </div>
-        </details>
-
-        <details class="advanced card mb-3" id="manual-settings-panel" open>
-          <summary class="card-header">Manual Settings <span class="badge text-bg-secondary">Manual mode only</span></summary>
+        <details class="advanced card mb-3" id="training-settings-panel" open>
+          <summary class="card-header">Training Settings</summary>
           <div class="card-body">
             <div class="settings-grid row g-3">
               <div class="col-sm-6 col-md-4">
@@ -342,11 +329,11 @@
               </div>
               <div class="col-sm-6 col-md-4">
                 <label class="form-label" for="train-batch">Batch size</label>
-                <input type="number" id="train-batch" class="form-control" value="0" min="0" max="256" />
+                <input type="number" id="train-batch" class="form-control" value="" placeholder="Auto" min="0" max="256" />
               </div>
               <div class="col-sm-6 col-md-4">
                 <label class="form-label" for="train-lr">Learning rate</label>
-                <input type="number" id="train-lr" class="form-control" value="0" min="0" max="0.01" step="0.00001" />
+                <input type="number" id="train-lr" class="form-control" value="" placeholder="Auto" min="0" max="0.01" step="0.00001" />
               </div>
             </div>
             <p class="hint" id="batch-hint"></p>
@@ -455,10 +442,6 @@
                   <option value="on" selected>On</option>
                   <option value="off">Off</option>
                 </select>
-              </div>
-              <div class="col-sm-6 col-md-4">
-                <label class="form-label" for="training-window-chars">Max characters</label>
-                <input type="number" id="training-window-chars" class="form-control" value="200" min="10" max="2000" />
               </div>
               <div class="col-sm-6 col-md-4">
                 <label class="form-label" for="sample-every">Sample every</label>
@@ -695,15 +678,8 @@
                 <input type="number" id="opt-core-loops" class="form-control" min="1" />
               </div>
               <div class="col-sm-6 col-md-4">
-                <label class="form-label" for="opt-length-mode">Length</label>
-                <select id="opt-length-mode" class="form-select">
-                  <option value="continuous" selected>Continuous</option>
-                  <option value="limit">Limit to</option>
-                </select>
-              </div>
-              <div class="col-sm-6 col-md-4">
                 <label class="form-label" for="opt-max-tokens">Max tokens</label>
-                <input type="number" id="opt-max-tokens" class="form-control" value="200" min="1" max="8192" disabled />
+                <input type="number" id="opt-max-tokens" class="form-control" value="" placeholder="Continuous" min="0" max="8192" />
               </div>
             </div>
           </div>

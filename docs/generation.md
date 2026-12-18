@@ -5,7 +5,7 @@
 - A single free-text prompt, used as written: it is the subject of the
   instruction-format line the model was trained against (form left to
   the model, no length target) — see [model.md](model.md). Length comes
-  from the Length setting below.
+  from the Max tokens setting below.
 
 ## Sampling settings (Settings tab → Inference)
 
@@ -23,7 +23,7 @@ draw.
 | Min-p | Keep tokens at least `min_p × (leading token's probability)` — scales with model confidence, unlike top-p's fixed mass share. Nguyen et al., *Turning Up the Heat: Min-p Sampling for Creative and Coherent LLM Outputs*, 2024 (arXiv:2407.01082) |
 | Repetition penalty | Pushes down the logit of any token seen in the last 128 tokens (dividing a positive logit, multiplying a negative one — both move it down). Keskar, McCann, Varshney, Xiong & Socher, *CTRL: A Conditional Transformer Language Model for Controllable Generation*, 2019 (arXiv:1909.05858) |
 | Seed | RNG seed for sampling |
-| Length | Continuous (runs to the default budget) or Limit to a hard token ceiling |
+| Max tokens | Blank or 0 is continuous (the default budget); a number is a hard token ceiling |
 
 - Top-k itself: Fan, Lewis & Dauphin, *Hierarchical Neural Story
   Generation*, 2018 (arXiv:1805.04833).

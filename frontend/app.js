@@ -249,7 +249,7 @@ const HELP_MODEL_SHARING = `${DOCS}/model.md#layer-sharing`;
 const HELP_GEN_SAMPLING = `${DOCS}/generation.md#sampling-settings-settings-tab-inference`;
 const HELP_GEN_LENGTH = `${DOCS}/generation.md#length-control`;
 const HELP_TRAIN_OPTIMIZER = `${DOCS}/training.md#optimizer`;
-const HELP_TRAIN_MODE = `${DOCS}/training.md#training-mode-settings-tab`;
+const HELP_TRAIN_MODE = `${DOCS}/training.md#training-settings-settings-tab`;
 const HELP_TRAIN_BENCH = `${DOCS}/training.md#machine-benchmark-settings-tab`;
 const HELP_TRAIN_PLAN = `${DOCS}/training.md#training-plan-settings-tab-live-during-a-run`;
 const HELP_TRAIN_REMOTE = `${DOCS}/training.md#remote-training-settings-tab-training-location`;
@@ -271,9 +271,9 @@ const SETTING_HELP = {
   'cfg-context': { url: HELP_MODEL_ARCH, text: "Max sequence length — also RoPE's trained position range. Su et al., RoFormer, 2021 (arXiv:2104.09864)." },
   'cfg-window': { url: HELP_MODEL_ARCH, text: 'Sliding-window attention size, ≤ Context. Jiang et al., Mistral 7B, 2023 (arXiv:2310.06825).' },
 
-  // Manual Settings (Training) — docs/training.md
+  // Training Settings — docs/training.md
   'train-effort': { url: HELP_TRAIN_MODE, text: 'Fraction of wall-clock time a step may occupy the GPU before yielding it back.' },
-  'train-batch': { url: HELP_TRAIN_MODE, text: 'Sequences per training step; 0 defers to the machine benchmark.' },
+  'train-batch': { url: HELP_TRAIN_MODE, text: 'Sequences per training step; blank is Auto, which uses the machine benchmark.' },
   'train-lr': { url: HELP_TRAIN_OPTIMIZER, text: "Overrides the scheduler's peak rate entirely. AdamW: Loshchilov & Hutter, 2019 (arXiv:1711.05101)." },
 
   // Scheduler — docs/scheduler.md
@@ -288,7 +288,6 @@ const SETTING_HELP = {
   'metrics-every': { url: HELP_TRAIN_PLAN, text: 'Steps between held-out loss measurements.' },
   'opening-rate': { url: HELP_TRAIN_PLAN, text: "% of training windows drawn from a source's opening rather than a random offset." },
   'show-training-window': { url: HELP_TRAIN_PLAN, text: "Whether the current training batch's text is displayed live." },
-  'training-window-chars': { url: HELP_TRAIN_PLAN, text: 'Truncation length for the displayed training window.' },
   'sample-every': { url: HELP_TRAIN_PLAN, text: 'Steps between generating a training sample.' },
 
   // Auto-save — docs/project.md
@@ -311,14 +310,12 @@ const SETTING_HELP = {
   'opt-repetition': { url: HELP_GEN_SAMPLING, text: 'Pushes down the logits of recently-seen tokens. Keskar et al., CTRL, 2019 (arXiv:1909.05858).' },
   'opt-seed': { url: HELP_GEN_SAMPLING, text: 'RNG seed for sampling.' },
   'opt-core-loops': { url: HELP_MODEL_SHARING, text: 'Decoding depth when Layer sharing is Recurrent core — no retraining needed. Geiping et al., 2025 (arXiv:2502.05171).' },
-  'opt-length-mode': { url: HELP_GEN_LENGTH, text: 'Continuous runs to the parsed/estimated target; Limit sets a hard token ceiling.' },
-  'opt-max-tokens': { url: HELP_GEN_LENGTH, text: 'Hard token ceiling used when Length is set to Limit to.' },
+  'opt-max-tokens': { url: HELP_GEN_LENGTH, text: 'Token ceiling for generation and samples; blank or 0 is continuous.' },
 
   // Machine Benchmark — docs/training.md
   'benchmark-enabled': { url: HELP_TRAIN_BENCH, text: "Re-measures this machine's GPU throughput automatically before training." },
 
   // Mode toggles
-  'train-mode': { url: HELP_TRAIN_MODE, text: "Auto reads batch size and effort from this machine's own benchmark; Manual exposes them directly." },
   'scheduler-mode': { url: HELP_SCHEDULER, text: "Auto uses this app's chosen defaults for all five schedule axes; Manual exposes them." },
 };
 
@@ -1190,15 +1187,6 @@ onStream('generate-progress', ({ words, tokens, elapsedSeconds, tokensPerSecond 
   setTitleProgress('Writing', 0);
 });
 
-/// Continuous runs to the default budget.
-/// Limit hands the field's value straight through as a hard token
-/// ceiling, overriding that regardless of what the prompt says.
-function applyLengthMode() {
-  $('opt-max-tokens').disabled = $('opt-length-mode').value !== 'limit';
-}
-$('opt-length-mode').addEventListener('change', applyLengthMode);
-applyLengthMode();
-
 /// generate-piece/generate-progress only start arriving once the model
 /// has produced a first token — whatever it takes to
 /// get the first token out (a busy GPU, a cold wasm/GPU init) both
@@ -1249,7 +1237,7 @@ $('generate-btn').addEventListener('click', async () => {
       minP: Number($('opt-min-p').value),
       repetitionPenalty: Number($('opt-repetition').value),
       seed: Number($('opt-seed').value) || Math.floor(Math.random() * 1e9),
-      maxTokens: $('opt-length-mode').value === 'limit' ? Number($('opt-max-tokens').value) : 0,
+      maxTokens: Number($('opt-max-tokens').value) || 0,
       coreLoops: Number($('opt-core-loops').value) || 0,
     // A bounded deadline instead of none: the GPU readback generate does
     // before its first token (sync_from_gpu_inner) has no cancellation
@@ -2159,14 +2147,12 @@ let chartStats = '';
 /// itself, not just which document, since a batch can (and, thanks to
 /// the source rotation, usually does) draw from several different ones
 /// per step, not the same document run after run.
-function describeBatchSources(draws, maxChars) {
+function describeBatchSources(draws) {
   if (!draws || draws.length === 0) return '';
-  const limit = maxChars > 0 ? maxChars : 200;
   const shown = draws.slice(0, 3).map((draw) => {
     const source = sources.find((s) => s.id === draw.id);
     const title = source ? source.title : draw.id;
-    let excerpt = (draw.excerpt || '').replace(/\s+/g, ' ').trim();
-    if (excerpt.length > limit) excerpt = `${excerpt.slice(0, limit)}…`;
+    const excerpt = (draw.excerpt || '').replace(/\s+/g, ' ').trim();
     return `${title}: "${excerpt}"`;
   });
   const rest = draws.length > 3 ? ` +${draws.length - 3} more` : '';
@@ -2207,7 +2193,7 @@ onStream('train-progress', (progress) => {
   $('train-window').textContent =
     $('show-training-window').value === 'off'
       ? ''
-      : describeBatchSources(progress.sources, Number($('training-window-chars').value));
+      : describeBatchSources(progress.sources);
   setTitleProgress('Fine-tuning', progress.fractionDone);
   lossHistory.push({ step: progress.step, loss: progress.smoothedLoss });
   if (
@@ -3170,38 +3156,6 @@ function chosenEffort() {
   return value === 'auto' ? 1 : Number(value);
 }
 
-/// Auto disables Batch/Effort/Learning-rate and lets the existing
-/// auto-pick logic choose them; Manual hands them back and, per the Train
-/// button handler, refuses to start at learning rate 0 — in Manual mode 0
-/// means "no rate set", not "pick one". Steps stays editable in both
-/// modes: it's the project's planned length, not a choice about how
-/// training happens, so it means the same thing whichever mode picks the
-/// rest.
-function applyTrainMode() {
-  const manual = $('train-mode').value === 'manual';
-  for (const id of ['train-batch', 'train-effort', 'train-lr']) {
-    $(id).disabled = !manual;
-  }
-  // Batch and Effort each have their own "pick one" sentinel (0, "auto")
-  // that the auto-pick logic already reads correctly — but only if a
-  // leftover typed value from a previous Manual session isn't still
-  // sitting in the field. Steps and Learning rate need no such reset:
-  // Steps 0 means "until stopped" in both modes, and the Train button
-  // reads Learning rate only when Manual is selected.
-  if (!manual) {
-    $('train-batch').value = '0';
-    $('train-effort').value = 'auto';
-  }
-  updateGuidance();
-}
-$('train-mode').addEventListener('change', applyTrainMode);
-// Not called eagerly here: it reaches into updateGuidance() ->
-// renderMachineProfile(), which reads module state (benchmarkAutoEnabled)
-// declared later in this file. Calling it at this point in top-level
-// module evaluation throws "Cannot access before initialization" on
-// every page load. start() calls it once, unconditionally, after every
-// module-level `let` above has run — see applyLoadedSettings().
-
 /// The wire value worker.js/llm.set_schedule_kind still expect — 'wsd'
 /// only for a deferred cooldown, 'cosine-cuts' for reactive plateau-cuts
 /// (which always run against an immediate cooldown; see
@@ -3252,7 +3206,7 @@ function applySchedulerCompatibility() {
 }
 
 /// Auto owns every scheduler axis; Manual hands them back, subject to
-/// applySchedulerCompatibility's rules. Mirrors applyTrainMode: Auto
+/// applySchedulerCompatibility's rules. Auto
 /// doesn't just disable the five selects, it resets them to this app's
 /// own considered defaults (plan-based warm-up, flat stable phase,
 /// deferred/WSD cool-down at the fixed fraction, a fixed plan length) —
@@ -3290,7 +3244,6 @@ async function persistTrainingPlanSettings() {
     cooldownShape: $('cooldown-shape').value,
   };
   await db.putTrainingPlanSettings({
-    mode: $('train-mode').value,
     plannedSteps: Number($('train-steps').value) || 0,
     effort: $('train-effort').value,
     batchSize: Number($('train-batch').value) || 0,
@@ -3304,7 +3257,6 @@ async function persistTrainingPlanSettings() {
     stageStartStep,
     metricsEvery: Number($('metrics-every').value) || 0,
     showTrainingWindow: $('show-training-window').value !== 'off',
-    trainingWindowChars: Number($('training-window-chars').value) || 0,
     schedulerMode: $('scheduler-mode').value,
     warmupStrategy: $('warmup-strategy').value,
     stablePhase: axes.stablePhase,
@@ -3318,8 +3270,8 @@ async function persistTrainingPlanSettings() {
   });
 }
 for (const id of [
-  'train-mode', 'train-steps', 'train-effort', 'train-batch', 'train-lr', 'sample-toggle',
-  'sample-every', 'opening-rate', 'instruction-share-start', 'instruction-share-end', 'source-balance', 'metrics-every', 'show-training-window', 'training-window-chars',
+  'train-steps', 'train-effort', 'train-batch', 'train-lr', 'sample-toggle',
+  'sample-every', 'opening-rate', 'instruction-share-start', 'instruction-share-end', 'source-balance', 'metrics-every', 'show-training-window',
   'scheduler-mode', 'warmup-strategy', 'stable-phase', 'cooldown-shape', 'decay-start', 'plan-length',
 ]) {
   $(id).addEventListener('change', () =>
@@ -3328,7 +3280,7 @@ for (const id of [
 
 /// Every field the Settings tab's Inference panel owns beyond the two
 /// device selects (inference-device/training-device already have their
-/// own persistence): sampling, seed, and the length-mode/max-tokens pair.
+/// own persistence): sampling, seed, and max tokens.
 async function persistInferenceOptions() {
   await db.putInferenceOptions({
     temperature: Number($('opt-temperature').value),
@@ -3337,13 +3289,12 @@ async function persistInferenceOptions() {
     minP: Number($('opt-min-p').value),
     repetitionPenalty: Number($('opt-repetition').value),
     seed: Number($('opt-seed').value) || 0,
-    lengthMode: $('opt-length-mode').value,
     maxTokens: Number($('opt-max-tokens').value) || 0,
   });
 }
 for (const id of [
   'opt-temperature', 'opt-top-k', 'opt-top-p', 'opt-min-p', 'opt-repetition', 'opt-seed',
-  'opt-length-mode', 'opt-max-tokens',
+  'opt-max-tokens',
 ]) {
   $(id).addEventListener('change', () =>
     withNotice('Saving setting', 'Setting saved', persistInferenceOptions));
@@ -3358,7 +3309,8 @@ for (const id of [
 /// it only ever takes effect on a freshly built model, there is no live
 /// version of it.
 function readTrainingSettings() {
-  const manualMode = $('train-mode').value === 'manual';
+  // A blank or zero Learning rate is Auto, the same as Batch size and Effort.
+  const typedRate = Number($('train-lr').value) > 0;
   return {
     batchSize: chosenBatchSize(),
     // Whether that number was typed. A remote run uses only a typed one: the
@@ -3366,7 +3318,7 @@ function readTrainingSettings() {
     batchSizeTyped: Number($('train-batch').value) > 0,
     maxSteps: Number($('train-steps').value) || 0,
     effort: chosenEffort(),
-    // Manual mode uses the typed rate as-is. Auto mode picks its own,
+    // A typed rate is used as-is. A blank one is Auto, which picks its own,
     // judged against this model's *live* token count in the worker
     // (AUTO_LR_FROM_SCRATCH/AUTO_LR_TRAINED in worker.js) rather than
     // here: `peakLearningRate` below is simply unused in that case.
@@ -3377,8 +3329,8 @@ function readTrainingSettings() {
     // actually trained. That silently capped Auto mode at the small
     // fine-tuning rate for any model that had survived a single page
     // reload.
-    peakLearningRate: manualMode ? Number($('train-lr').value) : 0,
-    autoLearningRate: !manualMode,
+    peakLearningRate: typedRate ? Number($('train-lr').value) : 0,
+    autoLearningRate: !typedRate,
     scheduleMode: scheduleModeFromAxes({
       stablePhase: $('stable-phase').value,
       cooldownShape: $('cooldown-shape').value,
@@ -3402,7 +3354,7 @@ function readTrainingSettings() {
     // that field's own placeholder example rather than a second,
     // separately hardcoded one.
     samplePrompt: $('prompt-input').value.trim() || $('prompt-input').placeholder,
-    sampleMaxTokens: $('opt-length-mode').value === 'limit' ? Number($('opt-max-tokens').value) : 0,
+    sampleMaxTokens: Number($('opt-max-tokens').value) || 0,
     sampling: {
       temperature: Number($('opt-temperature').value),
       topK: Number($('opt-top-k').value),
@@ -3425,11 +3377,11 @@ function pushLiveTrainingSettings() {
   trainCall('update-training-settings', readTrainingSettings()).catch(() => {});
 }
 for (const id of [
-  'train-mode', 'train-steps', 'train-effort', 'train-batch', 'train-lr', 'opening-rate',
+  'train-steps', 'train-effort', 'train-batch', 'train-lr', 'opening-rate',
   'instruction-share-start', 'instruction-share-end', 'source-balance',
   'sample-toggle', 'sample-every', 'metrics-every', 'autosave-frequency', 'remote-idle-timeout', 'prompt-input',
   'scheduler-mode', 'warmup-strategy', 'stable-phase', 'cooldown-shape', 'decay-start', 'plan-length',
-  'opt-temperature', 'opt-top-k', 'opt-top-p', 'opt-min-p', 'opt-repetition', 'opt-length-mode',
+  'opt-temperature', 'opt-top-k', 'opt-top-p', 'opt-min-p', 'opt-repetition',
   'opt-max-tokens',
 ]) {
   $(id).addEventListener('change', pushLiveTrainingSettings);
@@ -3725,7 +3677,7 @@ onStream('remote-recovered', ({ settings, history }) => {
   if (settings) {
     if (settings.batch_size > 0) $('train-batch').value = settings.batch_size;
     if (settings.max_steps > 0) $('train-steps').value = settings.max_steps;
-    if ($('train-mode').value === 'manual') $('train-lr').value = settings.peak_learning_rate;
+    if (Number($('train-lr').value) > 0) $('train-lr').value = settings.peak_learning_rate;
     $('instruction-share-start').value = Math.round(settings.instruction_share_start * 100);
     $('instruction-share-end').value = Math.round(settings.instruction_share_end * 100);
     $('source-balance').value = settings.source_balance;
@@ -3740,10 +3692,6 @@ onStream('remote-recovered', ({ settings, history }) => {
 $('train-btn').addEventListener('click', async () => {
   if (training) return;
   clearError();
-  if ($('train-mode').value === 'manual' && !(Number($('train-lr').value) > 0)) {
-    notice('Set a learning rate before training in Manual mode.', 'error');
-    return;
-  }
   notice('Training…', 'info');
   training = true;
   lastPhaseKey = null;
@@ -5316,7 +5264,6 @@ async function applyLoadedSettings() {
   try {
     const planSettings = await db.getTrainingPlanSettings();
     if (planSettings) {
-      $('train-mode').value = planSettings.mode === 'manual' ? 'manual' : 'auto';
       if (planSettings.plannedSteps > 0) $('train-steps').value = String(planSettings.plannedSteps);
       if (planSettings.effort) $('train-effort').value = planSettings.effort;
       if (planSettings.batchSize > 0) $('train-batch').value = String(planSettings.batchSize);
@@ -5336,9 +5283,6 @@ async function applyLoadedSettings() {
       if (planSettings.metricsEvery > 0) $('metrics-every').value = String(planSettings.metricsEvery);
       if (typeof planSettings.showTrainingWindow === 'boolean') {
         $('show-training-window').value = planSettings.showTrainingWindow ? 'on' : 'off';
-      }
-      if (planSettings.trainingWindowChars > 0) {
-        $('training-window-chars').value = String(planSettings.trainingWindowChars);
       }
       // The two axes directly, if this project was saved after they
       // existed; otherwise derived from the old scheduleMode string, so
@@ -5396,16 +5340,11 @@ async function applyLoadedSettings() {
         $('opt-repetition').value = String(inferenceOptions.repetitionPenalty);
       }
       if (inferenceOptions.seed > 0) $('opt-seed').value = String(inferenceOptions.seed);
-      if (inferenceOptions.lengthMode) $('opt-length-mode').value = inferenceOptions.lengthMode;
       if (inferenceOptions.maxTokens > 0) $('opt-max-tokens').value = String(inferenceOptions.maxTokens);
-      applyLengthMode();
     }
   } catch (error) {
     console.warn('[scriptonait] could not read inference options', error);
   }
-  // Unconditional: the Batch/Effort/Learning-rate disabled state has to
-  // be set correctly on every load, not only when saved settings exist.
-  applyTrainMode();
   applySchedulerMode();
 }
 
