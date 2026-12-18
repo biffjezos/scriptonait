@@ -26,6 +26,7 @@ impl WasmLLM {
     /// step starts, and needs no GPU guard: it only records the request.
     pub fn set_teacher(&self, checkpoint: &[u8], alpha: f32, temperature: f32) -> Result<f64, JsValue> {
         let teacher = llm_core::checkpoint::Checkpoint::from_bytes(checkpoint).map_err(js_err)?;
+        teacher.config.check_fits_browser().map_err(js_err)?;
         llm_core::config::validate_distillation(alpha, temperature).map_err(js_err)?;
         let inner = &mut *self.0.borrow_mut();
         if teacher.tokenizer.to_bytes() != inner.corpus.tokenizer().to_bytes() {

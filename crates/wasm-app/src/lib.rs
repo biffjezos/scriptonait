@@ -258,7 +258,7 @@ pub fn describe_shape(
     // being typed into, so most keystrokes produce one, and an estimator
     // that throws on the way to a valid number is an estimator nobody
     // can watch while they type.
-    let problem = match config.validate() {
+    let problem = match config.validate_for_browser() {
         Ok(()) => String::new(),
         Err(err) => err.to_string(),
     };

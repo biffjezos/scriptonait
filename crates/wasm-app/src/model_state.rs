@@ -26,6 +26,7 @@ impl WasmLLM {
     /// get wrong and nothing to configure.
     pub fn from_checkpoint(bytes: &[u8]) -> Result<WasmLLM, JsValue> {
         let checkpoint = Checkpoint::from_bytes(bytes).map_err(js_err)?;
+        checkpoint.config.check_fits_browser().map_err(js_err)?;
         Ok(WasmLLM(Rc::new(RefCell::new(Inner {
             busy: Cell::new(false),
             dispatches_per_submit: DEFAULT_DISPATCHES_PER_SUBMIT,
@@ -108,7 +109,7 @@ impl WasmLLM {
             tokenizer.vocab_size(),
         );
 
-        config.validate().map_err(js_err)?;
+        config.validate_for_browser().map_err(js_err)?;
         Ok(WasmLLM(Rc::new(RefCell::new(Inner {
             busy: Cell::new(false),
             dispatches_per_submit: DEFAULT_DISPATCHES_PER_SUBMIT,
@@ -329,6 +330,7 @@ impl WasmLLM {
 
     fn import_checkpoint_inner(&self, bytes: &[u8]) -> Result<(), JsValue> {
         let checkpoint = Checkpoint::from_bytes(bytes).map_err(js_err)?;
+        checkpoint.config.check_fits_browser().map_err(js_err)?;
         let mut inner = self.0.borrow_mut();
         inner.config = checkpoint.config;
         inner.weights = checkpoint.weights;

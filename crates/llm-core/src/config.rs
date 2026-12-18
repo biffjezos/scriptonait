@@ -157,8 +157,8 @@ pub enum ConfigError {
         field: &'static str,
         min: usize,
     },
-    /// The config's training memory can't fit in a 32-bit wasm heap. See
-    /// `MAX_TRAINING_BYTES`.
+    /// The config's training memory is over the limit the caller gave
+    /// `check_memory` (a browser tab's, or the server machine's).
     TooLarge {
         training_bytes: u64,
         limit: u64,
@@ -201,8 +201,8 @@ impl std::fmt::Display for ConfigError {
             }
             ConfigError::TooLarge { training_bytes, limit } => write!(
                 f,
-                "this shape needs about {} MB to train, over the {} MB a browser tab can \
-                 address — reduce context length, attention window, layers, or nodes \
+                "this shape needs about {} MB to train, over the {} MB \
+                 available — reduce context length, attention window, layers, or nodes \
                  (the attention cache alone costs layers x heads x context x window floats)",
                 training_bytes / (1024 * 1024),
                 limit / (1024 * 1024),
@@ -375,11 +375,28 @@ impl ModelConfig {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Whether this shape's training memory is within `limit_bytes`. The
+    /// caller says what it can hold: a tab and a server differ.
+    pub fn check_memory(&self, limit_bytes: u64) -> Result<(), ConfigError> {
         let training_bytes = self.memory_bytes_wide(true);
-        if training_bytes > MAX_TRAINING_BYTES as u64 {
-            return Err(ConfigError::TooLarge { training_bytes, limit: MAX_TRAINING_BYTES as u64 });
+        if training_bytes > limit_bytes {
+            return Err(ConfigError::TooLarge { training_bytes, limit: limit_bytes });
         }
         Ok(())
+    }
+
+    /// `check_memory` with the browser tab's limit.
+    pub fn check_fits_browser(&self) -> Result<(), ConfigError> {
+        self.check_memory(MAX_TRAINING_BYTES as u64)
+    }
+
+    /// The shape's own rules and the browser tab's limit.
+    pub fn validate_for_browser(&self) -> Result<(), ConfigError> {
+        self.validate()?;
+        self.check_fits_browser()
     }
 
     pub fn head_dim(&self) -> usize {
@@ -863,8 +880,12 @@ mod tests {
             local_window: 4096,
             ..Default::default()
         };
-        assert!(matches!(cfg.validate(), Err(ConfigError::TooLarge { .. })));
-        assert!(ModelConfig::default().validate().is_ok());
+        assert!(cfg.validate().is_ok());
+        assert!(matches!(cfg.check_fits_browser(), Err(ConfigError::TooLarge { .. })));
+        assert!(ModelConfig::default().check_fits_browser().is_ok());
+        let needed = cfg.memory_bytes_wide(true);
+        assert!(cfg.check_memory(needed).is_ok());
+        assert!(matches!(cfg.check_memory(needed - 1), Err(ConfigError::TooLarge { .. })));
     }
 
     #[test]
@@ -882,7 +903,7 @@ mod tests {
         assert!(cfg.param_count() > 1 << 60);
         assert_eq!(cfg.memory_bytes(false), usize::MAX);
         assert_eq!(cfg.memory_bytes(true), usize::MAX);
-        assert!(matches!(cfg.validate(), Err(ConfigError::TooLarge { .. })));
+        assert!(matches!(cfg.check_fits_browser(), Err(ConfigError::TooLarge { .. })));
         assert!(cfg.tile_efficiency().is_finite());
     }
 
