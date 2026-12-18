@@ -20,7 +20,9 @@ export class LocalWasmBackend extends Backend {
   /// itself fails to load or crashes outside any single request —
   /// something no pending `call()` promise can reject, since no request
   /// was necessarily in flight when it happened.
-  constructor({ onFatalError } = {}) {
+  /// `role` 'inference' starts the worker that generates on the CPU from its
+  /// own copy of a checkpoint; the default role owns the GPU and training.
+  constructor({ onFatalError, role = 'main' } = {}) {
     super();
     this.onFatalError = onFatalError || (() => {});
     // Resolved against this module's own URL, not the page's — a plain
@@ -31,7 +33,9 @@ export class LocalWasmBackend extends Backend {
     // `timeoutMs: 0` (no timeout, see DEFAULT_TIMEOUT_MS's own comment),
     // so instead of erroring it just hung forever, and the page never
     // rendered a restored model at all.
-    this.worker = new Worker(new URL('../worker.js', import.meta.url), { type: 'module' });
+    const workerUrl = new URL('../worker.js', import.meta.url);
+    if (role === 'inference') workerUrl.searchParams.set('role', 'inference');
+    this.worker = new Worker(workerUrl, { type: 'module' });
     this.nextRequestId = 1;
     this.pending = new Map();
     this.streamHandlers = new Map();

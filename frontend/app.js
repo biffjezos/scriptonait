@@ -28,6 +28,17 @@ import { RemoteBackend } from './backend/remote-backend.js';
 // from a small manifest, so its weights and attention cache never need to
 // fit in this tab. Existing local models can still be uploaded as checkpoints.
 const localBackend = new LocalWasmBackend({ onFatalError: (error) => showError(error) });
+/// Generates on the CPU from its own copy of a checkpoint, beside training.
+/// Started on first use, so a page that never generates on the CPU never pays
+/// for a second worker.
+let inferenceBackend = null;
+function inferenceWorker() {
+  if (!inferenceBackend) {
+    inferenceBackend = new LocalWasmBackend({ onFatalError: (error) => showError(error), role: 'inference' });
+    replayStreamRegistrations(inferenceBackend);
+  }
+  return inferenceBackend;
+}
 
 /// Whichever backend Training is currently pointed at — `localBackend`
 /// (device 'gpu'/'cpu') or a `RemoteBackend` (device 'remote'), set by
@@ -56,6 +67,7 @@ function trainCall(type, payload = {}, transfer = [], timeoutMs) {
 function onStream(type, handler) {
   streamRegistrations.push({ type, handler });
   localBackend.onStream(type, handler);
+  if (inferenceBackend) inferenceBackend.onStream(type, handler);
   if (trainingBackend !== localBackend) trainingBackend.onStream(type, handler);
 }
 
@@ -1230,7 +1242,7 @@ $('generate-btn').addEventListener('click', async () => {
   }, 1000);
 
   try {
-    const result = await call('generate', {
+    const result = await generateCall({
       prompt,
       temperature: Number($('opt-temperature').value),
       topK: Number($('opt-top-k').value),
@@ -1247,7 +1259,7 @@ $('generate-btn').addEventListener('click', async () => {
     // `generating` true and both buttons disabled forever, with no way
     // back except reloading the page. Long enough that a real, slow
     // generation is never mistaken for a hang.
-    }, [], 5 * 60 * 1000);
+    }, 5 * 60 * 1000);
     setProgress('generate-progress-bar', 1);
     if (result.stopReason === 'no-data') {
       showError('Not enough text to generate from. Add some in Corpus.');
@@ -1299,7 +1311,9 @@ $('generate-btn').addEventListener('click', async () => {
 // how it ended.
 $('stop-btn').addEventListener('click', () => {
   $('stop-btn').disabled = true;
-  call('stop', { target: 'generate' }, [], 0).catch((error) => showError(error));
+  // The worker the generation started on, whatever Inference says now.
+  if (!generatingBackend) return;
+  generatingBackend.call('stop', { target: 'generate' }, [], 0).catch((error) => showError(error));
 });
 
 function renderNotes(notes) {
@@ -2724,6 +2738,7 @@ onStream('remote-released', () => {
 });
 
 onStream('train-autosave', ({ step, bytes }) => {
+  latestTrainingCheckpoint = { step, bytes };
   autosave(step, { bytes });
 });
 
@@ -2775,7 +2790,7 @@ async function remoteSample(step) {
   if (!$('sample-toggle').checked || !(step > 0) || every <= 0 || step - lastRemoteSampleStep < every) return;
   lastRemoteSampleStep = step;
   const s = readTrainingSettings();
-  const result = await call('generate', {
+  const result = await generateCall({
     prompt: s.samplePrompt,
     temperature: s.sampling.temperature,
     topK: s.sampling.topK,
@@ -2785,7 +2800,7 @@ async function remoteSample(step) {
     seed: Math.floor(Math.random() * 1e9),
     maxTokens: s.sampleMaxTokens,
     coreLoops: s.sampling.coreLoops,
-  }, [], 5 * 60 * 1000);
+  }, 5 * 60 * 1000);
   if (!result || result.error || typeof result.text !== 'string') return;
   const quality = await call('evaluate', { text: result.text, loss: -1 }).catch(() => null);
   if (quality && quality.words > 0) lastRemoteQuality = quality;
@@ -3375,6 +3390,7 @@ function readTrainingSettings() {
     // separately hardcoded one.
     samplePrompt: $('prompt-input').value.trim() || $('prompt-input').placeholder,
     sampleMaxTokens: Number($('opt-max-tokens').value) || 0,
+    samplesOnCpu: inferenceDevicePref === 'cpu',
     sampling: {
       temperature: Number($('opt-temperature').value),
       topK: Number($('opt-top-k').value),
@@ -3438,6 +3454,102 @@ $('benchmark-enabled').addEventListener('change', async (event) => {
 
 /// Loaded from Settings at startup, and kept live from there.
 let inferenceDevicePref = 'gpu';
+
+/// The newest checkpoint a local run handed over, and the one the inference
+/// worker last loaded: a Generate during a run writes from that checkpoint,
+/// since the run's own weights live on the GPU.
+let latestTrainingCheckpoint = null;
+let inferenceLoadedFrom = null;
+/// True while anything uses the inference worker: it holds one model and one
+/// stop flag, so one generation at a time.
+let inferenceBusy = false;
+/// The worker the running generation started on, so Stop reaches it even if
+/// Inference is changed meanwhile.
+let generatingBackend = null;
+
+/// Gives the inference worker its own copy of a checkpoint, if this browser
+/// can hold one more. The worker takes ownership of what it is sent, so it is
+/// sent a copy.
+async function loadInferenceCheckpoint(bytes) {
+  const refused = await browserCannotHold(bytes.byteLength)
+    .catch((error) => `the check failed: ${(error && error.message) || error}`);
+  if (refused) throw new Error(`the CPU worker cannot hold the model: ${refused}`);
+  const copy = bytes.slice(0);
+  const info = await inferenceWorker().call('import-checkpoint', { bytes: copy }, [copy], 0);
+  if (info && info.error) throw new Error(info.error);
+}
+
+/// Runs `work` as the one user of the inference worker.
+async function useInferenceWorker(work) {
+  if (inferenceBusy) throw new Error('the CPU worker is busy with another generation');
+  inferenceBusy = true;
+  try {
+    return await work();
+  } finally {
+    inferenceBusy = false;
+  }
+}
+
+/// Generate on the device Inference is set to. CPU runs in the inference
+/// worker, beside training, from a checkpoint: the run's newest while one is
+/// going here, otherwise the model's current weights.
+async function generateCall(payload, timeoutMs) {
+  if (inferenceDevicePref !== 'cpu') {
+    generatingBackend = localBackend;
+    try {
+      return await call('generate', payload, [], timeoutMs);
+    } finally {
+      generatingBackend = null;
+    }
+  }
+  return useInferenceWorker(async () => {
+    generatingBackend = inferenceWorker();
+    try {
+      if (training && trainingBackend === localBackend) {
+        if (!latestTrainingCheckpoint) throw new Error('the run has not saved a checkpoint to generate from yet');
+        if (inferenceLoadedFrom !== latestTrainingCheckpoint) {
+          await loadInferenceCheckpoint(latestTrainingCheckpoint.bytes);
+          inferenceLoadedFrom = latestTrainingCheckpoint;
+        }
+      } else {
+        await loadInferenceCheckpoint((await call('export-checkpoint', {}, [], 0)).bytes);
+        inferenceLoadedFrom = null;
+      }
+      return await generatingBackend.call('generate', payload, [], timeoutMs);
+    } finally {
+      generatingBackend = null;
+    }
+  });
+}
+
+/// A training sample set to CPU: the run wrote its weights down, this
+/// generates from them in the inference worker, and the run scores the text
+/// between slices. A sample that arrives while the worker is in use is skipped.
+onStream('train-sample-request', async ({ step, bytes, prompt, maxTokens, sampling }) => {
+  if (inferenceBusy) return;
+  try {
+    const text = await useInferenceWorker(async () => {
+      await loadInferenceCheckpoint(bytes);
+      inferenceLoadedFrom = null;
+      const result = await inferenceWorker().call('generate', {
+        prompt,
+        temperature: sampling.temperature,
+        topK: sampling.topK,
+        topP: sampling.topP,
+        minP: sampling.minP,
+        repetitionPenalty: sampling.repetitionPenalty,
+        seed: Math.floor(Math.random() * 1e9),
+        maxTokens,
+        coreLoops: sampling.coreLoops,
+      }, [], 5 * 60 * 1000);
+      return result && result.text;
+    });
+    if (typeof text !== 'string') throw new Error('the CPU worker returned no sample text');
+    await call('record-sample', { text, prompt, step });
+  } catch (error) {
+    showError(error);
+  }
+});
 
 /// 'gpu' | 'remote' — which backend `trainingBackend` currently points
 /// at (the CPU option is disabled in the markup: training has no CPU
@@ -3604,7 +3716,7 @@ $('inference-device').addEventListener('change', async (event) => {
   inferenceDevicePref = event.target.value === 'cpu' ? 'cpu' : 'gpu';
   await withNotice('Saving inference device', 'Inference device saved', async () => {
     await db.putDevicePreference({ trainingDevice: trainingBackendPref, inferenceDevice: inferenceDevicePref });
-    await call('set-inference-device', { device: inferenceDevicePref });
+    pushLiveTrainingSettings();
   });
 });
 
@@ -3712,6 +3824,8 @@ $('train-btn').addEventListener('click', async () => {
   clearError();
   notice('Training…', 'info');
   training = true;
+  latestTrainingCheckpoint = null;
+  inferenceLoadedFrom = null;
   lastPhaseKey = null;
   $('live-controls').hidden = false;
   $('train-btn').disabled = true;
@@ -5255,7 +5369,6 @@ async function applyLoadedSettings() {
     if (devicePref) {
       inferenceDevicePref = devicePref.inferenceDevice === 'cpu' ? 'cpu' : 'gpu';
       $('inference-device').value = inferenceDevicePref;
-      await call('set-inference-device', { device: inferenceDevicePref });
     }
   } catch (error) {
     console.warn('[scriptonait] could not read device settings', error);
