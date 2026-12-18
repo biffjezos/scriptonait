@@ -37,3 +37,8 @@ without being asked again.
 - **Every setting and every state persists.** Anything the user can change
   or that the app is in survives a reload, through one store with one save
   and one load. No control keeps its value only in the page.
+- **Run the build's own checks before asking the gate.** `cargo fmt --check`,
+  `cargo clippy --all-targets -- -D warnings` and the tests on every crate
+  touched, and the frontend syntax check, all pass first, and the request
+  says so. Open the pull request only after the gate allows the head and
+  the pushed branch's checks are green.

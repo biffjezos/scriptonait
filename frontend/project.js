@@ -10,7 +10,7 @@
 // dependency for one file format.
 //
 //   bytes 0..4      magic "SNPJ"
-//   bytes 4..8      u32 LE format version (2)
+//   bytes 4..8      u32 LE format version (3)
 //   bytes 8..12     u32 LE JSON header length H
 //   bytes 12..12+H  JSON header, UTF-8
 //   bytes 12+H..    binary sections back to back (checkpoint, optimizer,
@@ -22,15 +22,31 @@
 // the large parts, and go in the binary tail: a corpus can be larger than
 // the longest string the browser can make.
 
+import { validateSettings as validateSettingRecord, MAX_SETTING_CHARS } from './settings-schema.js';
+
+export { MAX_SETTING_CHARS };
+
 const MAGIC = 'SNPJ';
-const FORMAT_VERSION = 2;
+const FORMAT_VERSION = 3;
+
+/// The same check the stored record gets, worded for a file.
+export function validateSettings(settings) {
+  try {
+    return validateSettingRecord(settings);
+  } catch (error) {
+    throw new Error(`the project file's ${error.message}`);
+  }
+}
 
 /// `checkpointBytes`/`optimizerBytes` are ArrayBuffers, or null (no model
 /// yet, or a model that has never been trained so there's no optimizer
 /// state to carry). `sources`/`history` are the plain record arrays
 /// db.js already stores; `settings` is
-/// `{ autosaveConfig, devicePreference, benchmarkConfig, trainingPlan }`.
+/// `{ controls, state }` (db.js `getSettings`); `parseProjectFile` checks it
+/// with `validateSettings`.
 export function buildProjectFile({ checkpointBytes, optimizerBytes, sources, history, settings }) {
+  // Export refuses what import would refuse.
+  const checkedSettings = validateSettings(settings || { controls: {}, state: {} });
   const checkpointLen = checkpointBytes ? checkpointBytes.byteLength : 0;
   const optimizerLen = optimizerBytes ? optimizerBytes.byteLength : 0;
   const encoder = new TextEncoder();
@@ -52,7 +68,7 @@ export function buildProjectFile({ checkpointBytes, optimizerBytes, sources, his
     optimizer: optimizerBytes ? { offset: checkpointLen, length: optimizerLen } : null,
     sources: headerSources,
     history: history || [],
-    settings: settings || {},
+    settings: checkedSettings,
   };
   const headerBytes = new TextEncoder().encode(JSON.stringify(header));
   const prefix = new Uint8Array(8);
@@ -84,6 +100,7 @@ export function parseProjectFile(bytes) {
   const headerStart = 12;
   const headerBytes = new Uint8Array(bytes, headerStart, headerLen);
   const header = JSON.parse(new TextDecoder().decode(headerBytes));
+  header.settings = validateSettings(header.settings);
   const body = headerStart + headerLen;
   const section = (info) =>
     info ? bytes.slice(body + info.offset, body + info.offset + info.length) : null;

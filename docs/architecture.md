@@ -21,6 +21,8 @@ frontend/
                                    library, machine benchmarks, settings,
                                    run history.
   project.js                      The whole-project (.snp) file format.
+  settings-schema.js              What a stored settings record may hold;
+                                   db.js and project.js both check it.
 ```
 
 `llm-core` is a normal Cargo workspace member and builds without network

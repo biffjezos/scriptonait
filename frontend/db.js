@@ -19,6 +19,8 @@
 // request in the same synchronous block, and resolve when the
 // transaction completes.
 
+import { validateSettings } from './settings-schema.js';
+
 const DB_NAME = 'scriptonait-llm';
 // Version 4 added the library store: named whole-project snapshots kept
 // in the browser, so switching between several trained models doesn't
@@ -296,20 +298,12 @@ export async function deleteMachineProfile(device) {
 
 // --- App settings --------------------------------------------------------
 //
-// Three fixed-id records in the same store the machine profile lives in.
-// Fixed id, not per-adapter, because these are the user's own choices
-// (whether to auto-save, which device to prefer) rather than something
-// measured about the hardware.
+// One fixed-id record, `settings`, in the same store the machine profile
+// lives in: every control's value and every piece of state the app is in.
+// One save, one load; nothing else writes a setting.
 
-const AUTOSAVE_CONFIG = 'autosave-config';
-const DEVICE_PREFERENCE = 'device-preference';
-const BENCHMARK_CONFIG = 'benchmark-config';
-const TRAINING_PLAN_SETTINGS = 'training-plan-settings';
+const SETTINGS = 'settings';
 const AUTOSAVE_FILE_HANDLE = 'autosave-file-handle';
-const REMOTE_SERVER_CONFIG = 'remote-server-config';
-const INFERENCE_OPTIONS = 'inference-options';
-const IMPORT_OPTIONS = 'import-options';
-const DISTILL_OPTIONS = 'distill-options';
 
 /// The `FileSystemFileHandle` the "Choose…" picker returned — not the
 /// name, the live handle, so autosave-to-file survives a reload without
@@ -319,7 +313,7 @@ const DISTILL_OPTIONS = 'distill-options';
 /// only ever means anything on the machine and origin that granted it —
 /// there is no bytes-on-disk form of "write access to this exact file"
 /// that a project opened somewhere else could use. What the project file
-/// does carry is `autosaveConfig` (enabled/frequency/mode) below, which
+/// does carry is the settings record below, which
 /// is the part that travels.
 export async function putAutosaveFileHandle(handle) {
   await withStore(SETTINGS_STORE, 'readwrite', (store) =>
@@ -349,151 +343,62 @@ export async function getAutosaveDirectoryHandle() {
   return (record && record.handle) || null;
 }
 
-/// { enabled, frequencySteps, mode: 'overwrite'|'add', fileName }
-/// `fileName` is just the string the picker returned last — the part of
-/// "which file" that can travel in the project file, unlike the handle
-/// itself (see putAutosaveFileHandle/putAutosaveDirectoryHandle).
-export async function putAutosaveConfig(config) {
-  const record = { ...config, id: AUTOSAVE_CONFIG, savedAt: Date.now() };
-  await withStore(SETTINGS_STORE, 'readwrite', (store) => store.put(record));
-  return record;
+/// `{ controls, state }`. `controls` maps a control's id to its value (its
+/// `checked` for a checkbox or radio); `state` holds what the app is in
+/// that no control shows (the plan's stage start, the auto-save file name,
+/// the remote run being followed).
+const EMPTY_SETTINGS = () => ({ controls: {}, state: {} });
+
+function settingsOf(record) {
+  return record ? { controls: record.controls || {}, state: record.state || {} } : EMPTY_SETTINGS();
 }
 
-export async function getAutosaveConfig() {
-  return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(AUTOSAVE_CONFIG));
+export async function getSettings() {
+  return settingsOf(await withStore(SETTINGS_STORE, 'readonly', (store) => store.get(SETTINGS)));
 }
 
-/// { trainingDevice: 'gpu', inferenceDevice: 'gpu'|'cpu' }. trainingDevice
-/// is always 'gpu' today (there is no CPU training path) but is stored
-/// as its own key, not hardcoded into the shape, so a future
-/// training-backend selector can use it without a rename.
-export async function putDevicePreference(preference) {
-  const record = { ...preference, id: DEVICE_PREFERENCE, savedAt: Date.now() };
-  await withStore(SETTINGS_STORE, 'readwrite', (store) => store.put(record));
-  return record;
+let settingsWrites = Promise.resolve();
+
+/// Merges `controls` and `state` into the stored record in one
+/// transaction. Writes run one after another, so two changes made in the
+/// same moment never overwrite each other. A `state` value of `undefined`
+/// removes that key.
+export function patchSettings({ controls = {}, state = {} }) {
+  try {
+    const kept = Object.fromEntries(Object.entries(state).filter(([, value]) => value !== undefined));
+    validateSettings({ controls, state: kept });
+  } catch (error) {
+    return Promise.reject(new Error(`${error.message}, so it is not saved`));
+  }
+  const write = settingsWrites.then(() => openDb().then((db) => new Promise((resolve, reject) => {
+    const transaction = db.transaction(SETTINGS_STORE, 'readwrite');
+    const store = transaction.objectStore(SETTINGS_STORE);
+    const read = store.get(SETTINGS);
+    read.onsuccess = () => {
+      const current = settingsOf(read.result);
+      const next = { controls: { ...current.controls, ...controls }, state: { ...current.state, ...state } };
+      for (const key of Object.keys(next.state)) if (next.state[key] === undefined) delete next.state[key];
+      store.put({ id: SETTINGS, ...next, savedAt: Date.now() });
+    };
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error || new Error('the database transaction was aborted'));
+  })));
+  settingsWrites = write.catch(() => {});
+  return write;
 }
 
-export async function getDevicePreference() {
-  return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(DEVICE_PREFERENCE));
-}
-
-/// { url, token }. The token travels through IndexedDB in plain text,
-/// same as everything else in this store — this page has no server of
-/// its own to keep a secret from, and the token only ever gets sent
-/// onward to the one remote-training URL the user typed in themselves.
-export async function putRemoteServerConfig(config) {
-  // Merged into what is stored: the URL and token, the idle timeout and the
-  // running session's id are saved by different handlers.
-  const existing = (await getRemoteServerConfig()) || {};
-  const record = { ...existing, ...config, id: REMOTE_SERVER_CONFIG, savedAt: Date.now() };
-  await withStore(SETTINGS_STORE, 'readwrite', (store) => store.put(record));
-  return record;
-}
-
-export async function getRemoteServerConfig() {
-  return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(REMOTE_SERVER_CONFIG));
-}
-
-/// { temperature, topK, topP, minP, repetitionPenalty, seed,
-/// maxTokens } — every field the Settings tab's Inference panel owns
-/// beyond the two device selects (which already have their own
-/// devicePreference record). Both Generate and a training run's own
-/// in-training samples read these live off the DOM rather than this
-/// store directly; this only exists so a reload puts the same values
-/// back in the DOM instead of the markup's hardcoded defaults.
-export async function putInferenceOptions(options) {
-  const record = { ...options, id: INFERENCE_OPTIONS, savedAt: Date.now() };
-  await withStore(SETTINGS_STORE, 'readwrite', (store) => store.put(record));
-  return record;
-}
-
-export async function getInferenceOptions() {
-  return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(INFERENCE_OPTIONS));
-}
-
-/// { maxLineChars, timeoutSeconds, parallel } — the Settings tab's
-/// Document Import panel.
-export async function putImportOptions(options) {
-  const record = { ...options, id: IMPORT_OPTIONS, savedAt: Date.now() };
-  await withStore(SETTINGS_STORE, 'readwrite', (store) => store.put(record));
-  return record;
-}
-
-export async function getImportOptions() {
-  return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(IMPORT_OPTIONS));
-}
-
-/// { teacherId, weight, temperature } — the Settings tab's Distillation
-/// panel. `teacherId` is a Library entry's id, or '' for no teacher.
-export async function putDistillOptions(options) {
-  const record = { ...options, id: DISTILL_OPTIONS, savedAt: Date.now() };
-  await withStore(SETTINGS_STORE, 'readwrite', (store) => store.put(record));
-  return record;
-}
-
-export async function getDistillOptions() {
-  return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(DISTILL_OPTIONS));
-}
-
-/// { autoEnabled }
-export async function putBenchmarkConfig(config) {
-  const record = { ...config, id: BENCHMARK_CONFIG, savedAt: Date.now() };
-  await withStore(SETTINGS_STORE, 'readwrite', (store) => store.put(record));
-  return record;
-}
-
-export async function getBenchmarkConfig() {
-  return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(BENCHMARK_CONFIG));
-}
-
-/// { plannedSteps, effort, batchSize, learningRate,
-///   sampleToggle, sampleEvery, boundarySampleRate, metricsEvery,
-///   showTrainingWindow, schedulerMode: 'auto'|'manual',
-///   warmupStrategy: 'plan'|'variance', stablePhase: 'flat'|'reactive-cuts',
-///   cooldownShape: 'deferred'|'immediate', decayStartAdaptive, planLengthAdaptive,
-///   scheduleMode }
-///
-/// The Training tab's own settings, previously DOM-only: they reset to
-/// the markup's hardcoded defaults on every reload, which is the gap
-/// meant here — in particular `plannedSteps`, which since the schedule
-/// rework is the project's planned length, not a per-run number, and is
-/// worth even less lost on a reload than the others.
-///
-/// `boundarySampleRate` (0-1) is how often a sampled training window
-/// starts exactly at a source's beginning rather than at the next window
-/// due in its rotation — see `Corpus::boundary_sample_rate`. Missing on
-/// a project saved before this setting existed, which callers treat as
-/// the wasm side's own default.
-///
-/// `metricsEvery` is the step interval for measuring held-out loss and
-/// recording a Metrics row — see worker.js's `VALIDATE_EVERY`. Missing
-/// or 0 falls back to that default, the same as `boundarySampleRate`.
-///
-/// `schedulerMode`, `warmupStrategy`, `stablePhase` and `cooldownShape`
-/// are the Settings tab's Scheduler panel — see app.js's
-/// `scheduleModeFromAxes`/`axesFromScheduleMode`. `scheduleMode`
-/// ('wsd'|'cosine-cuts'|'cosine') is kept alongside them, not only
-/// derivable from them, purely for a project written by this build to
-/// still open correctly in one from before the two axes existed; on a
-/// project saved before either existed, callers derive the axes from
-/// `scheduleMode` instead of resetting to a hardcoded default.
-///
-/// `decayStartAdaptive` and `planLengthAdaptive` are the Scheduler
-/// panel's "Decay start" and "Plan length" controls — whether the
-/// worker may pin a `Wsd` run's decay window early on a detected
-/// plateau, and whether it may grow the plan when still improving past
-/// its planned length; see worker.js's own `live.decayStartAdaptive`/
-/// `live.planLengthAdaptive` and `llm.set_decay_start`/`extend_plan`.
-/// Missing (a project saved before either existed) is `false` for both,
-/// today's only behavior until they did.
-export async function putTrainingPlanSettings(settings) {
-  const record = { ...settings, id: TRAINING_PLAN_SETTINGS, savedAt: Date.now() };
-  await withStore(SETTINGS_STORE, 'readwrite', (store) => store.put(record));
-  return record;
-}
-
-export async function getTrainingPlanSettings() {
-  return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(TRAINING_PLAN_SETTINGS));
+/// Replaces the whole record: a project import's job.
+export async function replaceSettings(settings) {
+  const next = settingsOf(settings);
+  try {
+    validateSettings(next);
+  } catch (error) {
+    throw new Error(`${error.message}, so it is not saved`);
+  }
+  await settingsWrites;
+  await withStore(SETTINGS_STORE, 'readwrite', (store) =>
+    store.put({ id: SETTINGS, ...next, savedAt: Date.now() }));
 }
 
 // --- Run history -------------------------------------------------------
