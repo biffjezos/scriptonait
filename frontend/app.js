@@ -467,7 +467,7 @@ function renderServerLibrary() {
     .map(
       (d) => `
         <label class="source-item server-row">
-          <input type="checkbox" class="form-check-input server-pick" data-id="${d.id}" ${serverSelected.has(d.id) ? 'checked' : ''} />
+          <input type="checkbox" class="form-check-input server-pick" data-id="${escapeHtml(d.id)}" ${serverSelected.has(d.id) ? 'checked' : ''} />
           <span class="title">${escapeHtml(d.url)}</span>
           <span class="kind-badge">${formatBytes(d.bytes)}</span>
           ${d.plain ? '' : '<span class="kind-badge">not plain</span>'}
@@ -491,8 +491,8 @@ function renderServerJobs() {
           <span class="kind-badge">${escapeHtml(job.state)}</span>
           <span class="kind-badge">step ${Number(job.step || 0).toLocaleString()}</span>
           ${job.reason ? `<span class="kind-badge">${escapeHtml(job.reason)}</span>` : ''}
-          ${job.state === 'training' ? `<button type="button" class="btn btn-secondary secondary server-job-stop" data-id="${job.id}">Stop</button>` : ''}
-          <button type="button" class="btn btn-secondary secondary server-job-delete" data-id="${job.id}">Delete</button>
+          ${job.state === 'training' ? `<button type="button" class="btn btn-secondary secondary server-job-stop" data-id="${escapeHtml(job.id)}">Stop</button>` : ''}
+          <button type="button" class="btn btn-secondary secondary server-job-delete" data-id="${escapeHtml(job.id)}">Delete</button>
         </div>`,
         )
         .join('')
