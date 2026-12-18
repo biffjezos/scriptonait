@@ -130,6 +130,23 @@ mod tests {
     }
 
     #[test]
+    fn the_status_is_the_json_the_page_reads() {
+        let job = VocabularyJob::new();
+        let running = serde_json::to_value(job.status()).unwrap();
+        assert_eq!(running["state"], "running");
+        assert_eq!(running["phase"], "counting");
+        job.finish(Ok((300, 2.5)));
+        let done = serde_json::to_value(job.status()).unwrap();
+        assert_eq!(
+            (done["state"].as_str(), done["vocab_size"].as_u64(), done["params"].as_f64()),
+            (Some("done"), Some(300), Some(2.5))
+        );
+        job.finish(Err("no text".to_string()));
+        let failed = serde_json::to_value(job.status()).unwrap();
+        assert_eq!((failed["state"].as_str(), failed["error"].as_str()), (Some("failed"), Some("no text")));
+    }
+
+    #[test]
     fn status_reports_progress_and_the_outcome() {
         let job = VocabularyJob::new();
         job.report(TrainProgress { phase: TrainPhase::Counting, done: 3, total: 10 });
