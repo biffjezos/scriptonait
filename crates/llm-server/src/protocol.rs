@@ -100,12 +100,6 @@ pub struct LearnVocabularyRequest {
 }
 
 #[derive(Serialize)]
-pub struct LearnVocabularyResponse {
-    pub vocab_size: usize,
-    pub params: f64,
-}
-
-#[derive(Serialize)]
 pub struct BenchmarkRowOut {
     pub batch_size: usize,
     pub ms_per_step: f64,
