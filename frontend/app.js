@@ -518,6 +518,7 @@ $('server-jobs').addEventListener('click', async (event) => {
     if (stop) await backend.stopSession(stop.dataset.id);
     else if (window.confirm('Delete this job and its saved model from the server?')) {
       await backend.removeSession(del.dataset.id);
+      if (trainingBackend !== localBackend && trainingBackend.release) trainingBackend.release(del.dataset.id);
     }
   } catch (error) {
     reportServerError('Could not change the job', error);
@@ -2139,6 +2140,15 @@ const validationHistory = [];
 /// comparison, and the distance between it and the amber one is the
 /// only gap worth reading.
 const probeHistory = [];
+/// Empties every curve and hides the chart: what a new model or a deleted run
+/// leaves behind is not another run's curve.
+function clearLossChart() {
+  lossHistory.length = 0;
+  validationHistory.length = 0;
+  probeHistory.length = 0;
+  chartStats = '';
+  $('loss-chart').hidden = true;
+}
 /// The step/loss/held-out/tokens-per-second line, drawn onto the chart
 /// itself by drawLossChart rather than kept as separate DOM text.
 let chartStats = '';
@@ -2702,6 +2712,17 @@ onStream('train-stopped', ({ step, reason }) => {
   $('train-stats').textContent = `Stopped at step ${step.toLocaleString()}: ${reason}`;
 });
 
+onStream('remote-released', () => {
+  training = false;
+  $('train-btn').disabled = false;
+  $('train-stop-btn').hidden = true;
+  $('live-controls').hidden = true;
+  $('train-stats').textContent = '';
+  clearLossChart();
+  setTitleProgress(null);
+  updateGuidance();
+});
+
 onStream('train-autosave', ({ step, bytes }) => {
   autosave(step, { bytes });
 });
@@ -2794,12 +2815,6 @@ async function handleServerModelCheckpoint({ step, bytes, final }) {
   const crashedBefore = Boolean(before && before.step === step && before.serverModel
     && before.serverModel.tried && !before.serverModel.loadsHere);
   await autosave(step, { bytes, force: true, serverModel: { loadsHere: false, tried: crashedBefore } });
-  if (!autosaveTargetConnected()) {
-    const name = `${autosaveTargetBaseName()}.snp`;
-    await writeSaveFile(null, await snapshotProjectBlob(), name)
-      .then(() => notice(`Downloaded ${name}`, 'info'))
-      .catch((error) => notice(`The model is saved in this browser only: ${(error && error.message) || error}`, 'error'));
-  }
   if (crashedBefore) {
     notice('The model is saved. It did not load in this browser last time, so it is not loaded again.', 'error');
     return;
@@ -3710,6 +3725,7 @@ $('train-btn').addEventListener('click', async () => {
     // device limits; no WASM model or attention cache is allocated here.
     let remoteModelConfig = null;
     if (!model) {
+      clearLossChart();
       if (trainingBackendPref === 'remote') {
         const sharing = currentLayerSharingFields();
         remoteModelConfig = {
