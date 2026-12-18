@@ -4,6 +4,7 @@
 //
 // Prints one line per check; exit code 1 if any check fails.
 
+import * as db from '../../frontend/db.js';
 import { buildProjectFile, parseProjectFile, MAX_SETTING_CHARS } from '../../frontend/project.js';
 
 let failures = 0;
@@ -87,6 +88,15 @@ const writeRefuses = (settings) => {
 check('export refuses a 100001-character control', /control a is longer/.test((writeRefuses({ controls: { a: 'x'.repeat(MAX_SETTING_CHARS + 1) }, state }) || {}).message || ''));
 check('export refuses a state key that import would refuse', /unknown key: newKey/.test((writeRefuses({ controls: {}, state: { newKey: 1 } }) || {}).message || ''));
 check('export accepts a control of exactly the limit', writeRefuses({ controls: { a: 'x'.repeat(MAX_SETTING_CHARS) }, state }) === null);
+
+// The stored record refuses what the file refuses, before it is written.
+const dbRefuses = async (run) => { try { await run(); return null; } catch (error) { return error; } };
+const long = 'x'.repeat(MAX_SETTING_CHARS + 1);
+check('patch refuses a 100001-character control', /^control prompt-input is longer than 100000 characters, so it is not saved$/.test(((await dbRefuses(() => db.patchSettings({ controls: { 'prompt-input': long } }))) || {}).message || ''));
+check('patch refuses an unknown state key', /unknown key: newKey, so it is not saved/.test(((await dbRefuses(() => db.patchSettings({ state: { newKey: 1 } }))) || {}).message || ''));
+check('patch refuses a control that is not a string, number or boolean', Boolean(await dbRefuses(() => db.patchSettings({ controls: { a: { x: 1 } } }))));
+check('replace refuses a 100001-character control', /control a is longer.*not saved/.test(((await dbRefuses(() => db.replaceSettings({ controls: { a: long }, state: {} }))) || {}).message || ''));
+check('replace refuses an unknown state key', /unknown key: newKey/.test(((await dbRefuses(() => db.replaceSettings({ controls: {}, state: { newKey: 1 } }))) || {}).message || ''));
 
 if (failures) { console.log(`\n${failures} check(s) failed`); process.exit(1); }
 console.log('\nall checks passed');

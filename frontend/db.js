@@ -19,6 +19,8 @@
 // request in the same synchronous block, and resolve when the
 // transaction completes.
 
+import { validateSettings } from './settings-schema.js';
+
 const DB_NAME = 'scriptonait-llm';
 // Version 4 added the library store: named whole-project snapshots kept
 // in the browser, so switching between several trained models doesn't
@@ -362,6 +364,12 @@ let settingsWrites = Promise.resolve();
 /// same moment never overwrite each other. A `state` value of `undefined`
 /// removes that key.
 export function patchSettings({ controls = {}, state = {} }) {
+  try {
+    const kept = Object.fromEntries(Object.entries(state).filter(([, value]) => value !== undefined));
+    validateSettings({ controls, state: kept });
+  } catch (error) {
+    return Promise.reject(new Error(`${error.message}, so it is not saved`));
+  }
   const write = settingsWrites.then(() => openDb().then((db) => new Promise((resolve, reject) => {
     const transaction = db.transaction(SETTINGS_STORE, 'readwrite');
     const store = transaction.objectStore(SETTINGS_STORE);
@@ -383,6 +391,11 @@ export function patchSettings({ controls = {}, state = {} }) {
 /// Replaces the whole record: a project import's job.
 export async function replaceSettings(settings) {
   const next = settingsOf(settings);
+  try {
+    validateSettings(next);
+  } catch (error) {
+    throw new Error(`${error.message}, so it is not saved`);
+  }
   await settingsWrites;
   await withStore(SETTINGS_STORE, 'readwrite', (store) =>
     store.put({ id: SETTINGS, ...next, savedAt: Date.now() }));
