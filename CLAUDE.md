@@ -30,3 +30,7 @@ without being asked again.
   fill. Never a second route that sends less and gets padded with empty
   values. When a change would add a parallel path, merge the paths
   instead and delete the old one.
+- **Open a pull request only when the regression gate has allowed
+  everything in it.** Never before, never for a part of it.
+- **Never merge a pull request.** The owner merges. Don't ask whether to
+  merge either.
