@@ -1111,6 +1111,11 @@ fn handle(
                 let _ = reply.send(Err("there is no text to learn a vocabulary from".to_string()));
                 return;
             };
+            let widened = ModelConfig { vocab_size: size, ..session.config };
+            if let Err(err) = check_fits_machine(&widened) {
+                let _ = reply.send(Err(err));
+                return;
+            }
             session.config.vocab_size = size;
             // A fresh random start for the new embedding table.
             let seed = std::time::SystemTime::now()
