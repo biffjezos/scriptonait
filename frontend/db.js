@@ -209,6 +209,7 @@ export async function putModel({ bytes, step, params, optimizer = null, serverMo
   // { loadsHere } says whether this browser has loaded them once. Until it
   // has, a visit does not load them, so a model too large for the browser
   // cannot crash every page load.
+  if (!bytes || !(bytes.byteLength > 0)) throw new Error('the checkpoint is empty — nothing was saved');
   const record = { id: CURRENT_MODEL, bytes, step, params, optimizer, serverModel, savedAt: Date.now() };
   await withStore(MODELS_STORE, 'readwrite', (store) => store.put(record));
   return record;

@@ -117,6 +117,11 @@ export class RemoteBackend extends Backend {
     this.remoteOnly = false;
     this.remoteModelConfig = null;
     this.remoteModelCreated = null;
+    /// A client-side guard: true while the server has a run going on this
+    /// session. Written only by startTraining, reattach, setSession(null) and
+    /// handleStopped. It goes away with the shared session state machine
+    /// (consolidation plan, phase 3), which owns the run state.
+    this.running = false;
   }
 
   call(type, payload = {}) {
@@ -158,7 +163,7 @@ export class RemoteBackend extends Backend {
   /// typed (the measured fallback belongs to this browser's GPU, not the
   /// server's), a learning rate only when Auto is off.
   async pushLiveSettings(payload) {
-    if (!this.sessionId) return {};
+    if (!this.sessionId || !this.running) return {};
     const patch = {};
     if (payload.batchSizeTyped && payload.batchSize > 0) patch.batch_size = payload.batchSize;
     if (payload.autoLearningRate === false && payload.peakLearningRate > 0) {
@@ -281,6 +286,7 @@ export class RemoteBackend extends Backend {
     // A replaced backend must not overwrite the page's record of its session.
     if (this.closed) return;
     this.sessionId = sessionId;
+    if (!sessionId) this.running = false;
     if (sessionId) this.startPing();
     else this.stopPing();
     this.emit('remote-session', {
@@ -288,6 +294,20 @@ export class RemoteBackend extends Backend {
       remoteModelConfig: this.remoteModelConfig,
       remoteModelCreated: this.remoteModelCreated,
     });
+  }
+
+  /// The server's run was stopped or deleted from outside this page's own
+  /// follow: stop following it, download nothing, and say so once.
+  release(sessionId) {
+    if (this.closed || this.sessionId !== sessionId) return false;
+    if (this.abortController) this.abortController.abort();
+    this.running = false;
+    this.remoteOnly = false;
+    this.remoteModelConfig = null;
+    this.remoteModelCreated = null;
+    this.setSession(null);
+    this.emit('remote-released', { sessionId });
+    return true;
   }
 
   async listRuns() {
@@ -388,6 +408,7 @@ export class RemoteBackend extends Backend {
     if (!this.remoteOnly || status.state !== 'training') await this.syncCheckpoint(sessionId, status.step ?? 0, { final: status.state !== 'training' });
     if (status.state === 'training') {
       this.lastSyncStep = status.step ?? 0;
+      this.running = true;
       this.setSession(sessionId);
       await this.applyIdleTimeout().catch(() => {});
       this.connectEvents(sessionId);
@@ -525,11 +546,14 @@ export class RemoteBackend extends Backend {
       this.setSession(null);
       throw error;
     }
+    this.running = true;
     this.connectEvents(this.sessionId);
     return { started: true, sessionId: this.sessionId, created };
   }
 
   async stopTraining() {
+    // Stop is the user's own action: it is sent whenever a session is followed,
+    // whatever this side believes, and the server's answer is shown.
     if (!this.sessionId) return { stopping: false };
     await this.postJson(`/session/${this.sessionId}/train/stop`, {});
     return { stopping: true };
@@ -558,6 +582,7 @@ export class RemoteBackend extends Backend {
     });
     if (!res.ok) throw new Error(`could not fetch the remote checkpoint (HTTP ${res.status})`);
     const bytes = await res.arrayBuffer();
+    if (bytes.byteLength === 0) throw new Error('the remote checkpoint was empty');
     this.emit('remote-checkpoint', { step, bytes, serverModel: this.remoteOnly, final });
   }
 
@@ -762,6 +787,7 @@ export class RemoteBackend extends Backend {
   }
 
   async handleStopped(event, sessionId) {
+    if (this.sessionId === sessionId) this.running = false;
     try {
       await this.syncCheckpoint(sessionId, event.step, { final: true });
     } catch (error) {

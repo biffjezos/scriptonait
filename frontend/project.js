@@ -10,20 +10,20 @@
 // dependency for one file format.
 //
 //   bytes 0..4      magic "SNPJ"
-//   bytes 4..8      u32 LE format version (1)
+//   bytes 4..8      u32 LE format version (2)
 //   bytes 8..12     u32 LE JSON header length H
 //   bytes 12..12+H  JSON header, UTF-8
-//   bytes 12+H..    binary sections back to back (checkpoint, then
-//                   optimizer — offsets in the header say which is where)
+//   bytes 12+H..    binary sections back to back (checkpoint, optimizer,
+//                   then each source's text as UTF-8 — offsets in the
+//                   header say which is where)
 //
-// Sources/history/settings are small enough as text to sit directly in
-// the JSON header, the same way the existing "Copy as JSON" history
-// feature already treats a whole run's history as one JSON blob; only
-// the checkpoint and optimizer blobs — the only genuinely large parts —
-// go in the binary tail.
+// History and settings are small enough as text to sit directly in the
+// JSON header. The checkpoint, the optimizer and the sources' text are
+// the large parts, and go in the binary tail: a corpus can be larger than
+// the longest string the browser can make.
 
 const MAGIC = 'SNPJ';
-const FORMAT_VERSION = 1;
+const FORMAT_VERSION = 2;
 
 /// `checkpointBytes`/`optimizerBytes` are ArrayBuffers, or null (no model
 /// yet, or a model that has never been trained so there's no optimizer
@@ -33,12 +33,24 @@ const FORMAT_VERSION = 1;
 export function buildProjectFile({ checkpointBytes, optimizerBytes, sources, history, settings }) {
   const checkpointLen = checkpointBytes ? checkpointBytes.byteLength : 0;
   const optimizerLen = optimizerBytes ? optimizerBytes.byteLength : 0;
+  const encoder = new TextEncoder();
+  const texts = [];
+  let textOffset = checkpointLen + optimizerLen;
+  const headerSources = (sources || []).map((source) => {
+    if (typeof source.rawText !== 'string') return source;
+    const bytes = encoder.encode(source.rawText);
+    const { rawText, ...rest } = source;
+    texts.push(bytes);
+    const section = { offset: textOffset, length: bytes.length };
+    textOffset += bytes.length;
+    return { ...rest, rawTextSection: section };
+  });
   const header = {
     version: FORMAT_VERSION,
     exportedAt: Date.now(),
     checkpoint: checkpointBytes ? { offset: 0, length: checkpointLen } : null,
     optimizer: optimizerBytes ? { offset: checkpointLen, length: optimizerLen } : null,
-    sources: sources || [],
+    sources: headerSources,
     history: history || [],
     settings: settings || {},
   };
@@ -50,6 +62,7 @@ export function buildProjectFile({ checkpointBytes, optimizerBytes, sources, his
   const parts = [MAGIC, prefix, headerBytes];
   if (checkpointBytes) parts.push(checkpointBytes);
   if (optimizerBytes) parts.push(optimizerBytes);
+  parts.push(...texts);
   return new Blob(parts, { type: 'application/octet-stream' });
 }
 
@@ -74,6 +87,13 @@ export function parseProjectFile(bytes) {
   const body = headerStart + headerLen;
   const section = (info) =>
     info ? bytes.slice(body + info.offset, body + info.offset + info.length) : null;
+  const decoder = new TextDecoder();
+  header.sources = (header.sources || []).map((source) => {
+    const { rawTextSection, ...rest } = source;
+    if (!rawTextSection) return rest;
+    const { offset, length } = rawTextSection;
+    return { ...rest, rawText: decoder.decode(new Uint8Array(bytes, body + offset, length)) };
+  });
   return {
     header,
     checkpointBytes: section(header.checkpoint),
