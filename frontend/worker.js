@@ -42,13 +42,16 @@ let training = false;
 /// the run, and a generation's Stop end the run.
 let stopRequested = false;
 let generateStopRequested = false;
+/// Sample texts the inference worker produced, waiting for the training loop
+/// to score and record them between slices.
+const pendingSamples = [];
 
-/// Which device user-initiated generation prefers, set from the Settings
-/// tab and applied to the next Generate call — never retried or polled
-/// when it can't be honored (see `llm.generate`'s own `prefer_gpu`
-/// argument). 'cpu' is the only choice that is guaranteed to work while
-/// training holds the GPU; 'gpu' can be refused if training is running.
-let inferenceDevice = 'gpu';
+/// This file runs twice. The main worker owns the GPU and training. The
+/// inference worker (`?role=inference`) holds its own copy of a checkpoint and
+/// generates on the CPU, so it never waits for a training slice and training
+/// never waits for it.
+const inferenceOnly = new URL(self.location.href).searchParams.get('role') === 'inference';
+const inferenceDevice = inferenceOnly ? 'cpu' : 'gpu';
 
 const PROGRESS_INTERVAL_MS = 250;
 
@@ -1195,6 +1198,7 @@ const live = {
   sampleEvery: 0,
   samplePrompt: '',
   sampleMaxTokens: 0,
+  samplesOnCpu: false,
   sampling: null,
   // 'wsd' | 'cosine-cuts' | 'cosine' — see the Settings tab's own
   // Schedule control. Only 'cosine-cuts' ever calls decay_on_plateau;
@@ -1246,7 +1250,7 @@ function applyInstructionShare() {
 /// anything else.
 function applyLiveSettings({
   batchSize, maxSteps, effort, peakLearningRate, autoLearningRate, scheduleMode, boundarySampleRate,
-  autosaveFrequencySteps, metricsEvery, sampleEvery, samplePrompt, sampleMaxTokens, sampling,
+  autosaveFrequencySteps, metricsEvery, sampleEvery, samplePrompt, sampleMaxTokens, samplesOnCpu, sampling,
   warmupVariance, decayStartAdaptive, planLengthAdaptive, instructionShareStart, instructionShareEnd, sourceBalance,
   stageStartStep,
 } = {}) {
@@ -1341,6 +1345,7 @@ function applyLiveSettings({
   if (typeof sampleEvery === 'number') live.sampleEvery = sampleEvery;
   if (typeof samplePrompt === 'string') live.samplePrompt = samplePrompt;
   if (typeof sampleMaxTokens === 'number') live.sampleMaxTokens = sampleMaxTokens;
+  if (typeof samplesOnCpu === 'boolean') live.samplesOnCpu = samplesOnCpu;
   if (sampling) live.sampling = sampling;
   if (typeof decayStartAdaptive === 'boolean') live.decayStartAdaptive = decayStartAdaptive;
   if (typeof planLengthAdaptive === 'boolean') live.planLengthAdaptive = planLengthAdaptive;
@@ -1349,7 +1354,7 @@ function applyLiveSettings({
 
 async function train({
   batchSize, peakLearningRate, autoLearningRate, maxSteps, effort, scheduleMode, sampleEvery,
-  samplePrompt, sampleMaxTokens, sampling, autosaveFrequencySteps, metricsEvery, boundarySampleRate,
+  samplePrompt, sampleMaxTokens, samplesOnCpu, sampling, autosaveFrequencySteps, metricsEvery, boundarySampleRate,
   warmupVariance, decayStartAdaptive, planLengthAdaptive, instructionShareStart, instructionShareEnd, sourceBalance,
   stageStartStep,
 }) {
@@ -1358,11 +1363,12 @@ async function train({
   // function's seed case, not a second code path.
   applyLiveSettings({
     batchSize, maxSteps, effort, peakLearningRate, autoLearningRate, scheduleMode, boundarySampleRate,
-    autosaveFrequencySteps, metricsEvery, sampleEvery, samplePrompt, sampleMaxTokens, sampling,
+    autosaveFrequencySteps, metricsEvery, sampleEvery, samplePrompt, sampleMaxTokens, samplesOnCpu, sampling,
     warmupVariance, decayStartAdaptive, planLengthAdaptive, instructionShareStart, instructionShareEnd, sourceBalance,
     stageStartStep,
   });
   stopRequested = false;
+  pendingSamples.length = 0;
   training = true;
   runId = `run-${Date.now().toString(36)}`;
   // Steps, learning rate, batch size and effort were all just applied
@@ -1488,6 +1494,13 @@ async function train({
   async function runTrainingSample(prompt, maxTokens, samplingSettings) {
     const sampleStart = performance.now();
     const text = await trainingSample(prompt, maxTokens, samplingSettings);
+    scoreAndRecordSample(text, prompt, llm.step());
+    log(`sample generated in ${(performance.now() - sampleStart).toFixed(0)} ms`);
+  }
+
+  /// Scores a sample against the corpus and records it. The text came from
+  /// this worker's own generation, or from the inference worker.
+  function scoreAndRecordSample(text, prompt, step) {
     // What the loss curve cannot say: is this English, and is it still
     // saying anything new. Measured against the user's own corpus, so
     // no word list has to ship with the page.
@@ -1496,11 +1509,11 @@ async function train({
     // The Samples panel (backed by history) is the only place a sample
     // is shown — every one kept, not just the latest.
     post('train-record', {
-      runId, kind: 'sample', at: Date.now(), step: llm.step(),
+      runId, kind: 'sample', at: Date.now(), step,
       text, quality, loss: smoothedLoss, prompt,
     });
     log(
-      `sample at step ${llm.step().toLocaleString()}: ` +
+      `sample at step ${step.toLocaleString()}: ` +
         `${(quality.knownWordRate * 100).toFixed(0)}% of its words are in your corpus, ` +
         `${(quality.repeated4gramRate * 100).toFixed(0)}% of its four-word runs are repeats, ` +
         `${(quality.distinctWordRate * 100).toFixed(0)}% of its words are distinct` +
@@ -1509,7 +1522,6 @@ async function train({
           : ''),
       quality,
     );
-    log(`sample generated in ${(performance.now() - sampleStart).toFixed(0)} ms`);
   }
 
   while (!stopRequested && (live.maxSteps <= 0 || steps < live.maxSteps)) {
@@ -1865,22 +1877,19 @@ async function train({
     // nextOnGrid keeps it on, so a restart doesn't shift it either.
     if (live.sampleEvery > 0 && llm.step() >= nextSampleAt) {
       nextSampleAt = nextOnGrid(llm.step(), live.sampleEvery);
-      if (inferenceDevice === 'cpu') {
-        // CPU generation never pulls weights off the GPU on its own (see
-        // WasmLLM::generate) - that's what makes it race-free, but left
-        // alone it means a training sample would read whatever was last
-        // synced, which for most of a run is nothing: the CPU side sits
-        // at its initial random weights the entire time, and a sample
-        // "shows progress" that never moves no matter how far training
-        // gets. A quick sync first, best effort - if training is mid-step
-        // (rare, between slices) this is simply skipped for this one
-        // sample rather than waiting for it - then the generation itself
-        // still runs unawaited, so it never pauses training.
-        llm.sync_from_gpu().catch(() => {}).finally(() => {
-          runTrainingSample(live.samplePrompt, live.sampleMaxTokens, live.sampling).catch((error) => {
-            reportFailure('sample', error);
-          });
-        });
+      if (live.samplesOnCpu) {
+        // The page generates this sample on the inference worker, from the
+        // weights written down here between slices, so training never waits
+        // for it. The text comes back as 'record-sample'.
+        try {
+          const bytes = await llm.export_checkpoint();
+          post('train-sample-request', {
+            step: llm.step(), bytes: bytes.buffer, prompt: live.samplePrompt,
+            maxTokens: live.sampleMaxTokens, sampling: live.sampling,
+          }, [bytes.buffer]);
+        } catch (error) {
+          reportFailure('sample', error);
+        }
       } else {
         // GPU sampling runs on the same device training does, so it has
         // to serialize with it — awaited here, between slices, never
@@ -1890,6 +1899,16 @@ async function train({
         } catch (error) {
           reportFailure('sample', error);
         }
+      }
+    }
+
+    // Samples the inference worker finished since the last pass.
+    while (pendingSamples.length) {
+      const sample = pendingSamples.shift();
+      try {
+        scoreAndRecordSample(sample.text, sample.prompt, sample.step);
+      } catch (error) {
+        reportFailure('sample', error);
       }
     }
 
@@ -1967,7 +1986,7 @@ const handlers = {
     } else {
       llm.import_checkpoint(new Uint8Array(bytes));
     }
-    await initGpu();
+    if (!inferenceOnly) await initGpu();
     return describeModel();
   },
 
@@ -2336,14 +2355,6 @@ const handlers = {
     return { dispatchesPerSubmit: applied };
   },
 
-  /// Which device the next Generate call prefers. Takes effect
-  /// immediately — the very next call to `generate`, nothing queued or
-  /// deferred.
-  async 'set-inference-device'({ device }) {
-    inferenceDevice = device === 'cpu' ? 'cpu' : 'gpu';
-    log(`inference device set to ${inferenceDevice}`);
-    return { device: inferenceDevice };
-  },
 
   async train(payload) {
     // One run at a time, checked here rather than only on the page.
@@ -2429,6 +2440,14 @@ const handlers = {
     return { plateauScale: plan.plateauScale, lrNow: plan.lrNow, was: before };
   },
 
+  // A sample can finish after the run it came from has stopped; it is dropped
+  // here, because there is no run left to score and record it.
+  async 'record-sample'({ text, prompt, step }) {
+    if (!training) return { recorded: false };
+    pendingSamples.push({ text, prompt, step });
+    return { recorded: true };
+  },
+
   async stop({ target } = {}) {
     if (target === 'train') stopRequested = true;
     else if (target === 'generate') generateStopRequested = true;
@@ -2449,7 +2468,7 @@ self.onmessage = async (event) => {
     return;
   }
   // Everything except `stop` needs a model; saying so beats a wasm panic.
-  if (!llm && !['load-model', 'create-model', 'import-checkpoint', 'describe-shape', 'set-inference-device', 'stop'].includes(type)) {
+  if (!llm && !['load-model', 'create-model', 'import-checkpoint', 'describe-shape', 'stop'].includes(type)) {
     fail(
       rid,
       new Error(

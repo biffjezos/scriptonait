@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
 
-use crate::dto::json_string;
 use crate::{js_err, GpuBackend, WasmLLM};
 
 #[wasm_bindgen]
@@ -41,9 +40,9 @@ impl WasmLLM {
              \"isSoftware\":{},\"f16\":{},\"maxWorkgroupsPerDimension\":{},\
              \"maxStorageBufferBindingSize\":{},\"maxBufferSize\":{},\
              \"trainingStateBytes\":{},\"trainerReady\":{}}}",
-            json_string(&ctx.adapter_name),
-            json_string(&ctx.backend),
-            json_string(&ctx.device_type),
+            llm_core::json::string(&ctx.adapter_name),
+            llm_core::json::string(&ctx.backend),
+            llm_core::json::string(&ctx.device_type),
             ctx.is_software,
             ctx.has_f16,
             ctx.max_workgroups_per_dimension,

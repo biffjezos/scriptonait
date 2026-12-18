@@ -14,7 +14,7 @@ use llm_core::rng::Rng;
 use llm_core::tokenizer::Tokenizer;
 use llm_core::train::TrainConfig;
 
-use crate::dto::{json_string, ModelInfo};
+use crate::dto::ModelInfo;
 use crate::{js_err, Inner, WasmLLM, DEFAULT_DISPATCHES_PER_SUBMIT};
 
 #[wasm_bindgen]
@@ -218,8 +218,8 @@ impl WasmLLM {
             .map(|(kind, tokens)| {
                 format!(
                     "{{\"kind\":{},\"label\":{},\"tokens\":{}}}",
-                    json_string(kind.key()),
-                    json_string(kind.label()),
+                    llm_core::json::string(kind.key()),
+                    llm_core::json::string(kind.label()),
                     tokens
                 )
             })
@@ -259,7 +259,7 @@ impl WasmLLM {
             inner.tokens_seen,
             corpus_chars,
             train.start_step,
-            json_string(schedule_kind),
+            llm_core::json::string(schedule_kind),
             warmup_variance,
             train.wsd_decay_start(),
             mix,

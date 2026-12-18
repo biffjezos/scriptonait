@@ -11,7 +11,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { cleanLibrary, cleanRuns } from '../../frontend/backend/remote-backend.js';
+import { MAX_DRAWS, MAX_EXCERPT_CHARS, cleanDraws, cleanLibrary, cleanRuns } from '../../frontend/backend/remote-backend.js';
 
 let failures = 0;
 const check = (name, ok, detail = '') => {
@@ -38,6 +38,10 @@ const hostileRuns = [
 const library = cleanLibrary(hostileLibrary);
 check('a library entry with a bad id or url is dropped', library.length === 2 && library.every((d) => /^[0-9a-f]{16}$/.test(d.id)), JSON.stringify(library.map((d) => d.id)));
 check('bytes that are not a number become 0, and plain only when true', library[0].bytes === 0 && library[0].plain === false && library[1].bytes === 2048 && library[1].plain === true);
+const draws = cleanDraws([{ id: 'a', excerpt: 'text', extra: 1 }, { id: 3, excerpt: 'x' }, { id: 'b' }, null]);
+const huge = cleanDraws(Array.from({ length: 10000 }, () => ({ id: 'a', excerpt: 'x'.repeat(100000) })));
+check('a batch is cut to a fixed number of windows and excerpt length', huge.length === MAX_DRAWS && huge.every((d) => d.excerpt.length === MAX_EXCERPT_CHARS));
+check('a batch keeps only windows with an id and an excerpt', draws.length === 1 && draws[0].id === 'a' && !('extra' in draws[0]));
 check('anything that is not a list is an empty list', cleanLibrary({ a: 1 }).length === 0 && cleanRuns('x').length === 0);
 const runs = cleanRuns(hostileRuns);
 check('a run without a string id and state is dropped; its step is a number', runs.length === 3 && runs.every((r) => typeof r.step === 'number'), JSON.stringify(runs.map((r) => r.step)));
