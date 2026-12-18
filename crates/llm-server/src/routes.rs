@@ -350,6 +350,9 @@ async fn benchmark_status(State(state): State<AppState>, Path(id): Path<String>)
 }
 
 async fn generate(State(state): State<AppState>, Path(id): Path<String>, Json(req): Json<GenerateRequest>) -> Response {
+    if let Err(reason) = req.validate() {
+        return error_response(StatusCode::BAD_REQUEST, reason);
+    }
     let Some(job) = state.jobs.start(&id, jobs::GENERATE) else {
         return error_response(StatusCode::CONFLICT, "this session is already generating".to_string());
     };

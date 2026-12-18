@@ -40,6 +40,14 @@ function inferenceWorker() {
   return inferenceBackend;
 }
 
+/// The one place a client for the remote server is made: its fatal errors
+/// are shown, and every stream handler this page has registered is on it.
+function newRemoteBackend({ url, token }) {
+  const backend = new RemoteBackend({ baseUrl: url, token, onFatalError: (error) => showError(error) });
+  replayStreamRegistrations(backend);
+  return backend;
+}
+
 /// Generates on the server, from the model its session holds. Built when
 /// Inference is set to Remote, and again when the server's URL or token change.
 let remoteInference = null;
@@ -47,17 +55,15 @@ async function remoteInferenceBackend() {
   const { url, token } = await currentRemoteServerConfig();
   if (!remoteInference || remoteInference.baseUrl !== url || remoteInference.token !== token) {
     if (remoteInference) remoteInference.close();
-    remoteInference = new RemoteBackend({ baseUrl: url, token, onFatalError: (error) => showError(error) });
-    replayStreamRegistrations(remoteInference);
+    remoteInference = newRemoteBackend({ url, token });
   }
   return remoteInference;
 }
 
 /// Whichever backend Training is currently pointed at — `localBackend`
 /// (device 'gpu'/'cpu') or a `RemoteBackend` (device 'remote'), set by
-/// the Settings-tab Training select. Inference has no remote option (see
-/// llm-server's own non-goals), so nothing else ever needs its own
-/// backend variable.
+/// the Settings-tab Training select. Inference has its own remote client,
+/// `remoteInference`, below.
 let trainingBackend = localBackend;
 
 /// Every `onStream` registration so far, replayed onto a new
@@ -3620,7 +3626,7 @@ async function currentRemoteServerConfig() {
 /// A client for the configured server, for one-off requests.
 async function serverBackend() {
   const { url, token } = await currentRemoteServerConfig();
-  return new RemoteBackend({ baseUrl: url, token });
+  return newRemoteBackend({ url, token });
 }
 
 /// The server's URL and token are shown while Training or Inference uses it.
@@ -3646,8 +3652,7 @@ async function applyTrainingBackendPref(pref) {
   refreshRemoteSettings();
   if (pref === 'remote') {
     const { url, token } = await currentRemoteServerConfig();
-    trainingBackend = new RemoteBackend({ baseUrl: url, token, onFatalError: (error) => showError(error) });
-    replayStreamRegistrations(trainingBackend);
+    trainingBackend = newRemoteBackend({ url, token });
   } else {
     trainingBackend = localBackend;
   }
@@ -3729,7 +3734,7 @@ $('remote-resume-btn').addEventListener('click', async () => {
 async function remoteDeviceLabel() {
   try {
     const { url, token } = await currentRemoteServerConfig();
-    const info = await new RemoteBackend({ baseUrl: url, token }).call('health');
+    const info = await newRemoteBackend({ url, token }).call('health');
     return `${info.adapter} (${info.backend}${info.isSoftware ? ', software' : ''}, remote)`;
   } catch (_) {
     return 'the remote server';
@@ -3741,7 +3746,7 @@ $('remote-test-btn').addEventListener('click', async () => {
   $('remote-server-status').textContent = 'Testing…';
   try {
     const { url, token } = await currentRemoteServerConfig();
-    const probe = new RemoteBackend({ baseUrl: url, token });
+    const probe = newRemoteBackend({ url, token });
     const info = await probe.call('health');
     $('remote-server-status').textContent =
       `Connected — ${info.adapter} (${info.backend}${info.isSoftware ? ', software' : ''}).`;

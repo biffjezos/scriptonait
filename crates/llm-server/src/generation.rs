@@ -11,7 +11,7 @@ use llm_core::instruct;
 
 use crate::gpu_actor::GenerationModel;
 use crate::jobs::Job;
-use crate::protocol::GenerateRequest;
+use crate::protocol::{GenerateRequest, MAX_GENERATION_TOKENS};
 
 fn stop_reason_label(reason: StopReason) -> &'static str {
     match reason {
@@ -68,7 +68,7 @@ pub fn run(model: GenerationModel, request: GenerateRequest, job: &Job) -> Resul
         if reason.is_some() {
             break;
         }
-        if job.stop_requested() {
+        if job.stop_requested() || tokens >= MAX_GENERATION_TOKENS {
             job.append_text(&session.cancel());
             break;
         }

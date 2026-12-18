@@ -15,7 +15,7 @@ draw.
 
 | Setting | Meaning |
 |---|---|
-| Device | GPU (default) or CPU for this generation |
+| Device | GPU (default) or CPU in this browser, or Remote server (the server's CPU) for this generation |
 | Core loops | Depth to decode at, when the loaded model's Layer sharing is Recurrent core (see [model.md](model.md)) — any value the model was trained across, no retraining needed |
 | Temperature | Logit scaling before sampling; 0 forces greedy (always the top token) |
 | Top-k | Keep only the k most likely tokens |

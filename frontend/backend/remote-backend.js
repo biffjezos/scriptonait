@@ -126,6 +126,48 @@ export function cleanRuns(list) {
     }));
 }
 
+/// The most a generation may produce (the server refuses a request above
+/// `MAX_GENERATION_TOKENS` = 8192 tokens), and the longest text that can be:
+/// a token is never longer than `MAX_TOKEN_CHARS` characters.
+export const MAX_GENERATION_TOKENS = 8192;
+export const MAX_TOKEN_CHARS = 32;
+export const MAX_GENERATED_CHARS = MAX_GENERATION_TOKENS * MAX_TOKEN_CHARS;
+export const STOP_REASONS = ['end-of-text', 'length', 'stopped'];
+
+/// A required field of a server's answer: present and of the right type, or an
+/// error that names it. Nothing is filled in for a field that is missing.
+function required(what, answer, field, kind) {
+  const value = answer ? answer[field] : undefined;
+  const ok = kind === 'string' ? typeof value === 'string'
+    : kind === 'count' ? Number.isFinite(value) && value >= 0
+      : kind === 'reason' ? STOP_REASONS.includes(value) : false;
+  if (!ok) throw new Error(`the server's generation ${what} lacks ${field}`);
+  return value;
+}
+
+/// A generation job's status as the page uses it: the text so far (cut at
+/// `MAX_GENERATED_CHARS`), words, tokens and seconds, all required.
+export function cleanGenerationStatus(status) {
+  return {
+    text: required('status', status, 'text', 'string').slice(0, MAX_GENERATED_CHARS),
+    words: required('status', status, 'done', 'count'),
+    tokens: required('status', status, 'total', 'count'),
+    elapsedSeconds: required('status', status, 'elapsed_seconds', 'count'),
+  };
+}
+
+/// A finished generation in the shape the local worker answers with.
+export function cleanGenerationResult(result) {
+  return {
+    text: required('result', result, 'text', 'string').slice(0, MAX_GENERATED_CHARS),
+    wordCount: required('result', result, 'word_count', 'count'),
+    tokensGenerated: required('result', result, 'tokens_generated', 'count'),
+    stopReason: required('result', result, 'stop_reason', 'reason'),
+    elapsedSeconds: required('result', result, 'elapsed_seconds', 'count'),
+    tokensPerSecond: required('result', result, 'tokens_per_second', 'count'),
+  };
+}
+
 /// The one place a session id becomes part of a request path, so an id
 /// from anywhere (the server, a stored record, a project file) can only
 /// ever be one path segment.
@@ -164,7 +206,9 @@ export class RemoteBackend extends Backend {
       case 'train':
         return this.startTraining(payload);
       case 'stop':
-        return payload.target === 'generate' ? this.stopGenerating() : this.stopTraining();
+        if (payload.target === 'train') return this.stopTraining();
+        if (payload.target === 'generate') return this.stopGenerating();
+        return Promise.reject(new Error('stop needs a target: train or generate'));
       case 'generate':
         return this.generate(payload);
       case 'health':
@@ -430,25 +474,19 @@ export class RemoteBackend extends Backend {
         seed,
         max_tokens: maxTokens,
         core_loops: coreLoops,
-      }, (status) => {
+      }, (raw) => {
+        const status = cleanGenerationStatus(raw);
         show(status.text);
-        const elapsed = status.elapsed_seconds;
         this.emit('generate-progress', {
-          words: status.done,
-          tokens: status.total,
-          elapsedSeconds: elapsed,
-          tokensPerSecond: elapsed > 0 ? status.total / elapsed : 0,
+          words: status.words,
+          tokens: status.tokens,
+          elapsedSeconds: status.elapsedSeconds,
+          tokensPerSecond: status.elapsedSeconds > 0 ? status.tokens / status.elapsedSeconds : 0,
         });
       }, sessionId);
-      show(result.text);
-      return {
-        text: result.text,
-        wordCount: result.word_count,
-        tokensGenerated: result.tokens_generated,
-        stopReason: result.stop_reason,
-        elapsedSeconds: result.elapsed_seconds,
-        tokensPerSecond: result.tokens_per_second,
-      };
+      const answer = cleanGenerationResult(result);
+      show(answer.text);
+      return answer;
     } finally {
       this.generatingSession = null;
     }

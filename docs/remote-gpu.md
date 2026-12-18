@@ -39,5 +39,5 @@ not create a WASM model or allocate its attention cache. The server then
 learns the vocabulary, benchmarks its own device, and returns backend errors
 if it cannot run the requested shape. Existing local models continue to be
 uploaded as checkpoints. A remotely constructed model remains server-side;
-local generation is unavailable until a model is explicitly brought back to
-a local device.
+generate from it by setting Inference to Remote server (the server's CPU), or
+bring the model back to a local device to generate there.
