@@ -26,6 +26,8 @@ pub struct FetchRequest {
     pub url: String,
     #[serde(default)]
     pub keep: bool,
+    /// The page's download timeout; 0 is no timeout.
+    pub timeout_seconds: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -186,13 +188,17 @@ async fn check_target(url: &reqwest::Url) -> Result<(), String> {
 type Failure = (StatusCode, String);
 
 /// Download `address`, refusing private targets at every redirect hop.
-/// Returns the bytes and the content type the site declared.
-async fn download(address: &str) -> Result<(Vec<u8>, String), Failure> {
+/// Returns the bytes and the content type the site declared. `timeout_seconds`
+/// bounds the whole download; 0 sets no bound.
+async fn download(address: &str, timeout_seconds: u64) -> Result<(Vec<u8>, String), Failure> {
     let url =
         reqwest::Url::parse(address).map_err(|e| (StatusCode::BAD_REQUEST, format!("not a valid address: {e}")))?;
     check_target(&url).await.map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
+    let mut builder = reqwest::Client::builder();
+    if timeout_seconds > 0 {
+        builder = builder.timeout(std::time::Duration::from_secs(timeout_seconds));
+    }
+    let client = builder
         // A redirect could point at a private address, so each hop is checked.
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("scriptonait-server")
@@ -201,11 +207,7 @@ async fn download(address: &str) -> Result<(Vec<u8>, String), Failure> {
     let mut target = url;
     let mut response = None;
     for _ in 0..5 {
-        let reply = client
-            .get(target.clone())
-            .send()
-            .await
-            .map_err(|e| (StatusCode::BAD_GATEWAY, format!("download failed: {e}")))?;
+        let reply = client.get(target.clone()).send().await.map_err(download_error)?;
         if reply.status().is_redirection() {
             let next = reply
                 .headers()
@@ -230,15 +232,22 @@ async fn download(address: &str) -> Result<(Vec<u8>, String), Failure> {
         .unwrap_or("application/octet-stream")
         .to_string();
     let mut bytes: Vec<u8> = Vec::new();
-    while let Some(chunk) =
-        reply.chunk().await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("download failed: {e}")))?
-    {
+    while let Some(chunk) = reply.chunk().await.map_err(download_error)? {
         if bytes.len() + chunk.len() > MAX_BYTES {
             return Err((StatusCode::PAYLOAD_TOO_LARGE, "the document is larger than 64 MB".to_string()));
         }
         bytes.extend_from_slice(&chunk);
     }
     Ok((bytes, content_type))
+}
+
+/// A timeout is told apart from any other failure, so the page can list it as one.
+fn download_error(error: reqwest::Error) -> Failure {
+    if error.is_timeout() {
+        (StatusCode::GATEWAY_TIMEOUT, "timed out".to_string())
+    } else {
+        (StatusCode::BAD_GATEWAY, format!("download failed: {error}"))
+    }
 }
 
 /// Write the document to the volume under the id its address gives.
@@ -258,7 +267,7 @@ pub async fn fetch(State(state): State<AppState>, Json(request): Json<FetchReque
     if request.keep && dir.is_none() {
         return fail(StatusCode::BAD_REQUEST, "this server has no volume to keep documents on");
     }
-    let (bytes, content_type) = match download(&request.url).await {
+    let (bytes, content_type) = match download(&request.url, request.timeout_seconds).await {
         Ok(got) => got,
         Err((status, message)) => return fail(status, message),
     };
@@ -278,6 +287,8 @@ pub struct ImportRequest {
     pub url: String,
     #[serde(default)]
     pub max_line_chars: usize,
+    /// The page's download timeout; 0 is no timeout.
+    pub timeout_seconds: u64,
 }
 
 /// The whole pipeline for one document: download it, keep it on the volume
@@ -287,7 +298,7 @@ pub async fn import(State(state): State<AppState>, Json(request): Json<ImportReq
     let Some(dir) = library_dir(&state) else {
         return fail(StatusCode::BAD_REQUEST, "this server has no volume to keep documents on");
     };
-    let (bytes, content_type) = match download(&request.url).await {
+    let (bytes, content_type) = match download(&request.url, request.timeout_seconds).await {
         Ok(got) => got,
         Err((status, message)) => return fail(status, message),
     };
