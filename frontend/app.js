@@ -3318,7 +3318,7 @@ function readTrainingSettings() {
     batchSizeTyped: Number($('train-batch').value) > 0,
     maxSteps: Number($('train-steps').value) || 0,
     effort: chosenEffort(),
-    // Manual mode uses the typed rate as-is. Auto mode picks its own,
+    // A typed rate is used as-is. A blank one is Auto, which picks its own,
     // judged against this model's *live* token count in the worker
     // (AUTO_LR_FROM_SCRATCH/AUTO_LR_TRAINED in worker.js) rather than
     // here: `peakLearningRate` below is simply unused in that case.
