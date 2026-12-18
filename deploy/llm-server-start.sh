@@ -16,7 +16,12 @@ if [ "$LLM_SERVER_TUNNEL" = "1" ]; then
       env -u LLM_SERVER_TOKEN cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" 2>&1 \
         | while IFS= read -r line; do
             case "$line" in
-              *https://*trycloudflare.com*) echo "Server address: $(echo "$line" | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com')" ;;
+              *https://*trycloudflare.com*)
+                address="$(echo "$line" | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | head -n 1)"
+                if [ -n "$address" ] && [ "$address" != "$shown" ]; then
+                  shown="$address"
+                  echo "Server address: $address"
+                fi ;;
             esac
           done
       echo 'The Cloudflare tunnel stopped' >&2

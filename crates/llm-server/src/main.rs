@@ -6,6 +6,7 @@ mod memory;
 mod protocol;
 mod routes;
 mod state;
+mod vocabulary;
 
 use axum::extract::DefaultBodyLimit;
 use axum::http::HeaderValue;
@@ -109,7 +110,7 @@ async fn serve(
         CorsLayer::new().allow_origin(AllowOrigin::list(origins)).allow_methods(Any).allow_headers(Any)
     };
 
-    let state = AppState { gpu, token, data_dir, activity };
+    let state = AppState { gpu, token, data_dir, activity, vocabulary: Default::default() };
     let app = routes::router(state).layer(cors).layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES));
     let addr = format!("{bind}:{port}");
     let listener = match tokio::net::TcpListener::bind(&addr).await {

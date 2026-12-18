@@ -273,12 +273,21 @@ impl Corpus {
     /// Learn a vocabulary of exactly `target` tokens (or fewer, if the
     /// text runs out of merges worth learning).
     pub fn learn_vocabulary_exact(&mut self, target: usize) -> Option<usize> {
+        self.learn_vocabulary_with_progress(target, &mut |_| {})
+    }
+
+    /// `learn_vocabulary_exact`, reporting progress as it goes.
+    pub fn learn_vocabulary_with_progress(
+        &mut self,
+        target: usize,
+        report: &mut dyn FnMut(crate::tokenizer::TrainProgress),
+    ) -> Option<usize> {
         let texts: Vec<&str> =
             self.order.iter().filter_map(|id| self.cleaned_text.get(id).map(|s| s.as_str())).collect();
         if texts.is_empty() {
             return None;
         }
-        let tokenizer = Tokenizer::train(&texts, target);
+        let tokenizer = Tokenizer::train_with_progress(&texts, target, report);
         let size = tokenizer.vocab_size();
         self.set_tokenizer(tokenizer);
         Some(size)

@@ -416,7 +416,9 @@ function fetchThroughServer(server, url, maxLineChars, signal) {
   const headers = { 'Content-Type': 'application/json' };
   if (server.token) headers.Authorization = `Bearer ${server.token}`;
   const route = server.prepare ? 'import' : 'fetch';
-  const body = server.prepare ? { url, max_line_chars: maxLineChars } : { url, keep: Boolean(server.keep) };
+  const body = server.prepare
+    ? { url, max_line_chars: maxLineChars, timeout_seconds: server.timeoutSeconds }
+    : { url, keep: Boolean(server.keep), timeout_seconds: server.timeoutSeconds };
   return fetch(`${server.baseUrl.replace(/\/+$/, '')}/${route}`, {
     method: 'POST',
     headers,
@@ -433,9 +435,14 @@ async function failureReason(response) {
   return `HTTP ${response.status}`;
 }
 
+/// The detail of a download that ran out of time, from the server's own
+/// answer or the page's timer. The server's `TIMED_OUT` in library.rs is
+/// the same text: keep the two equal.
+export const TIMED_OUT = 'timed out';
+
 /// Runs the entries (`{ url, meta }`) through fetch with at most `parallel` in flight.
 /// `onUpdate(index, state, detail)` reports each URL's progress
-/// ('downloading' | 'processing' | 'failed') and `onDocument(index,
+/// ('downloading' | 'on the server' | 'processing' | 'failed') and `onDocument(index,
 /// text)` hands over each finished document; it may be async, and a
 /// throw from it marks that URL failed. Direct fetch only: a site that
 /// refuses cross-origin reads fails with the browser's own error.
@@ -452,9 +459,9 @@ export async function runDownloadJob(entries, { parallel, timeoutSeconds, maxLin
       const timer = timeoutSeconds > 0 ? setTimeout(stop, timeoutSeconds * 1000) : null;
       try {
         if (!url) throw new Error('missing url');
-        onUpdate(index, 'downloading');
+        onUpdate(index, server && server.prepare ? 'on the server' : 'downloading');
         const response = server
-          ? await fetchThroughServer(server, url, maxLineChars, controller.signal)
+          ? await fetchThroughServer({ ...server, timeoutSeconds }, url, maxLineChars, controller.signal)
           : await fetch(url, { signal: controller.signal });
         if (!response.ok) throw new Error(await failureReason(response));
         let text;
@@ -473,7 +480,7 @@ export async function runDownloadJob(entries, { parallel, timeoutSeconds, maxLin
       } catch (error) {
         let reason = error && error.message ? error.message : String(error);
         if (signal.aborted) reason = 'cancelled';
-        else if (error && error.name === 'AbortError') reason = 'timed out';
+        else if (error && error.name === 'AbortError') reason = TIMED_OUT;
         else if (error instanceof TypeError) reason = 'blocked or unreachable';
         onUpdate(index, 'failed', reason);
       } finally {

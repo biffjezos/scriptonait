@@ -690,6 +690,8 @@ enum Command {
         session_id: SessionId,
         /// 0 asks for the size computed from the model's shape and the corpus.
         vocab_size: usize,
+        /// Told how far the learning has got, for the status poll.
+        job: Arc<crate::vocabulary::VocabularyJob>,
         reply: oneshot::Sender<Result<(usize, f64), String>>,
     },
     Benchmark {
@@ -814,8 +816,13 @@ impl GpuActorHandle {
 
     /// Learn a vocabulary from the session's corpus and rebuild its (untrained)
     /// model around it. Returns the vocabulary size and parameter count.
-    pub async fn learn_vocabulary(&self, session_id: SessionId, vocab_size: usize) -> Result<(usize, f64), String> {
-        self.call(|reply| Command::LearnVocabulary { session_id, vocab_size, reply }).await?
+    pub async fn learn_vocabulary(
+        &self,
+        session_id: SessionId,
+        vocab_size: usize,
+        job: Arc<crate::vocabulary::VocabularyJob>,
+    ) -> Result<(usize, f64), String> {
+        self.call(|reply| Command::LearnVocabulary { session_id, vocab_size, job, reply }).await?
     }
 
     pub async fn benchmark(&self, session_id: SessionId, ceiling_ms: f64) -> Result<BenchmarkResult, String> {
@@ -1088,7 +1095,7 @@ fn handle(
             let _ = reply.send(Ok(count));
         }
 
-        Command::LearnVocabulary { session_id, vocab_size, reply } => {
+        Command::LearnVocabulary { session_id, vocab_size, job, reply } => {
             let session = match loaded_session(sessions, &session_id, persist) {
                 Ok(session) => session,
                 Err(err) => {
@@ -1107,7 +1114,7 @@ fn handle(
             } else {
                 session.config.auto_vocab_size(session.corpus.cleaned_chars())
             };
-            let Some(size) = session.corpus.learn_vocabulary_exact(target) else {
+            let Some(size) = session.corpus.learn_vocabulary_with_progress(target, &mut |p| job.report(p)) else {
                 let _ = reply.send(Err("there is no text to learn a vocabulary from".to_string()));
                 return;
             };
@@ -1411,7 +1418,9 @@ fn run_training(
 /// the page's local benchmark follows.
 fn benchmark_session(ctx: &GpuBackend, session: &mut Session, ceiling_ms: f64) -> Result<BenchmarkResult, String> {
     // Total time this may take, so a slow device cannot sit in it for long.
-    const BUDGET_SECONDS: f64 = 90.0;
+    // The page waits on one request, and a Cloudflare tunnel ends a request
+    // that runs near 100 seconds, so this stays well under that.
+    const BUDGET_SECONDS: f64 = 60.0;
     const CANDIDATES: [usize; 7] = [1, 2, 4, 8, 16, 32, 64];
     const MIN_GAIN: f64 = 1.05;
 
@@ -1423,8 +1432,10 @@ fn benchmark_session(ctx: &GpuBackend, session: &mut Session, ceiling_ms: f64) -
     let mut rows: Vec<BenchmarkRow> = Vec::new();
     let mut best: Option<usize> = None;
 
+    const REPEATS: usize = 2;
     for &candidate in &CANDIDATES {
-        if started.elapsed().as_secs_f64() > BUDGET_SECONDS {
+        let last = rows.last().map(|row| (row.batch_size, row.ms_per_step));
+        if !fits_budget(started.elapsed().as_secs_f64(), last, candidate, REPEATS, BUDGET_SECONDS) {
             break;
         }
         let Some(batch) = session.corpus.sample_batch(candidate, t_len, &mut rng) else { break };
@@ -1437,11 +1448,21 @@ fn benchmark_session(ctx: &GpuBackend, session: &mut Session, ceiling_ms: f64) -
                 StepOptions { lr: 0.0, weight_decay: 0.0, grad_clip: 1.0, core_loops: None },
             )
         };
-        // The first step compiles pipelines and allocates; it is not timed.
+        // The first step allocates; it is not part of the timing, unless it
+        // alone is already over the ceiling: then it is the answer, and the
+        // timed repeats would only take longer.
         if candidate == CANDIDATES[0] {
-            step(&mut trainer).map_err(|err| format!("benchmark step failed: {err}"))?;
+            let warm = Instant::now();
+            let report = step(&mut trainer).map_err(|err| format!("benchmark step failed: {err}"))?;
+            let seconds = warm.elapsed().as_secs_f64();
+            let ms = seconds * 1000.0;
+            if ms > ceiling_ms {
+                let rate = report.tokens as f64 / seconds.max(1e-9);
+                rows.push(BenchmarkRow { batch_size: candidate, ms_per_step: ms, tokens_per_second: rate });
+                best = Some(candidate);
+                break;
+            }
         }
-        const REPEATS: usize = 2;
         let timer = Instant::now();
         let mut tokens = 0usize;
         for _ in 0..REPEATS {
@@ -1464,6 +1485,19 @@ fn benchmark_session(ctx: &GpuBackend, session: &mut Session, ceiling_ms: f64) -
     }
     let batch_size = best.ok_or_else(|| "the benchmark could not time a single step on this device".to_string())?;
     Ok(BenchmarkResult { batch_size, rows })
+}
+
+/// Whether the next batch size can finish inside the budget. A step takes
+/// about as long as the last one, scaled by the batch it carries.
+fn fits_budget(
+    elapsed_seconds: f64,
+    last: Option<(usize, f64)>,
+    candidate: usize,
+    repeats: usize,
+    budget: f64,
+) -> bool {
+    let predicted = last.map_or(0.0, |(batch, ms)| ms / 1000.0 * (candidate as f64 / batch as f64) * repeats as f64);
+    elapsed_seconds + predicted <= budget
 }
 
 /// Refuses a shape this machine's memory cannot hold, before its weights
@@ -1524,6 +1558,14 @@ fn build_session(spec: SessionSpec) -> Result<BuiltSession, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_batch_size_that_cannot_finish_in_the_budget_is_not_started() {
+        assert!(fits_budget(0.0, None, 1, 2, 60.0));
+        assert!(fits_budget(10.0, Some((1, 1000.0)), 2, 2, 60.0));
+        assert!(!fits_budget(10.0, Some((4, 20_000.0)), 8, 2, 60.0));
+        assert!(!fits_budget(61.0, None, 1, 2, 60.0));
+    }
 
     #[test]
     fn a_shape_over_the_machines_memory_is_refused_before_it_is_allocated() {

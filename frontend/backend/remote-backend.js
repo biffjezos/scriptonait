@@ -26,6 +26,15 @@ const SOURCE_UPLOAD_CHARS = 8_000_000;
 /// The server sends a keep-alive every 15 s; a stream silent for three of
 /// those is dropped and reopened.
 const STREAM_SILENCE_MS = 45_000;
+const VOCABULARY_POLL_MS = 1000;
+const VOCABULARY_POLL_FAILURES = 30;
+
+function vocabularyPhaseText({ phase, done, total, elapsed_seconds: elapsed }) {
+  const seconds = Math.round(elapsed);
+  const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const what = phase === 'counting' ? 'Counting words: document' : 'Learning the vocabulary: token';
+  return `${what} ${done.toLocaleString()} of ${total.toLocaleString()} · ${time}`;
+}
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
 
@@ -174,7 +183,7 @@ export class RemoteBackend extends Backend {
         body: JSON.stringify(body),
       });
     } catch (error) {
-      throw new Error(`could not reach the remote server: ${(error && error.message) || error}`);
+      throw new Error(`could not reach the remote server (POST ${path.replace(/\/session\/[^/]+/, '/session/…')}): ${(error && error.message) || error}`);
     }
     return this.readJsonResponse(res);
   }
@@ -243,6 +252,35 @@ export class RemoteBackend extends Backend {
       remoteModelConfig: this.remoteModelConfig,
       remoteModelCreated: this.remoteModelCreated,
     });
+  }
+
+  /// Starts the server's vocabulary job and follows it to the end. The job
+  /// runs for as long as the corpus needs; each request here is short, so a
+  /// tunnel that cuts long requests cannot cut it.
+  async learnVocabulary(vocabSize) {
+    const sessionId = this.sessionId;
+    const path = `/session/${sessionId}/vocabulary`;
+    this.emit('remote-phase', { text: 'Learning the vocabulary on the server…' });
+    await this.postJson(path, { vocab_size: vocabSize });
+    let failures = 0;
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, VOCABULARY_POLL_MS));
+      if (this.closed || this.sessionId !== sessionId) throw new Error('vocabulary learning was left');
+      let status;
+      try {
+        const res = await fetch(`${this.baseUrl}${path}`, { headers: this.authHeaders() });
+        status = await this.readJsonResponse(res);
+        failures = 0;
+      } catch (error) {
+        if (++failures >= VOCABULARY_POLL_FAILURES) {
+          throw new Error(`could not read the vocabulary status (GET /session/…/vocabulary): ${(error && error.message) || error}`);
+        }
+        continue;
+      }
+      if (status.state === 'done') return status;
+      if (status.state === 'failed') throw new Error(status.error);
+      this.emit('remote-phase', { text: vocabularyPhaseText(status) });
+    }
   }
 
   async listSessions() {
@@ -354,6 +392,9 @@ export class RemoteBackend extends Backend {
     // The session is made from the checkpoint alone; the corpus follows
     // in pieces, since a real one is far larger than one request may be.
     if (config) this.remoteModelConfig = config;
+    if (!(resumeRemoteOnly && this.remoteOnly && this.sessionId)) {
+      this.emit('remote-phase', { text: 'Creating the model on the server…' });
+    }
     const created = resumeRemoteOnly && this.remoteOnly && this.sessionId
       ? { sessionId: this.sessionId, have: [] }
       : await this.postJson('/session', {
@@ -378,14 +419,17 @@ export class RemoteBackend extends Backend {
       const pieces = splitSources(missing, SOURCE_UPLOAD_CHARS);
       if (!pieces.length) this.emit('remote-phase', { text: 'The corpus is already on the server' });
       for (let i = 0; i < pieces.length; i++) {
-        this.emit('remote-phase', { text: `Uploading the corpus — batch ${i + 1} of ${pieces.length}…` });
+        const stored = pieces[i].filter((s) => s.library).length;
+        this.emit('remote-phase', {
+          text: `Corpus batch ${i + 1} of ${pieces.length}: ${pieces[i].length - stored} uploaded, ${stored} from the server's documents`,
+        });
         const reply = await this.postJson(`/session/${this.sessionId}/sources`, { sources: pieces[i].map(wire) });
         // A document the server built from its own copy must come out the
         // same length as the page's text; if not, the page sends the text.
         const built = new Map(((reply && reply.built) || []).map((b) => [b.id, b.chars]));
         const wrong = pieces[i].filter((s) => s.library && built.get(s.id) !== s.expectedChars);
         if (wrong.length) {
-          console.info(`[scriptonait] ${wrong.length} documents differ from the server's copy; uploading them`);
+          this.emit('remote-phase', { text: `${wrong.length} documents differ from the server's copy — uploading them` });
           for (const group of splitSources(wrong.map((s) => ({ ...s, library: undefined, text: s.fullText })), SOURCE_UPLOAD_CHARS)) {
             await this.postJson(`/session/${this.sessionId}/sources`, { sources: group.map(wire) });
           }
@@ -395,8 +439,7 @@ export class RemoteBackend extends Backend {
       // real one from the corpus it was just sent, rebuilds the model, and
       // sends it back so this page's copy has the same vocabulary.
       if (learnVocabulary) {
-        this.emit('remote-phase', { text: 'Learning the vocabulary on the server…' });
-        const learned = await this.postJson(`/session/${this.sessionId}/vocabulary`, { vocab_size: vocabSize });
+        const learned = await this.learnVocabulary(vocabSize);
         console.info('[scriptonait] vocabulary learned on the server', learned);
         created.vocab_size = learned.vocab_size;
         created.params = learned.params;
