@@ -10,7 +10,7 @@
 // dependency for one file format.
 //
 //   bytes 0..4      magic "SNPJ"
-//   bytes 4..8      u32 LE format version (2)
+//   bytes 4..8      u32 LE format version (3)
 //   bytes 8..12     u32 LE JSON header length H
 //   bytes 12..12+H  JSON header, UTF-8
 //   bytes 12+H..    binary sections back to back (checkpoint, optimizer,
@@ -23,14 +23,61 @@
 // the longest string the browser can make.
 
 const MAGIC = 'SNPJ';
-const FORMAT_VERSION = 2;
+const FORMAT_VERSION = 3;
+
+/// Longest text a stored control value may hold.
+export const MAX_SETTING_CHARS = 100000;
+const MAX_STATE_CHARS = 2048;
+
+const isPlainObject = (value) =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/// What a project file's settings may hold: `controls` maps control ids to
+/// a string, number or boolean; `state` holds only the named keys below.
+/// Anything else is refused with the reason, never kept or skipped.
+const STATE_KEYS = {
+  stageStartStep: (v) => Number.isFinite(v) && v >= 0,
+  autosaveFileName: (v) => typeof v === 'string' && v.length <= MAX_STATE_CHARS,
+  remoteSessionId: (v) => typeof v === 'string' && v.length <= MAX_STATE_CHARS,
+  remoteSessionUrl: (v) => typeof v === 'string' && v.length <= MAX_STATE_CHARS,
+  remoteLastSessionId: (v) => typeof v === 'string' && v.length <= MAX_STATE_CHARS,
+  remoteOnly: (v) => typeof v === 'boolean',
+  remoteModelConfig: (v) => isPlainObject(v) && JSON.stringify(v).length <= MAX_SETTING_CHARS,
+  remoteModelCreated: (v) => isPlainObject(v) && JSON.stringify(v).length <= MAX_SETTING_CHARS,
+};
+
+export function validateSettings(settings) {
+  if (!isPlainObject(settings)) throw new Error('the project file\'s settings are not an object');
+  const { controls, state, ...extra } = settings;
+  const unknown = Object.keys(extra);
+  if (unknown.length) throw new Error(`the project file's settings hold an unknown entry: ${unknown[0]}`);
+  if (!isPlainObject(controls)) throw new Error('the project file\'s controls are not an object');
+  if (!isPlainObject(state)) throw new Error('the project file\'s state is not an object');
+  for (const [id, value] of Object.entries(controls)) {
+    const kind = typeof value;
+    if (kind !== 'string' && kind !== 'number' && kind !== 'boolean') {
+      throw new Error(`the project file's control ${id} is not a string, number or boolean`);
+    }
+    if (kind === 'string' && value.length > MAX_SETTING_CHARS) {
+      throw new Error(`the project file's control ${id} is longer than ${MAX_SETTING_CHARS} characters`);
+    }
+  }
+  for (const [key, value] of Object.entries(state)) {
+    if (!(key in STATE_KEYS)) throw new Error(`the project file's state holds an unknown key: ${key}`);
+    if (!STATE_KEYS[key](value)) throw new Error(`the project file's state ${key} is not valid`);
+  }
+  return { controls, state };
+}
 
 /// `checkpointBytes`/`optimizerBytes` are ArrayBuffers, or null (no model
 /// yet, or a model that has never been trained so there's no optimizer
 /// state to carry). `sources`/`history` are the plain record arrays
 /// db.js already stores; `settings` is
-/// `{ autosaveConfig, devicePreference, benchmarkConfig, trainingPlan }`.
+/// `{ controls, state }` (db.js `getSettings`); `parseProjectFile` checks it
+/// with `validateSettings`.
 export function buildProjectFile({ checkpointBytes, optimizerBytes, sources, history, settings }) {
+  // Export refuses what import would refuse.
+  const checkedSettings = validateSettings(settings || { controls: {}, state: {} });
   const checkpointLen = checkpointBytes ? checkpointBytes.byteLength : 0;
   const optimizerLen = optimizerBytes ? optimizerBytes.byteLength : 0;
   const encoder = new TextEncoder();
@@ -52,7 +99,7 @@ export function buildProjectFile({ checkpointBytes, optimizerBytes, sources, his
     optimizer: optimizerBytes ? { offset: checkpointLen, length: optimizerLen } : null,
     sources: headerSources,
     history: history || [],
-    settings: settings || {},
+    settings: checkedSettings,
   };
   const headerBytes = new TextEncoder().encode(JSON.stringify(header));
   const prefix = new Uint8Array(8);
@@ -84,6 +131,7 @@ export function parseProjectFile(bytes) {
   const headerStart = 12;
   const headerBytes = new Uint8Array(bytes, headerStart, headerLen);
   const header = JSON.parse(new TextDecoder().decode(headerBytes));
+  header.settings = validateSettings(header.settings);
   const body = headerStart + headerLen;
   const section = (info) =>
     info ? bytes.slice(body + info.offset, body + info.offset + info.length) : null;

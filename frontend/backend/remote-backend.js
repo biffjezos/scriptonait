@@ -126,6 +126,13 @@ export function cleanRuns(list) {
     }));
 }
 
+/// The one place a session id becomes part of a request path, so an id
+/// from anywhere (the server, a stored record, a project file) can only
+/// ever be one path segment.
+function sessionPath(sessionId, rest = '') {
+  return `/session/${encodeURIComponent(sessionId)}${rest}`;
+}
+
 export class RemoteBackend extends Backend {
   constructor({ baseUrl, token, onFatalError } = {}) {
     super();
@@ -201,7 +208,7 @@ export class RemoteBackend extends Backend {
     if (payload.sourceBalance) patch.source_balance = payload.sourceBalance;
     if (payload.boundarySampleRate !== undefined) patch.boundary_sample_rate = payload.boundarySampleRate;
     if (!Object.keys(patch).length) return {};
-    const applied = await this.postJson(`/session/${this.sessionId}/train/settings`, patch);
+    const applied = await this.postJson(sessionPath(this.sessionId, '/train/settings'), patch);
     return { peakLr: applied.peak_learning_rate };
   }
 
@@ -352,11 +359,11 @@ export class RemoteBackend extends Backend {
   }
 
   async stopSession(sessionId) {
-    await this.postJson(`/session/${encodeURIComponent(sessionId)}/train/stop`, {});
+    await this.postJson(sessionPath(sessionId, '/train/stop'), {});
   }
 
   async removeSession(sessionId) {
-    await this.readJsonResponse(await this.request('DELETE', `/session/${encodeURIComponent(sessionId)}`));
+    await this.readJsonResponse(await this.request('DELETE', sessionPath(sessionId)));
   }
 
   /// Starts a job on the server and follows it until it ends: one request
@@ -364,7 +371,7 @@ export class RemoteBackend extends Backend {
   /// tunnel that cuts long requests cannot cut it). Returns the job's result.
   async runJob(kind, body, phaseText) {
     const sessionId = this.sessionId;
-    const path = `/session/${encodeURIComponent(sessionId)}/${kind}`;
+    const path = sessionPath(sessionId, `/${kind}`);
     await this.postJson(path, body);
     let failures = 0;
     for (;;) {
@@ -427,7 +434,7 @@ export class RemoteBackend extends Backend {
     this.ensureConfigured();
     let res;
     try {
-      res = await fetch(`${this.baseUrl}/session/${sessionId}`, { headers: this.authHeaders() });
+      res = await fetch(`${this.baseUrl}${sessionPath(sessionId)}`, { headers: this.authHeaders() });
     } catch (error) {
       throw new Error(`could not reach the remote server: ${(error && error.message) || error}`);
     }
@@ -525,7 +532,7 @@ export class RemoteBackend extends Backend {
         this.emit('remote-phase', {
           text: `Corpus batch ${i + 1} of ${pieces.length}: ${pieces[i].length - stored} uploaded, ${stored} from the server's documents`,
         });
-        const reply = await this.postJson(`/session/${this.sessionId}/sources`, { sources: pieces[i].map(wire) });
+        const reply = await this.postJson(sessionPath(this.sessionId, '/sources'), { sources: pieces[i].map(wire) });
         // A document the server built from its own copy must come out the
         // same length as the page's text; if not, the page sends the text.
         const built = new Map(((reply && reply.built) || []).map((b) => [b.id, b.chars]));
@@ -533,7 +540,7 @@ export class RemoteBackend extends Backend {
         if (wrong.length) {
           this.emit('remote-phase', { text: `${wrong.length} documents differ from the server's copy — uploading them` });
           for (const group of splitSources(wrong.map((s) => ({ ...s, library: undefined, text: s.fullText })), SOURCE_UPLOAD_CHARS)) {
-            await this.postJson(`/session/${this.sessionId}/sources`, { sources: group.map(wire) });
+            await this.postJson(sessionPath(this.sessionId, '/sources'), { sources: group.map(wire) });
           }
         }
       }
@@ -558,7 +565,7 @@ export class RemoteBackend extends Backend {
         batch = measured.batch_size;
         console.info('[scriptonait] server benchmark', measured);
       }
-      await this.postJson(`/session/${this.sessionId}/train/start`, {
+      await this.postJson(sessionPath(this.sessionId, '/train/start'), {
         batch_size: batch,
         peak_learning_rate: peakLearningRate,
         max_steps: maxSteps,
@@ -586,14 +593,14 @@ export class RemoteBackend extends Backend {
     // Stop is the user's own action: it is sent whenever a session is followed,
     // whatever this side believes, and the server's answer is shown.
     if (!this.sessionId) return { stopping: false };
-    await this.postJson(`/session/${this.sessionId}/train/stop`, {});
+    await this.postJson(sessionPath(this.sessionId, '/train/stop'), {});
     return { stopping: true };
   }
 
   /// `keepCorpus`: leave the stored text on the server, for the next run to
   /// start from.
   async deleteSession(sessionId, { keepCorpus = false } = {}) {
-    await fetch(`${this.baseUrl}/session/${sessionId}${keepCorpus ? '?keep_corpus=true' : ''}`, {
+    await fetch(`${this.baseUrl}${sessionPath(sessionId)}${keepCorpus ? '?keep_corpus=true' : ''}`, {
       method: 'DELETE',
       headers: this.authHeaders(),
     });
@@ -608,7 +615,7 @@ export class RemoteBackend extends Backend {
   /// page decides whether it also loads (`serverModel`), since it may be
   /// larger than the browser can hold. `final` marks the run's last one.
   async syncCheckpoint(sessionId, step, { final = false } = {}) {
-    const res = await fetch(`${this.baseUrl}/session/${sessionId}/checkpoint`, {
+    const res = await fetch(`${this.baseUrl}${sessionPath(sessionId, '/checkpoint')}`, {
       headers: this.authHeaders(),
     });
     if (!res.ok) throw new Error(`could not fetch the remote checkpoint (HTTP ${res.status})`);
@@ -676,7 +683,7 @@ export class RemoteBackend extends Backend {
     let received = false;
     try {
       armSilence();
-      const res = await fetch(`${this.baseUrl}/session/${sessionId}/train/events`, {
+      const res = await fetch(`${this.baseUrl}${sessionPath(sessionId, '/train/events')}`, {
         headers: this.authHeaders(),
         signal: attemptAbort.signal,
       });

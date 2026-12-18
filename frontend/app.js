@@ -203,9 +203,9 @@ async function startRemoteTraining(settings, {
   // Auto batch size: 0 asks the server to measure its own device after the
   // corpus is uploaded; a typed one is used as it is.
   $('train-stats').textContent = 'Checking the server\'s documents…';
-  const remoteConfig = await db.getRemoteServerConfig();
+  const { state: remoteState } = await db.getSettings();
   const remoteResult = await trainCall('train', {
-    reuseFrom: (remoteConfig && remoteConfig.lastSessionId) || null,
+    reuseFrom: remoteState.remoteLastSessionId || null,
     checkpointBase64,
     config: modelConfig,
     remoteOnly: Boolean(modelConfig || resumeRemoteOnly),
@@ -246,6 +246,91 @@ window.addEventListener('unhandledrejection', (event) => {
 // --- Small helpers -----------------------------------------------------
 
 const $ = (id) => document.getElementById(id);
+
+// --- Settings ----------------------------------------------------------
+//
+// Every control on the page is a setting, and all of them are stored the
+// same way: one record (db.js `settings`), written whenever any control
+// changes and read back once at startup. Nothing else saves a value.
+
+/// Controls that show something the app is doing rather than a choice, or
+/// that are cleared after use.
+const NOT_SETTINGS = new Set([
+  'remote-job-id', 'live-lr', 'sample-index', 'library-name', 'paste-input', 'paste-title',
+]);
+
+function isSettingControl(el) {
+  return ['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName) && Boolean(el.id)
+    && el.type !== 'file' && el.type !== 'button' && !el.readOnly && !NOT_SETTINGS.has(el.id);
+}
+
+function settingControls() {
+  return [...document.querySelectorAll('input, select, textarea')].filter(isSettingControl);
+}
+
+function controlValue(el) {
+  return el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value;
+}
+
+/// The markup's own value for a control: what it shows when nothing is stored.
+function setDefaultValue(el) {
+  if (el.type === 'checkbox' || el.type === 'radio') el.checked = el.defaultChecked;
+  else if (el.tagName === 'SELECT') {
+    const chosen = [...el.options].find((o) => o.defaultSelected) || el.options[0];
+    if (chosen) el.value = chosen.value;
+  } else el.value = el.defaultValue;
+}
+
+/// Makes every control show the stored record: a control it holds gets its
+/// value (a select only takes an option it has), a control it does not hold
+/// gets the markup's value, so the page and the record always agree.
+function applyControls(controls) {
+  for (const el of settingControls()) {
+    if (!(el.id in controls)) {
+      setDefaultValue(el);
+      continue;
+    }
+    const value = controls[el.id];
+    if (el.type === 'checkbox' || el.type === 'radio') el.checked = Boolean(value);
+    else if (el.tagName !== 'SELECT' || [...el.options].some((o) => o.value === String(value))) {
+      el.value = String(value);
+    }
+  }
+}
+
+/// False until the stored settings have been put back in the controls: a
+/// save before that would write the markup's defaults over them. If the
+/// load failed, `settingsLoadError` holds why and nothing is saved.
+let settingsLoaded = false;
+let settingsLoadError = null;
+
+/// Saves the one control that changed; a radio's whole group, because the
+/// radio that was unchecked fires no event of its own. Refuses, visibly,
+/// while the stored settings are not loaded.
+function saveControl(el) {
+  if (!settingsLoaded) {
+    throw new Error(settingsLoadError
+      ? `settings could not be loaded (${(settingsLoadError && settingsLoadError.message) || settingsLoadError}), so changes are not saved — reload the page`
+      : 'settings are still loading — change it again in a moment');
+  }
+  const group = el.type === 'radio' && el.name
+    ? settingControls().filter((radio) => radio.type === 'radio' && radio.name === el.name)
+    : [el];
+  return db.patchSettings({ controls: Object.fromEntries(group.map((c) => [c.id, controlValue(c)])) });
+}
+
+document.addEventListener('input', (event) => {
+  if (!isSettingControl(event.target)) return;
+  try {
+    saveControl(event.target).catch((error) => showError(error));
+  } catch (error) {
+    showError(error);
+  }
+});
+document.addEventListener('change', (event) => {
+  if (!isSettingControl(event.target)) return;
+  withNotice('Saving setting', 'Setting saved', () => saveControl(event.target)).catch(() => {});
+});
 
 // --- Setting help tooltips ------------------------------------------------
 //
@@ -645,6 +730,12 @@ let generating = false;
 let training = false;
 /// The lifetime step the current schedule stage began at; 0 when there is no stage.
 let stageStartStep = 0;
+/// The one writer of `stageStartStep`: the value is state the page is in,
+/// so it is stored with every other setting each time it changes.
+async function setStageStartStep(step) {
+  stageStartStep = step > 0 ? step : 0;
+  await db.patchSettings({ state: { stageStartStep } });
+}
 /// The promise a local run's own `#train-btn` handler is awaiting —
 /// exposed so another action (Branch) can wait for a stop to genuinely
 /// finish. `trainCall('stop', ...)` only flips a flag in the worker and
@@ -1858,17 +1949,6 @@ function readMetaUse() {
   const read = (column) => Object.fromEntries(META_FIELDS.map((f) => [f, $(`meta-${column}-${f}`).checked]));
   return { header: read('header'), subject: read('subject') };
 }
-function applyMetaUse(options) {
-  for (const [column, key] of [['header', 'metaHeader'], ['subject', 'metaSubject']]) {
-    const saved = options[key];
-    // Saved before the grid existed: the old single switch meant "the
-    // whole header", and said nothing about the instruction line.
-    if (!saved && column === 'header' && typeof options.metaContext === 'boolean') {
-      for (const f of META_FIELDS) $(`meta-header-${f}`).checked = options.metaContext;
-    }
-    if (saved) for (const f of META_FIELDS) $(`meta-${column}-${f}`).checked = Boolean(saved[f]);
-  }
-}
 /// 'local' | 'proxy' | 'server': where a download job's files are fetched
 /// and prepared. Exactly one is active.
 function importMode() {
@@ -1881,15 +1961,10 @@ function applyServerDownloadChoice() {
 for (const radio of document.querySelectorAll('input[name="import-mode"]')) {
   radio.addEventListener('change', applyServerDownloadChoice);
 }
-for (const id of ['import-line-width', 'import-timeout', 'import-parallel', 'import-mode-local', 'import-mode-proxy', 'import-mode-server', 'import-keep-on-server']) {
-  $(id).addEventListener('change', () =>
-    withNotice('Saving setting', 'Setting saved', () => db.putImportOptions(readImportOptions())));
-}
 // Both the header and the instruction subject are built from a source's
 // metadata, so changing a choice hands those sources over again.
 $('meta-use').addEventListener('change', () =>
-  withNotice('Saving setting', 'Setting saved', async () => {
-    await db.putImportOptions(readImportOptions());
+  withNotice('Applying setting', 'Setting applied', async () => {
     await Promise.allSettled(sources.filter((s) => s.meta).map(syncSource));
     await refreshPlan();
   }));
@@ -3268,72 +3343,6 @@ for (const id of ['stable-phase', 'cooldown-shape']) {
   $(id).addEventListener('change', applySchedulerCompatibility);
 }
 
-/// Everything on this tab that used to reset to the markup's hardcoded
-/// defaults on every reload. Written through on change, loaded back at
-/// startup (see `start()`) — the same immediately-applied pattern the
-/// other Settings-tab controls already use.
-async function persistTrainingPlanSettings() {
-  const axes = {
-    stablePhase: $('stable-phase').value,
-    cooldownShape: $('cooldown-shape').value,
-  };
-  await db.putTrainingPlanSettings({
-    plannedSteps: Number($('train-steps').value) || 0,
-    effort: $('train-effort').value,
-    batchSize: Number($('train-batch').value) || 0,
-    learningRate: Number($('train-lr').value) || 0,
-    sampleToggle: $('sample-toggle').checked,
-    sampleEvery: Number($('sample-every').value) || 0,
-    boundarySampleRate: Number($('opening-rate').value) / 100,
-    instructionShareStart: Number($('instruction-share-start').value) / 100,
-    instructionShareEnd: Number($('instruction-share-end').value) / 100,
-    sourceBalance: $('source-balance').value,
-    stageStartStep,
-    metricsEvery: Number($('metrics-every').value) || 0,
-    showTrainingWindow: $('show-training-window').value !== 'off',
-    schedulerMode: $('scheduler-mode').value,
-    warmupStrategy: $('warmup-strategy').value,
-    stablePhase: axes.stablePhase,
-    cooldownShape: axes.cooldownShape,
-    decayStartAdaptive: $('decay-start').value === 'adaptive',
-    planLengthAdaptive: $('plan-length').value === 'adaptive-extend',
-    // Kept alongside the axes above (not only derivable from them) so a
-    // project this file writes still opens correctly in a build from
-    // before the axes existed.
-    scheduleMode: scheduleModeFromAxes(axes),
-  });
-}
-for (const id of [
-  'train-steps', 'train-effort', 'train-batch', 'train-lr', 'sample-toggle',
-  'sample-every', 'opening-rate', 'instruction-share-start', 'instruction-share-end', 'source-balance', 'metrics-every', 'show-training-window',
-  'scheduler-mode', 'warmup-strategy', 'stable-phase', 'cooldown-shape', 'decay-start', 'plan-length',
-]) {
-  $(id).addEventListener('change', () =>
-    withNotice('Saving setting', 'Setting saved', persistTrainingPlanSettings));
-}
-
-/// Every field the Settings tab's Inference panel owns beyond the two
-/// device selects (inference-device/training-device already have their
-/// own persistence): sampling, seed, and max tokens.
-async function persistInferenceOptions() {
-  await db.putInferenceOptions({
-    temperature: Number($('opt-temperature').value),
-    topK: Number($('opt-top-k').value),
-    topP: Number($('opt-top-p').value),
-    minP: Number($('opt-min-p').value),
-    repetitionPenalty: Number($('opt-repetition').value),
-    seed: Number($('opt-seed').value) || 0,
-    maxTokens: Number($('opt-max-tokens').value) || 0,
-  });
-}
-for (const id of [
-  'opt-temperature', 'opt-top-k', 'opt-top-p', 'opt-min-p', 'opt-repetition', 'opt-seed',
-  'opt-max-tokens',
-]) {
-  $(id).addEventListener('change', () =>
-    withNotice('Saving setting', 'Setting saved', persistInferenceOptions));
-}
-
 /// Every setting a training run reads off the Training-Settings and
 /// Inference tabs, read fresh off the controls in one place — used both
 /// to start a run (the Train button) and to push a change into one
@@ -3437,7 +3446,6 @@ $('benchmark-enabled').addEventListener('change', async (event) => {
   await withNotice('Saving setting', 'Setting saved', async () => {
     const wasEnabled = benchmarkAutoEnabled;
     benchmarkAutoEnabled = event.target.value !== 'off';
-    await db.putBenchmarkConfig({ autoEnabled: benchmarkAutoEnabled });
     // Turning it off and back on is the only way to clear a bad stored
     // profile now that there is no dedicated button for it: the toggle
     // itself is the escape hatch.
@@ -3558,7 +3566,7 @@ let trainingBackendPref = 'gpu';
 
 $('training-device').addEventListener('change', async (event) => {
   await withNotice('Saving training backend', 'Training backend saved', () =>
-    applyTrainingBackendPref(event.target.value === 'remote' ? 'remote' : 'gpu', { persist: true }),
+    applyTrainingBackendPref(event.target.value === 'remote' ? 'remote' : 'gpu'),
   );
 });
 
@@ -3585,8 +3593,8 @@ async function serverBackend() {
 /// handler this file has registered onto it — see `onStream` above.
 /// Refuses while a run is in flight, the same guard every other
 /// training-affecting Settings change would need.
-async function applyTrainingBackendPref(pref, { persist } = {}) {
-  if (persist && training) {
+async function applyTrainingBackendPref(pref) {
+  if (training) {
     $('training-device').value = trainingBackendPref;
     throw new Error('a training run is going — press Stop first');
   }
@@ -3603,9 +3611,6 @@ async function applyTrainingBackendPref(pref, { persist } = {}) {
     trainingBackend = localBackend;
   }
   refreshShapeEstimate();
-  if (persist) {
-    await db.putDevicePreference({ trainingDevice: pref, inferenceDevice: inferenceDevicePref });
-  }
 }
 
 $('remote-server-url').addEventListener('change', async (event) => {
@@ -3615,16 +3620,11 @@ $('remote-server-url').addEventListener('change', async (event) => {
     if (trainingBackendPref === 'remote' && training) {
       throw new Error('a remote training run is going — press Stop first');
     }
-    const { token } = await currentRemoteServerConfig();
-    await db.putRemoteServerConfig({ url, token, sessionId: null, lastSessionId: null });
+    await db.patchSettings({ state: { remoteSessionId: undefined, remoteLastSessionId: undefined } });
     if (trainingBackendPref === 'remote') {
       await applyTrainingBackendPref('remote');
     }
   });
-});
-
-$('remote-idle-timeout').addEventListener('change', async () => {
-  await db.putRemoteServerConfig({ idleTimeoutMinutes: remoteIdleTimeoutSeconds() / 60 });
 });
 
 onStream('remote-session', ({
@@ -3639,16 +3639,20 @@ onStream('remote-session', ({
   }
   if (sessionId) $('remote-job-id').value = sessionId;
   const change = sessionId
-    ? { sessionId, sessionUrl: url, remoteOnly: Boolean(remoteOnly) }
-    : { sessionId: null, remoteOnly: Boolean(remoteOnly), ...(lastSessionId ? { lastSessionId } : {}) };
+    ? { remoteSessionId: sessionId, remoteSessionUrl: url, remoteOnly: Boolean(remoteOnly) }
+    : {
+      remoteSessionId: undefined,
+      remoteOnly: Boolean(remoteOnly),
+      ...(lastSessionId ? { remoteLastSessionId: lastSessionId } : {}),
+    };
   if (remoteOnly) {
     if (remoteModelConfig) change.remoteModelConfig = remoteModelConfig;
     if (remoteModelCreated) change.remoteModelCreated = remoteModelCreated;
   } else {
-    change.remoteModelConfig = null;
-    change.remoteModelCreated = null;
+    change.remoteModelConfig = undefined;
+    change.remoteModelCreated = undefined;
   }
-  db.putRemoteServerConfig(change).catch(() => {});
+  db.patchSettings({ state: change }).catch((error) => showError(error));
 });
 
 $('remote-server-token').addEventListener('change', async (event) => {
@@ -3656,8 +3660,6 @@ $('remote-server-token').addEventListener('change', async (event) => {
     if (trainingBackendPref === 'remote' && training) {
       throw new Error('a remote training run is going — press Stop first');
     }
-    const { url } = await currentRemoteServerConfig();
-    await db.putRemoteServerConfig({ url, token: event.target.value });
     if (trainingBackendPref === 'remote') {
       await applyTrainingBackendPref('remote');
     }
@@ -3714,7 +3716,6 @@ $('remote-test-btn').addEventListener('click', async () => {
 $('inference-device').addEventListener('change', async (event) => {
   inferenceDevicePref = event.target.value === 'cpu' ? 'cpu' : 'gpu';
   await withNotice('Saving inference device', 'Inference device saved', async () => {
-    await db.putDevicePreference({ trainingDevice: trainingBackendPref, inferenceDevice: inferenceDevicePref });
     pushLiveTrainingSettings();
   });
 });
@@ -3756,22 +3757,24 @@ function remoteModelInfo(config, created) {
 async function reattachRemoteRun(sessionId = null) {
   await trainCall('update-training-settings', readTrainingSettings());
   $('train-stats').textContent = 'Looking for a run on the remote server…';
-  const config = await db.getRemoteServerConfig();
-  if (!model && config && config.remoteOnly && config.remoteModelConfig && config.remoteModelCreated) {
+  const { state: config } = await db.getSettings();
+  if (!model && config.remoteOnly && config.remoteModelConfig && config.remoteModelCreated) {
     renderModel(remoteModelInfo(config.remoteModelConfig, config.remoteModelCreated));
   }
-  const knownSessionId = config && config.sessionId && config.sessionUrl === config.url ? config.sessionId : null;
+  const knownSessionId = config.remoteSessionId && config.remoteSessionUrl === $('remote-server-url').value.trim()
+    ? config.remoteSessionId
+    : null;
   const result = await trainCall('recover', {
     knownSessionId,
     sessionId,
     localStep: (model && model.step) || 0,
-    remoteOnly: Boolean(config && config.remoteOnly),
-    remoteModelConfig: config && config.remoteModelConfig,
-    remoteModelCreated: config && config.remoteModelCreated,
+    remoteOnly: Boolean(config.remoteOnly),
+    remoteModelConfig: config.remoteModelConfig,
+    remoteModelCreated: config.remoteModelCreated,
   });
   if (model && model.remoteOnly && Number.isFinite(Number(result.step))) {
     model.step = Number(result.step);
-    stageStartStep = Number(result.step);
+    await setStageStartStep(Number(result.step));
   }
   if (result.state === 'training') {
     training = true;
@@ -4266,16 +4269,7 @@ $('import-input').addEventListener('change', async (event) => {
 /// The settings a project file carries, as stored. One list, read by
 /// every snapshot, so a new setting is added to the file in one place.
 async function readProjectSettings() {
-  return {
-    autosaveConfig: await db.getAutosaveConfig(),
-    devicePreference: await db.getDevicePreference(),
-    benchmarkConfig: await db.getBenchmarkConfig(),
-    trainingPlan: await db.getTrainingPlanSettings(),
-    remoteServerConfig: await db.getRemoteServerConfig(),
-    inferenceOptions: await db.getInferenceOptions(),
-    importOptions: await db.getImportOptions(),
-    distillOptions: await db.getDistillOptions(),
-  };
+  return db.getSettings();
 }
 
 /// Gather the current model + corpus + settings into the same project
@@ -4376,8 +4370,7 @@ $('stage-btn').addEventListener('click', async () => {
   }
   try {
     const result = await call('begin-stage', { steps });
-    stageStartStep = result.startStep;
-    await persistTrainingPlanSettings();
+    await setStageStartStep(result.startStep);
     await refreshPlan();
     notice(`New stage of ${steps.toLocaleString()} steps from step ${result.startStep.toLocaleString()}.`, 'success');
   } catch (error) {
@@ -4457,14 +4450,7 @@ async function applyProjectBuffer(buffer, label) {
     await db.replaceAllSources(header.sources || []);
     await db.replaceAllHistory(header.history || []);
     const settings = header.settings || {};
-    if (settings.autosaveConfig) await db.putAutosaveConfig(settings.autosaveConfig);
-    if (settings.devicePreference) await db.putDevicePreference(settings.devicePreference);
-    if (settings.benchmarkConfig) await db.putBenchmarkConfig(settings.benchmarkConfig);
-    if (settings.trainingPlan) await db.putTrainingPlanSettings(settings.trainingPlan);
-    if (settings.remoteServerConfig) await db.putRemoteServerConfig(settings.remoteServerConfig);
-    if (settings.inferenceOptions) await db.putInferenceOptions(settings.inferenceOptions);
-    if (settings.importOptions) await db.putImportOptions(settings.importOptions);
-    if (settings.distillOptions) await db.putDistillOptions(settings.distillOptions);
+    await db.replaceSettings(settings);
 
     // Before the corpus gets rebuilt, not after: syncAllSources (called
     // below, both directly and inside restoreModel-shaped paths) reads
@@ -4579,7 +4565,6 @@ function readDistillOptions() {
 for (const id of ['distill-teacher', 'distill-weight', 'distill-temperature']) {
   $(id).addEventListener('change', () => {
     renderArchitecture();
-    return withNotice('Saving setting', 'Setting saved', () => db.putDistillOptions(readDistillOptions()));
   });
 }
 
@@ -5204,25 +5189,18 @@ async function clearAutosaveTarget() {
   await persistAutosaveConfig().catch(() => {});
 }
 
-/// The one place that writes autosaveConfig, so the file name never
-/// gets silently dropped by a handler that only meant to change one of
-/// the other three fields — putAutosaveConfig replaces the whole
-/// record, it doesn't merge.
+/// The auto-save file's name is state no control holds when the handle is
+/// not connected, so it is stored with the other settings.
 function persistAutosaveConfig() {
-  return db.putAutosaveConfig({
-    enabled: autosaveEnabled, frequencySteps: autosaveFrequencySteps, mode: autosaveMode,
-    fileName: autosaveFileName,
-  });
+  return db.patchSettings({ state: { autosaveFileName: autosaveFileName || undefined } });
 }
 
-$('autosave-enabled').addEventListener('change', async (event) => {
+$('autosave-enabled').addEventListener('change', (event) => {
   autosaveEnabled = event.target.value !== 'off';
-  await withNotice('Saving setting', 'Setting saved', () => persistAutosaveConfig());
 });
 
-$('autosave-frequency').addEventListener('change', async (event) => {
+$('autosave-frequency').addEventListener('change', (event) => {
   autosaveFrequencySteps = Math.max(1, Number(event.target.value) || 1000);
-  await withNotice('Saving setting', 'Setting saved', () => persistAutosaveConfig());
 });
 
 /// Overwrite writes into a single file, Add into a chosen folder — two
@@ -5240,10 +5218,9 @@ function refreshAutosaveTargetDisplay() {
   }
 }
 
-$('autosave-mode').addEventListener('change', async (event) => {
+$('autosave-mode').addEventListener('change', (event) => {
   autosaveMode = event.target.value === 'add' ? 'add' : 'overwrite';
   refreshAutosaveTargetDisplay();
-  await withNotice('Saving setting', 'Setting saved', () => persistAutosaveConfig());
 });
 
 $('autosave-filename').addEventListener('change', async (event) => {
@@ -5253,7 +5230,7 @@ $('autosave-filename').addEventListener('change', async (event) => {
   autosaveFileName = event.target.value.trim() || null;
   event.target.value = autosaveTargetBaseName();
   refreshAutosaveTargetDisplay();
-  await withNotice('Saving setting', 'Setting saved', () => persistAutosaveConfig());
+  await persistAutosaveConfig();
 });
 
 /// Load the model saved by an earlier visit, if there is one.
@@ -5301,31 +5278,29 @@ async function restoreModel() {
 /// a project import replaces what's stored (see the Import Project
 /// handler) so the two paths can't drift apart.
 async function applyLoadedSettings() {
-  try {
-    const autosaveConfig = await db.getAutosaveConfig();
-    if (autosaveConfig) {
-      autosaveEnabled = autosaveConfig.enabled !== false;
-      autosaveFrequencySteps = autosaveConfig.frequencySteps > 0 ? autosaveConfig.frequencySteps : 1000;
-      autosaveMode = autosaveConfig.mode === 'add' ? 'add' : 'overwrite';
-      $('autosave-enabled').value = autosaveEnabled ? 'on' : 'off';
-      $('autosave-frequency').value = String(autosaveFrequencySteps);
-      $('autosave-mode').value = autosaveMode;
-      // The name travels with the project even where the handle can't —
-      // shown provisionally here so it's never blank after an import;
-      // the handle checks right below override it with a confirmed
-      // "connected" status when a live, permitted handle also exists.
-      if (autosaveConfig.fileName) autosaveFileName = autosaveConfig.fileName;
-      $('autosave-filename').value = autosaveTargetBaseName();
-      $('autosave-status').textContent = autosaveMode === 'add'
-        ? 'Folder: not set.'
-        : autosaveFileName
-          ? `File: ${autosaveFileName} (not connected — choose it to resume auto-save-to-file).`
-          : 'File: not set.';
-    }
-    $('autosave-file-btn').textContent = autosaveMode === 'add' ? 'Choose folder…' : 'Choose file…';
-  } catch (error) {
-    console.warn('[scriptonait] could not read auto-save settings', error);
-  }
+  const { controls, state } = await db.getSettings();
+  await renderDistillTeachers();
+  applyControls(controls);
+  // The view list is built with its first render, after this runs, so the
+  // choice goes in through the variable it is built from.
+  if (SOURCE_VIEWS.some(([value]) => value === controls['sources-view'])) sourceView = controls['sources-view'];
+  autosaveEnabled = $('autosave-enabled').value !== 'off';
+  autosaveFrequencySteps = Math.max(1, Number($('autosave-frequency').value) || 1000);
+  autosaveMode = $('autosave-mode').value === 'add' ? 'add' : 'overwrite';
+  benchmarkAutoEnabled = $('benchmark-enabled').value !== 'off';
+  inferenceDevicePref = $('inference-device').value === 'cpu' ? 'cpu' : 'gpu';
+  stageStartStep = state.stageStartStep > 0 ? state.stageStartStep : 0;
+  // The name travels with the project even where the handle can't — shown
+  // provisionally here so it's never blank after an import; the handle
+  // checks right below override it with a confirmed "connected" status.
+  if (state.autosaveFileName) autosaveFileName = state.autosaveFileName;
+  $('autosave-filename').value = autosaveTargetBaseName();
+  $('autosave-status').textContent = autosaveMode === 'add'
+    ? 'Folder: not set.'
+    : autosaveFileName
+      ? `File: ${autosaveFileName} (not connected — choose it to resume auto-save-to-file).`
+      : 'File: not set.';
+  $('autosave-file-btn').textContent = autosaveMode === 'add' ? 'Choose folder…' : 'Choose file…';
   try {
     const handle = autosaveSupported() ? await db.getAutosaveFileHandle() : null;
     if (handle) {
@@ -5363,126 +5338,18 @@ async function applyLoadedSettings() {
   } catch (error) {
     console.warn('[scriptonait] could not restore the auto-save folder', error);
   }
+  applyServerDownloadChoice();
+  applySchedulerMode();
   try {
-    const devicePref = await db.getDevicePreference();
-    if (devicePref) {
-      inferenceDevicePref = devicePref.inferenceDevice === 'cpu' ? 'cpu' : 'gpu';
-      $('inference-device').value = inferenceDevicePref;
-    }
-  } catch (error) {
-    console.warn('[scriptonait] could not read device settings', error);
-  }
-  try {
-    const remoteConfig = await db.getRemoteServerConfig();
-    $('remote-server-url').value = (remoteConfig && remoteConfig.url) || '';
-    $('remote-server-token').value = (remoteConfig && remoteConfig.token) || '';
-    if (remoteConfig && remoteConfig.idleTimeoutMinutes > 0) {
-      $('remote-idle-timeout').value = remoteConfig.idleTimeoutMinutes;
-    }
-    const devicePref = await db.getDevicePreference();
-    const pref = devicePref && devicePref.trainingDevice === 'remote' ? 'remote' : 'gpu';
-    $('training-device').value = pref;
+    const pref = $('training-device').value === 'remote' ? 'remote' : 'gpu';
     await applyTrainingBackendPref(pref);
-    if (pref === 'remote' && remoteConfig && remoteConfig.url) {
+    if (pref === 'remote' && $('remote-server-url').value.trim()) {
       reattachRemoteRun().catch((error) => showError(error));
     }
   } catch (error) {
-    console.warn('[scriptonait] could not read the remote training backend settings', error);
+    console.warn('[scriptonait] could not apply the remote training backend settings', error);
   }
-  try {
-    const benchmarkConfig = await db.getBenchmarkConfig();
-    if (benchmarkConfig) {
-      benchmarkAutoEnabled = benchmarkConfig.autoEnabled !== false;
-      $('benchmark-enabled').value = benchmarkAutoEnabled ? 'on' : 'off';
-    }
-  } catch (error) {
-    console.warn('[scriptonait] could not read benchmark settings', error);
-  }
-  try {
-    const planSettings = await db.getTrainingPlanSettings();
-    if (planSettings) {
-      if (planSettings.plannedSteps > 0) $('train-steps').value = String(planSettings.plannedSteps);
-      if (planSettings.effort) $('train-effort').value = planSettings.effort;
-      if (planSettings.batchSize > 0) $('train-batch').value = String(planSettings.batchSize);
-      if (planSettings.learningRate > 0) $('train-lr').value = String(planSettings.learningRate);
-      $('sample-toggle').checked = !!planSettings.sampleToggle;
-      if (planSettings.sampleEvery > 0) $('sample-every').value = String(planSettings.sampleEvery);
-      if (typeof planSettings.boundarySampleRate === 'number') {
-        $('opening-rate').value = String(Math.round(planSettings.boundarySampleRate * 100));
-      }
-      for (const [key, id] of [['instructionShareStart', 'instruction-share-start'], ['instructionShareEnd', 'instruction-share-end']]) {
-        if (typeof planSettings[key] === 'number') $(id).value = String(Math.round(planSettings[key] * 100));
-      }
-      if (planSettings.sourceBalance === 'even' || planSettings.sourceBalance === 'size') {
-        $('source-balance').value = planSettings.sourceBalance;
-      }
-      stageStartStep = planSettings.stageStartStep > 0 ? planSettings.stageStartStep : 0;
-      if (planSettings.metricsEvery > 0) $('metrics-every').value = String(planSettings.metricsEvery);
-      if (typeof planSettings.showTrainingWindow === 'boolean') {
-        $('show-training-window').value = planSettings.showTrainingWindow ? 'on' : 'off';
-      }
-      // The two axes directly, if this project was saved after they
-      // existed; otherwise derived from the old scheduleMode string, so
-      // nothing about the schedule resets on a project saved before them.
-      const axes = planSettings.stablePhase
-        ? { stablePhase: planSettings.stablePhase, cooldownShape: planSettings.cooldownShape }
-        : axesFromScheduleMode(planSettings.scheduleMode);
-      $('scheduler-mode').value = planSettings.schedulerMode === 'manual' ? 'manual' : 'auto';
-      $('warmup-strategy').value = planSettings.warmupStrategy === 'variance' ? 'variance' : 'plan';
-      $('stable-phase').value = axes.stablePhase;
-      $('cooldown-shape').value = axes.cooldownShape;
-      $('decay-start').value = planSettings.decayStartAdaptive ? 'adaptive' : 'fixed';
-      $('plan-length').value = planSettings.planLengthAdaptive ? 'adaptive-extend' : 'fixed';
-    }
-  } catch (error) {
-    console.warn('[scriptonait] could not read training-plan settings', error);
-  }
-  try {
-    const distillOptions = await db.getDistillOptions();
-    await renderDistillTeachers();
-    if (distillOptions) {
-      if (distillOptions.weight >= 0) $('distill-weight').value = String(distillOptions.weight);
-      if (distillOptions.temperature > 0) $('distill-temperature').value = String(distillOptions.temperature);
-      // Only a teacher still in the Library can be chosen.
-      $('distill-teacher').value = distillOptions.teacherId || '';
-    }
-  } catch (error) {
-    console.warn('[scriptonait] could not read distillation settings', error);
-  }
-  try {
-    const importOptions = await db.getImportOptions();
-    if (importOptions) {
-      if (importOptions.maxLineChars >= 0) $('import-line-width').value = String(importOptions.maxLineChars);
-      if (importOptions.timeoutSeconds >= 0) $('import-timeout').value = String(importOptions.timeoutSeconds);
-      if (importOptions.parallel > 0) $('import-parallel').value = String(importOptions.parallel);
-      const mode = ['local', 'proxy', 'server'].includes(importOptions.mode) ? importOptions.mode : 'local';
-      $(`import-mode-${mode}`).checked = true;
-      $('import-keep-on-server').checked = Boolean(importOptions.keepOnServer);
-      applyServerDownloadChoice();
-      applyMetaUse(importOptions);
-    }
-  } catch (error) {
-    console.warn('[scriptonait] could not read import options', error);
-  }
-  try {
-    const inferenceOptions = await db.getInferenceOptions();
-    if (inferenceOptions) {
-      if (typeof inferenceOptions.temperature === 'number') {
-        $('opt-temperature').value = String(inferenceOptions.temperature);
-      }
-      if (typeof inferenceOptions.topK === 'number') $('opt-top-k').value = String(inferenceOptions.topK);
-      if (typeof inferenceOptions.topP === 'number') $('opt-top-p').value = String(inferenceOptions.topP);
-      if (typeof inferenceOptions.minP === 'number') $('opt-min-p').value = String(inferenceOptions.minP);
-      if (typeof inferenceOptions.repetitionPenalty === 'number') {
-        $('opt-repetition').value = String(inferenceOptions.repetitionPenalty);
-      }
-      if (inferenceOptions.seed > 0) $('opt-seed').value = String(inferenceOptions.seed);
-      if (inferenceOptions.maxTokens > 0) $('opt-max-tokens').value = String(inferenceOptions.maxTokens);
-    }
-  } catch (error) {
-    console.warn('[scriptonait] could not read inference options', error);
-  }
-  applySchedulerMode();
+  settingsLoaded = true;
 }
 
 (async function start() {
@@ -5502,8 +5369,14 @@ async function applyLoadedSettings() {
   const hasProject = hasModel || sourceCount > 0 || historyCount > 0;
   if (hasProject) notice('Restoring your project…', 'info');
 
-  // Settings, before anything reads them.
-  await applyLoadedSettings();
+  // Settings, before anything reads them. A failure is shown and leaves
+  // saving off (see `saveControl`), so nothing is overwritten by defaults.
+  try {
+    await applyLoadedSettings();
+  } catch (error) {
+    settingsLoadError = error;
+    showError(`could not load your settings: ${(error && error.message) || error} — changes are not saved until you reload`);
+  }
 
   // Guidance first, before anything that can be slow. Reading saved
   // sources waits on IndexedDB, and until it answers the page would
