@@ -6,7 +6,7 @@
 //! live here. One definition for every such job.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -14,6 +14,7 @@ use serde::Serialize;
 
 pub const VOCABULARY: &str = "vocabulary";
 pub const BENCHMARK: &str = "benchmark";
+pub const GENERATE: &str = "generate";
 
 #[derive(Clone, PartialEq, Debug)]
 enum Outcome {
@@ -29,6 +30,8 @@ pub struct Job {
     total: AtomicUsize,
     outcome: Mutex<Outcome>,
     finished_at: Mutex<Option<Instant>>,
+    text: Mutex<String>,
+    stop: AtomicBool,
 }
 
 /// What the page reads: `state` is "running", "done" or "failed"; `result`
@@ -42,6 +45,8 @@ pub struct JobStatus {
     pub elapsed_seconds: f64,
     pub result: Option<serde_json::Value>,
     pub error: Option<String>,
+    /// Text a job has produced so far (a generation's words as they arrive).
+    pub text: String,
 }
 
 impl Job {
@@ -53,7 +58,23 @@ impl Job {
             total: AtomicUsize::new(0),
             outcome: Mutex::new(Outcome::Running),
             finished_at: Mutex::new(None),
+            text: Mutex::new(String::new()),
+            stop: AtomicBool::new(false),
         }
+    }
+
+    /// Adds text the job has produced, for the status poll to show.
+    pub fn append_text(&self, piece: &str) {
+        self.text.lock().unwrap().push_str(piece);
+    }
+
+    /// Asks the job to end early; the job's own loop checks `stop_requested`.
+    pub fn request_stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    pub fn stop_requested(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
     }
 
     pub fn report(&self, phase: &'static str, done: usize, total: usize) {
@@ -99,6 +120,7 @@ impl Job {
             elapsed_seconds: end.duration_since(self.started).as_secs_f64(),
             result,
             error,
+            text: self.text.lock().unwrap().clone(),
         }
     }
 

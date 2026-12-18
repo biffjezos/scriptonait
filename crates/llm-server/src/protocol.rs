@@ -85,6 +85,28 @@ pub struct CreateSessionRequest {
     pub keep_ids: Vec<String>,
 }
 
+/// A generation from a session's model: the sampling settings the page's
+/// Inference panel holds, and the prompt.
+#[derive(Deserialize)]
+pub struct GenerateRequest {
+    pub prompt: String,
+    #[serde(default)]
+    pub extra_context: String,
+    pub temperature: f32,
+    pub top_k: usize,
+    pub top_p: f32,
+    #[serde(default)]
+    pub min_p: f32,
+    pub repetition_penalty: f32,
+    pub seed: u64,
+    /// 0 leaves the length to the prompt.
+    #[serde(default)]
+    pub max_tokens: usize,
+    /// 0 is the model's own maximum.
+    #[serde(default)]
+    pub core_loops: usize,
+}
+
 /// More sources for a session that already exists: a corpus too big for
 /// one request goes up in pieces, each of these, before training starts.
 #[derive(Deserialize)]

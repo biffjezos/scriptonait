@@ -23,8 +23,8 @@ use crate::gpu_actor::{self, TrainSettings, TrainStream};
 use crate::jobs;
 use crate::protocol::{
     AddSourcesRequest, AddSourcesResponse, BenchmarkResponse, BenchmarkRowOut, CreateSessionRequest,
-    CreateSessionResponse, ErrorResponse, HealthResponse, LearnVocabularyRequest, SettingsRequest, StatusResponse,
-    TrainSettingsPatch, TrainStartRequest,
+    CreateSessionResponse, ErrorResponse, GenerateRequest, HealthResponse, LearnVocabularyRequest, SettingsRequest,
+    StatusResponse, TrainSettingsPatch, TrainStartRequest,
 };
 use crate::state::AppState;
 
@@ -41,6 +41,8 @@ pub fn router(state: AppState) -> Router {
         .route("/session/:id/sources", post(add_sources))
         .route("/session/:id/vocabulary", post(learn_vocabulary).get(vocabulary_status))
         .route("/session/:id/benchmark", post(benchmark).get(benchmark_status))
+        .route("/session/:id/generate", post(generate).get(generate_status))
+        .route("/session/:id/generate/stop", post(stop_generating))
         .route("/session/:id/train/start", post(start_training))
         .route("/session/:id/train/stop", post(stop_training))
         .route("/session/:id/train/settings", post(update_train_settings))
@@ -345,6 +347,41 @@ async fn vocabulary_status(State(state): State<AppState>, Path(id): Path<String>
 
 async fn benchmark_status(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     job_status(&state, &id, jobs::BENCHMARK)
+}
+
+async fn generate(State(state): State<AppState>, Path(id): Path<String>, Json(req): Json<GenerateRequest>) -> Response {
+    let Some(job) = state.jobs.start(&id, jobs::GENERATE) else {
+        return error_response(StatusCode::CONFLICT, "this session is already generating".to_string());
+    };
+    let gpu = state.gpu.clone();
+    tokio::spawn(async move {
+        let _ends = jobs::EndsJob(job.clone());
+        let result = match gpu.get_generation_model(id).await {
+            Ok(model) => {
+                let working = job.clone();
+                tokio::task::spawn_blocking(move || crate::generation::run(model, req, &working))
+                    .await
+                    .unwrap_or_else(|_| Err("the generation thread failed".to_string()))
+            }
+            Err(error) => Err(error),
+        };
+        job.finish(result);
+    });
+    StatusCode::ACCEPTED.into_response()
+}
+
+async fn generate_status(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    job_status(&state, &id, jobs::GENERATE)
+}
+
+async fn stop_generating(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match state.jobs.get(&id, jobs::GENERATE) {
+        Some(job) => {
+            job.request_stop();
+            StatusCode::ACCEPTED.into_response()
+        }
+        None => error_response(StatusCode::NOT_FOUND, "no generation on that session".to_string()),
+    }
 }
 
 async fn start_training(

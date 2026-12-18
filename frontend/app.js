@@ -40,6 +40,19 @@ function inferenceWorker() {
   return inferenceBackend;
 }
 
+/// Generates on the server, from the model its session holds. Built when
+/// Inference is set to Remote, and again when the server's URL or token change.
+let remoteInference = null;
+async function remoteInferenceBackend() {
+  const { url, token } = await currentRemoteServerConfig();
+  if (!remoteInference || remoteInference.baseUrl !== url || remoteInference.token !== token) {
+    if (remoteInference) remoteInference.close();
+    remoteInference = new RemoteBackend({ baseUrl: url, token, onFatalError: (error) => showError(error) });
+    replayStreamRegistrations(remoteInference);
+  }
+  return remoteInference;
+}
+
 /// Whichever backend Training is currently pointed at — `localBackend`
 /// (device 'gpu'/'cpu') or a `RemoteBackend` (device 'remote'), set by
 /// the Settings-tab Training select. Inference has no remote option (see
@@ -68,6 +81,7 @@ function onStream(type, handler) {
   streamRegistrations.push({ type, handler });
   localBackend.onStream(type, handler);
   if (inferenceBackend) inferenceBackend.onStream(type, handler);
+  if (remoteInference) remoteInference.onStream(type, handler);
   if (trainingBackend !== localBackend) trainingBackend.onStream(type, handler);
 }
 
@@ -399,7 +413,7 @@ const SETTING_HELP = {
   'remote-server-token': { url: HELP_TRAIN_REMOTE, text: 'Bearer token llm-server was started with.' },
 
   // Inference — docs/generation.md
-  'inference-device': { url: HELP_GEN_SAMPLING, text: 'GPU (default) or CPU for this generation.' },
+  'inference-device': { url: HELP_GEN_SAMPLING, text: 'GPU (default) or CPU in this browser, or the remote server, for this generation.' },
   'opt-temperature': { url: HELP_GEN_SAMPLING, text: 'Logit scaling before sampling; 0 forces greedy decoding (always the top token).' },
   'opt-top-k': { url: HELP_GEN_SAMPLING, text: 'Keep only the k most likely tokens. Fan et al., Hierarchical Neural Story Generation, 2018 (arXiv:1805.04833).' },
   'opt-top-p': { url: HELP_GEN_SAMPLING, text: 'Nucleus sampling — smallest token set whose probability reaches p. Holtzman et al., 2020 (arXiv:1904.09751).' },
@@ -770,7 +784,7 @@ function updateGuidance() {
   // is not something to press and find out.
   const canTrain = !model || model.usingGpu;
   $('train-btn').disabled = training || sources.length === 0 || (model && !model.usingGpu);
-  $('generate-btn').disabled = generating || !model;
+  refreshGenerateButton();
   // Importing a checkpoint mid-run replaces the model out from under the
   // in-flight step — see the wasm side's own `busy` guard, which now
   // refuses this too; disabling it here is the friendlier first line of
@@ -1180,10 +1194,18 @@ async function refreshShapeEstimate() {
   box.className = problem ? 'hint shape-estimate invalid' : 'hint shape-estimate';
 }
 
+/// Generate is available while nothing is generating and the chosen Inference
+/// has something to generate from: the server's model for Remote (its session
+/// is checked when Generate is pressed), a model that is loaded here otherwise.
+function refreshGenerateButton() {
+  const here = Boolean(model) && !(model.remoteOnly && !model.loadsHere);
+  $('generate-btn').disabled = generating || !(inferenceDevicePref === 'remote' || here);
+}
+
 function renderModel(info) {
 
   model = info;
-  $('generate-btn').disabled = !info || (Boolean(info.remoteOnly) && !info.loadsHere);
+  refreshGenerateButton();
   $('train-btn').disabled = !info;
   renderModelShape(info);
   if (!info) return;
@@ -1389,7 +1411,7 @@ $('generate-btn').addEventListener('click', async () => {
   } finally {
     stopGenerateTicker();
     generating = false;
-    $('generate-btn').disabled = false;
+    refreshGenerateButton();
     $('stop-btn').hidden = true;
     setTitleProgress(null);
   }
@@ -3461,6 +3483,10 @@ $('benchmark-enabled').addEventListener('change', async (event) => {
 
 /// Loaded from Settings at startup, and kept live from there.
 let inferenceDevicePref = 'gpu';
+/// 'gpu' | 'cpu' | 'remote' from the Inference device control.
+function inferenceDeviceOf(value) {
+  return ['cpu', 'remote'].includes(value) ? value : 'gpu';
+}
 
 /// The newest checkpoint a local run handed over, and the one the inference
 /// worker last loaded: a Generate during a run writes from that checkpoint,
@@ -3501,6 +3527,16 @@ async function useInferenceWorker(work) {
 /// worker, beside training, from a checkpoint: the run's newest while one is
 /// going here, otherwise the model's current weights.
 async function generateCall(payload, timeoutMs) {
+  if (inferenceDevicePref === 'remote') {
+    const { state } = await db.getSettings();
+    const backend = await remoteInferenceBackend();
+    generatingBackend = backend;
+    try {
+      return await backend.call('generate', { ...payload, sessionId: state.remoteSessionId || state.remoteLastSessionId }, [], timeoutMs);
+    } finally {
+      generatingBackend = null;
+    }
+  }
   if (inferenceDevicePref !== 'cpu') {
     generatingBackend = localBackend;
     try {
@@ -3587,6 +3623,12 @@ async function serverBackend() {
   return new RemoteBackend({ baseUrl: url, token });
 }
 
+/// The server's URL and token are shown while Training or Inference uses it.
+function refreshRemoteSettings() {
+  $('remote-server-settings').hidden = trainingBackendPref !== 'remote' && inferenceDevicePref !== 'remote';
+  $('remote-job-row').hidden = trainingBackendPref !== 'remote';
+}
+
 /// Swaps `trainingBackend` to match `pref` ('gpu' or 'remote'), building
 /// a fresh `RemoteBackend` from whatever Server URL/token are currently
 /// in Settings when switching to remote, and replaying every stream
@@ -3601,8 +3643,7 @@ async function applyTrainingBackendPref(pref) {
   trainingBackendPref = pref;
   // A replaced remote backend would otherwise keep following its run.
   if (trainingBackend !== localBackend) trainingBackend.close();
-  $('remote-server-settings').hidden = pref !== 'remote';
-  $('remote-job-row').hidden = pref !== 'remote';
+  refreshRemoteSettings();
   if (pref === 'remote') {
     const { url, token } = await currentRemoteServerConfig();
     trainingBackend = new RemoteBackend({ baseUrl: url, token, onFatalError: (error) => showError(error) });
@@ -3714,8 +3755,10 @@ $('remote-test-btn').addEventListener('click', async () => {
 });
 
 $('inference-device').addEventListener('change', async (event) => {
-  inferenceDevicePref = event.target.value === 'cpu' ? 'cpu' : 'gpu';
+  inferenceDevicePref = inferenceDeviceOf(event.target.value);
   await withNotice('Saving inference device', 'Inference device saved', async () => {
+    refreshRemoteSettings();
+    refreshGenerateButton();
     pushLiveTrainingSettings();
   });
 });
@@ -5288,7 +5331,7 @@ async function applyLoadedSettings() {
   autosaveFrequencySteps = Math.max(1, Number($('autosave-frequency').value) || 1000);
   autosaveMode = $('autosave-mode').value === 'add' ? 'add' : 'overwrite';
   benchmarkAutoEnabled = $('benchmark-enabled').value !== 'off';
-  inferenceDevicePref = $('inference-device').value === 'cpu' ? 'cpu' : 'gpu';
+  inferenceDevicePref = inferenceDeviceOf($('inference-device').value);
   stageStartStep = state.stageStartStep > 0 ? state.stageStartStep : 0;
   // The name travels with the project even where the handle can't — shown
   // provisionally here so it's never blank after an import; the handle
@@ -5340,6 +5383,7 @@ async function applyLoadedSettings() {
   }
   applyServerDownloadChoice();
   applySchedulerMode();
+  refreshGenerateButton();
   try {
     const pref = $('training-device').value === 'remote' ? 'remote' : 'gpu';
     await applyTrainingBackendPref(pref);
