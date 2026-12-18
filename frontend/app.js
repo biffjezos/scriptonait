@@ -1299,7 +1299,7 @@ $('generate-btn').addEventListener('click', async () => {
 // how it ended.
 $('stop-btn').addEventListener('click', () => {
   $('stop-btn').disabled = true;
-  call('stop', {}, [], 0).catch(() => {});
+  call('stop', { target: 'generate' }, [], 0).catch((error) => showError(error));
 });
 
 function renderNotes(notes) {
@@ -2801,20 +2801,20 @@ function noticeDownloaded(step, bytes) {
 
 /// A model built on the server is written to file before anything tries to
 /// load it: it may be larger than this browser can hold, and a crashed tab
-/// must not cost the download. Only the run's final download is loaded.
-async function handleServerModelCheckpoint({ step, bytes, final }) {
+/// must not cost the download. Each download is loaded for measuring and
+/// sampling only if this browser can hold it and has not crashed on it.
+let serverModelLoadedHere = false;
+async function handleServerModelCheckpoint({ step, bytes }) {
   noticeDownloaded(step, bytes);
-  if (!final) {
-    autosave(step, { bytes, serverModel: { loadsHere: false } });
-    return;
-  }
   while (autosaveInFlight) await new Promise((resolve) => setTimeout(resolve, 100));
   // The same download already tried and never confirmed: that attempt most
   // likely took the tab down, so it is not repeated.
   const before = await db.getModel().catch(() => null);
   const crashedBefore = Boolean(before && before.step === step && before.serverModel
     && before.serverModel.tried && !before.serverModel.loadsHere);
-  await autosave(step, { bytes, force: true, serverModel: { loadsHere: false, tried: crashedBefore } });
+  await autosave(step, {
+    bytes, force: true, serverModel: { loadsHere: serverModelLoadedHere, tried: crashedBefore },
+  });
   if (crashedBefore) {
     notice('The model is saved. It did not load in this browser last time, so it is not loaded again.', 'error');
     return;
@@ -2830,11 +2830,16 @@ async function handleServerModelCheckpoint({ step, bytes, final }) {
     const info = await call('import-checkpoint', { bytes });
     if (!info || info.error) throw new Error((info && info.error) || 'no model came back');
     await db.markServerModel({ loadsHere: true });
+    serverModelLoadedHere = true;
     renderModel({ ...info, remoteOnly: true, loadsHere: true });
   } catch (error) {
     console.warn('[scriptonait] the server-built model would not load in this browser', error);
     notice(`The model is saved but would not load in this browser: ${(error && error.message) || error}`, 'error');
+    return;
   }
+  // Loaded here, so the measurements and samples of a local run apply to it.
+  await remoteMeasure(step).catch((error) => console.warn('[scriptonait] remote measurement failed', error));
+  await remoteSample(step).catch((error) => console.warn('[scriptonait] remote sample failed', error));
 }
 
 async function handleRemoteCheckpoint(checkpoint) {
@@ -3944,7 +3949,7 @@ $('cfg-layer-sharing').addEventListener('change', () => {
 $('train-stop-btn').addEventListener('click', () => {
   $('train-stop-btn').disabled = true;
   $('train-stats').textContent = 'Stopping after this step…';
-  trainCall('stop', {}, [], 0)
+  trainCall('stop', { target: 'train' }, [], 0)
     .then((result) => {
       if (result && result.stopping === false && trainingBackendPref === 'remote') {
         notice('There is no run to stop.', 'info');
@@ -4203,7 +4208,7 @@ async function snapshotProjectBlob() {
 async function stopAndSnapshotProject() {
   const wasTraining = training;
   if (wasTraining) {
-    trainCall('stop', {}, [], 0).catch(() => {});
+    trainCall('stop', { target: 'train' }, [], 0).catch((error) => showError(error));
     await activeTrainingCall.catch(() => {});
   }
   return { blob: await snapshotProjectBlob(), wasTraining };

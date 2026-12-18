@@ -37,7 +37,11 @@ let training = false;
 // Set by a `stop` message. Checked by the generation callback and between
 // training steps — both cooperative, since neither can be interrupted
 // mid-step.
+/// Stop is two separate requests: ending a training run, and ending a
+/// generation. One shared flag let a generation start wipe a pending Stop of
+/// the run, and a generation's Stop end the run.
 let stopRequested = false;
+let generateStopRequested = false;
 
 /// Which device user-initiated generation prefers, set from the Settings
 /// tab and applied to the next Generate call — never retried or polled
@@ -362,7 +366,7 @@ function describeModel() {
 }
 
 async function generate({ prompt, extraContext, temperature, topK, topP, minP, repetitionPenalty, seed, maxTokens, coreLoops }) {
-  stopRequested = false;
+  generateStopRequested = false;
   const startedAt = performance.now();
   let lastPost = 0;
   let tokens = 0;
@@ -400,7 +404,7 @@ async function generate({ prompt, extraContext, temperature, topK, topP, minP, r
           tokensPerSecond: elapsed > 0 ? tokens / elapsed : 0,
         });
       }
-      return !stopRequested;
+      return !generateStopRequested;
     },
   );
 
@@ -416,7 +420,7 @@ async function generate({ prompt, extraContext, temperature, topK, topP, minP, r
     text: result.text,
     wordCount: result.word_count,
     tokensGenerated: result.tokens_generated,
-    stopReason: stopRequested ? 'stopped' : result.stop_reason,
+    stopReason: generateStopRequested ? 'stopped' : result.stop_reason,
     elapsedSeconds: elapsed,
     tokensPerSecond: elapsed > 0 ? result.tokens_generated / elapsed : 0,
   };
@@ -2425,8 +2429,10 @@ const handlers = {
     return { plateauScale: plan.plateauScale, lrNow: plan.lrNow, was: before };
   },
 
-  async stop() {
-    stopRequested = true;
+  async stop({ target } = {}) {
+    if (target === 'train') stopRequested = true;
+    else if (target === 'generate') generateStopRequested = true;
+    else throw new Error(`stop needs a target: "train" or "generate", not ${JSON.stringify(target)}`);
     return { stopping: true };
   },
 };
