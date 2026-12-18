@@ -2179,8 +2179,7 @@ function describeBatchSources(draws) {
     const excerpt = (draw.excerpt || '').replace(/\s+/g, ' ').trim();
     return `${title}: "${excerpt}"`;
   });
-  const rest = draws.length > 3 ? ` +${draws.length - 3} more` : '';
-  return `Training on: ${shown.join(' | ')}${rest}`;
+  return `Training on: ${shown.join(' | ')}`;
 }
 
 onStream('train-progress', (progress) => {
