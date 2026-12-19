@@ -486,7 +486,7 @@ function notice(text, level = 'error', source = '', key = '') {
 /// Show a failure. The message is what goes on the bar; the first stack
 /// frame, which says which call produced it, goes to the log and the console.
 function showError(error, source = '') {
-  const message = typeof error === 'string' ? error : error.message;
+  const message = typeof error === 'string' ? error : (error && (error.message || error.name)) || 'unknown error';
   const frame = typeof error === 'object' && error && error.stack
     ? String(error.stack).split('\n').slice(1).find((line) => line.trim()) || ''
     : '';
@@ -2944,6 +2944,8 @@ async function remoteSample(step) {
   if (!$('sample-toggle').checked || !(step > 0) || every <= 0 || step - lastRemoteSampleStep < every) return;
   lastRemoteSampleStep = step;
   const s = readTrainingSettings();
+  const sampleStart = performance.now();
+  notice(`Sample at step ${step.toLocaleString()} running on the server…`, 'info');
   const result = await generateCall({
     prompt: s.samplePrompt,
     temperature: s.sampling.temperature,
@@ -2957,6 +2959,7 @@ async function remoteSample(step) {
   }, 5 * 60 * 1000);
   if (result && result.error) throw new Error(result.error);
   if (!result || typeof result.text !== 'string') throw new Error('the server sent no sample text');
+  notice(`Sample at step ${step.toLocaleString()} done in ${((performance.now() - sampleStart) / 1000).toFixed(1)} s`, 'success');
   const quality = await call('evaluate', { text: result.text, loss: -1 }).catch(() => null);
   if (quality && quality.words > 0) lastRemoteQuality = quality;
   await storeTrainRecord({

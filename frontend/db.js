@@ -75,6 +75,21 @@ function openDb() {
   return dbPromise;
 }
 
+/// A failed write says what failed, not just a name: a full origin quota
+/// reports how much the browser holds against what it allows, so the cause is visible.
+export async function describeStorageError(error) {
+  const name = (error && error.name) || 'Error';
+  const message = (error && error.message) || '';
+  if (name !== 'QuotaExceededError') return error instanceof Error && message ? error : new Error(message || name);
+  const mb = (bytes) => `${Math.round(bytes / 1048576).toLocaleString()} MB`;
+  let usage = '';
+  try {
+    const { usage: used, quota } = await navigator.storage.estimate();
+    usage = ` — ${mb(used)} used of ${mb(quota)}`;
+  } catch { /* the estimate is a bonus */ }
+  return new Error(`browser storage is full${usage}`);
+}
+
 /// Run `work(store)` inside one transaction and resolve with whatever
 /// the request it returns produced.
 ///
@@ -120,7 +135,7 @@ function withStore(storeName, mode, work) {
         transaction.onabort = () =>
           reject(transaction.error || new Error('the database transaction was aborted'));
       }),
-  );
+  ).catch(async (error) => { throw await describeStorageError(error); });
 }
 
 // --- Sources -----------------------------------------------------------
@@ -400,7 +415,7 @@ export function patchSettings({ controls = {}, state = {} }) {
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error || new Error('the database transaction was aborted'));
-  })));
+  }))).catch(async (error) => { throw await describeStorageError(error); });
   settingsWrites = write.catch(() => {});
   return write;
 }
