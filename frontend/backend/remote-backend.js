@@ -213,6 +213,8 @@ export class RemoteBackend extends Backend {
         return this.generate(payload);
       case 'health':
         return this.health();
+      case 'machine':
+        return this.getJson('/machine');
       case 'kernel-benchmark':
         return this.kernelBenchmark(payload, payload.onStatus);
       case 'reattach':

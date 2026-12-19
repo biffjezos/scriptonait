@@ -5,6 +5,7 @@ mod gpu_actor;
 mod jobs;
 mod kernel_choice;
 mod library;
+mod machine;
 mod memory;
 mod protocol;
 mod routes;

@@ -40,6 +40,7 @@ pub fn router(state: AppState) -> Router {
         .route("/session/:id", get(session_status).delete(delete_session))
         .route("/session/:id/sources", post(add_sources))
         .route("/session/:id/vocabulary", post(learn_vocabulary).get(vocabulary_status))
+        .route("/machine", get(machine))
         .route("/benchmark/kernels", post(kernel_benchmark).get(kernel_benchmark_status))
         .route("/session/:id/benchmark", post(benchmark).get(benchmark_status))
         .route("/session/:id/generate", post(generate).get(generate_status))
@@ -129,6 +130,13 @@ async fn list_sessions(State(state): State<AppState>) -> Response {
     }
     runs.sort_by(|a, b| b.id.cmp(&a.id));
     Json(runs).into_response()
+}
+
+async fn machine(State(state): State<AppState>) -> Response {
+    match state.gpu.health().await {
+        Ok(info) => Json(crate::machine::report(&info)).into_response(),
+        Err(err) => error_response(StatusCode::SERVICE_UNAVAILABLE, err),
+    }
 }
 
 async fn health(State(state): State<AppState>) -> Response {

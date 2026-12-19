@@ -505,6 +505,8 @@ impl TrainSettings {
 pub struct HealthInfo {
     /// The kernel variant a CUDA device runs; `None` on other backends.
     pub kernel_variant: Option<String>,
+    /// The CUDA kernel class of the card; `None` on other backends.
+    pub compute_class: Option<String>,
     pub adapter: String,
     pub backend: String,
     pub device_type: String,
@@ -725,6 +727,7 @@ fn health_info(ctx: &GpuBackend) -> HealthInfo {
     match ctx {
         GpuBackend::Wgpu(device) => HealthInfo {
             kernel_variant: None,
+            compute_class: None,
             adapter: device.adapter_name.clone(),
             backend: device.backend.clone(),
             device_type: device.device_type.clone(),
@@ -734,6 +737,7 @@ fn health_info(ctx: &GpuBackend) -> HealthInfo {
             let info = device.info();
             HealthInfo {
                 kernel_variant: Some(device.variant().to_string()),
+                compute_class: Some(device.class().name().to_string()),
                 adapter: info.name.clone(),
                 backend: "CUDA".into(),
                 device_type: "DiscreteGpu".into(),

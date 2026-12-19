@@ -122,6 +122,9 @@ jobs:
       - name: Check the benchmark tab
         run: node tools/e2e/benchmark-test.mjs
 
+      - name: Check the machine check
+        run: node tools/e2e/machine-test.mjs
+
       - name: Test the engine
         run: cargo test
 

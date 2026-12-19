@@ -13,6 +13,7 @@ import * as project from './project.js';
 import * as ingest from './ingest.js';
 import { createNotifier } from './notify.js';
 import { createBenchmarkTab } from './benchmark.js';
+import * as machine from './machine.js';
 import { FILE_TYPES, saveFileSupported, isCancelled, pickSaveFile, writeSaveFile, writeToHandle } from './save-file.js';
 import { LocalWasmBackend } from './backend/local-wasm-backend.js';
 import { RemoteBackend } from './backend/remote-backend.js';
@@ -316,6 +317,11 @@ function applyControls(controls) {
     if (el.type === 'checkbox' || el.type === 'radio') el.checked = Boolean(value);
     else if (el.tagName !== 'SELECT' || [...el.options].some((o) => o.value === String(value))) {
       el.value = String(value);
+    } else if (el.dataset.dynamic !== undefined) {
+      // Options that come from a machine check, not yet run: keep the stored
+      // choice until it is.
+      el.appendChild(new Option(String(value), String(value)));
+      el.value = String(value);
     }
   }
 }
@@ -421,7 +427,7 @@ const SETTING_HELP = {
   'remote-server-token': { url: HELP_TRAIN_REMOTE, text: 'Bearer token llm-server was started with.' },
 
   // Inference — docs/generation.md
-  'inference-device': { url: HELP_GEN_SAMPLING, text: 'GPU (default) or CPU in this browser, or the remote server, for this generation.' },
+  'inference-device': { url: HELP_GEN_SAMPLING, text: 'This browser, or the remote server.' },
   'opt-temperature': { url: HELP_GEN_SAMPLING, text: 'Logit scaling before sampling; 0 forces greedy decoding (always the top token).' },
   'opt-top-k': { url: HELP_GEN_SAMPLING, text: 'Keep only the k most likely tokens. Fan et al., Hierarchical Neural Story Generation, 2018 (arXiv:1805.04833).' },
   'opt-top-p': { url: HELP_GEN_SAMPLING, text: 'Nucleus sampling — smallest token set whose probability reaches p. Holtzman et al., 2020 (arXiv:1904.09751).' },
@@ -3492,8 +3498,11 @@ $('benchmark-enabled').addEventListener('change', async (event) => {
 /// Loaded from Settings at startup, and kept live from there.
 let inferenceDevicePref = 'gpu';
 /// 'gpu' | 'cpu' | 'remote' from the Inference device control.
-function inferenceDeviceOf(value) {
-  return ['cpu', 'remote'].includes(value) ? value : 'gpu';
+/// 'remote', or this browser's 'cpu' or 'gpu', from the Location and
+/// Backend controls: the one place the two are read together.
+function inferenceDeviceFromControls() {
+  if ($('inference-device').value === 'remote') return 'remote';
+  return $('inference-backend').value === 'cpu' ? 'cpu' : 'gpu';
 }
 
 /// The newest checkpoint a local run handed over, and the one the inference
@@ -3830,14 +3839,81 @@ $('remote-test-btn').addEventListener('click', async () => {
   }
 });
 
-$('inference-device').addEventListener('change', async (event) => {
-  inferenceDevicePref = inferenceDeviceOf(event.target.value);
+/// Applies the Location and Backend controls to the page.
+async function applyInferenceChoice() {
+  inferenceDevicePref = inferenceDeviceFromControls();
   await withNotice('Saving inference device', 'Inference device saved', async () => {
     refreshRemoteSettings();
     refreshGenerateButton();
     pushLiveTrainingSettings();
   });
+}
+
+// --- The machine check ------------------------------------------------------
+//
+// Choosing a Location asks that machine what it can run, and only what it
+// can run is selectable in Backend. Local asks this browser, Remote asks the
+// server.
+
+/// The report of each location, from its last check.
+const machineReports = { local: null, remote: null };
+
+async function checkMachine(location) {
+  if (location === 'remote') {
+    const { url } = await currentRemoteServerConfig();
+    if (!url) {
+      machineReports.remote = machine.unreachableReport('no server address is set');
+    } else {
+      const server = await serverBackend();
+      try {
+        machineReports.remote = machine.cleanReport(await server.call('machine'));
+      } catch (error) {
+        machineReports.remote = machine.unreachableReport((error && error.message) || String(error));
+      } finally {
+        server.close();
+      }
+    }
+  } else {
+    let adapter = null;
+    try {
+      adapter = (navigator.gpu && (await navigator.gpu.requestAdapter())) || null;
+    } catch (error) {
+      console.warn('[scriptonait] WebGPU adapter request failed', error);
+    }
+    machineReports.local = machine.browserReport(adapter, navigator.userAgent);
+  }
+  return machineReports[location];
+}
+
+/// Checks the machine each role's Location points at and fills its Backend
+/// from the answer. A role with nothing allowed says so on the notice bar.
+async function refreshBackends() {
+  const roles = [
+    ['train', 'training-device', 'training-backend', (v) => (v === 'remote' ? 'remote' : 'local')],
+    ['infer', 'inference-device', 'inference-backend', (v) => (v === 'remote' ? 'remote' : 'local')],
+  ];
+  for (const [role, locationId, backendId, locationOf] of roles) {
+    const location = locationOf($(locationId).value);
+    const report = await checkMachine(location);
+    const chosen = machine.populate($(backendId), machine.options(report, role));
+    if (chosen === null) {
+      const why = report.backends.map((b) => b[role].reason && b[role].reason.text).find(Boolean) || 'nothing is available';
+      notice(`${location === 'remote' ? 'The server' : 'This browser'} cannot ${role === 'train' ? 'train' : 'generate'}: ${why}`, 'error', location === 'remote' ? 'Remote' : 'Local');
+    }
+  }
+  inferenceDevicePref = inferenceDeviceFromControls();
+  refreshGenerateButton();
+}
+
+$('inference-device').addEventListener('change', async () => {
+  await refreshBackends();
+  await applyInferenceChoice();
 });
+$('inference-backend').addEventListener('change', applyInferenceChoice);
+$('training-device').addEventListener('change', () => refreshBackends());
+for (const id of ['remote-server-url', 'remote-server-token']) {
+  $(id).addEventListener('change', () => refreshBackends());
+}
 
 /// A lightweight UI descriptor for a model whose weights stay on the
 /// remote server. It is enough to show the architecture and continue
@@ -5429,7 +5505,7 @@ async function restoreModel() {
 async function applyLoadedSettings() {
   const { controls, state } = await db.getSettings();
   await renderDistillTeachers();
-  applyControls(controls);
+  applyControls(machine.migrateControls(controls));
   // The view list is built with its first render, after this runs, so the
   // choice goes in through the variable it is built from.
   if (SOURCE_VIEWS.some(([value]) => value === controls['sources-view'])) sourceView = controls['sources-view'];
@@ -5437,7 +5513,8 @@ async function applyLoadedSettings() {
   autosaveFrequencySteps = Math.max(1, Number($('autosave-frequency').value) || 1000);
   autosaveMode = $('autosave-mode').value === 'add' ? 'add' : 'overwrite';
   benchmarkAutoEnabled = $('benchmark-enabled').value !== 'off';
-  inferenceDevicePref = inferenceDeviceOf($('inference-device').value);
+  await refreshBackends();
+  inferenceDevicePref = inferenceDeviceFromControls();
   stageStartStep = state.stageStartStep > 0 ? state.stageStartStep : 0;
   // The name travels with the project even where the handle can't — shown
   // provisionally here so it's never blank after an import; the handle

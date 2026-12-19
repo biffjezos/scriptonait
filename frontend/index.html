@@ -617,6 +617,10 @@
                   <option value="remote">Remote</option>
                 </select>
               </div>
+              <div class="col-sm-6 col-md-4">
+                <label class="form-label" for="training-backend">Backend</label>
+                <select id="training-backend" class="form-select" data-dynamic></select>
+              </div>
             </div>
             <div class="row g-2 align-items-center" id="remote-server-settings" hidden>
               <div class="col-auto">
@@ -649,12 +653,15 @@
           <div class="card-body">
             <div class="settings-grid row g-3">
               <div class="col-sm-6 col-md-4">
-                <label class="form-label" for="inference-device">Device</label>
+                <label class="form-label" for="inference-device">Location</label>
                 <select id="inference-device" class="form-select">
-                  <option value="gpu" selected>GPU</option>
-                  <option value="cpu">CPU</option>
-                  <option value="remote">Remote server</option>
+                  <option value="local" selected>Local</option>
+                  <option value="remote">Remote</option>
                 </select>
+              </div>
+              <div class="col-sm-6 col-md-4">
+                <label class="form-label" for="inference-backend">Backend</label>
+                <select id="inference-backend" class="form-select" data-dynamic></select>
               </div>
               <div class="col-sm-6 col-md-4">
                 <label class="form-label" for="opt-temperature">Temperature</label>
