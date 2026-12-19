@@ -303,7 +303,7 @@ impl ModelConfig {
         match self.layer_sharing {
             LayerSharing::RecurrentCore { core_loop_min, core_loop_max, .. } => {
                 let span = core_loop_max.saturating_sub(core_loop_min) + 1;
-                Some(core_loop_min + rng.gen_range(span))
+                Some(core_loop_min + rng.gen_range(span).expect("span is at least 1"))
             }
             LayerSharing::Off | LayerSharing::UniformGroups { .. } => None,
         }

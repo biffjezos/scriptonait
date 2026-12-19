@@ -18,8 +18,6 @@ crate-type = ["rlib"]
 native-trainer = []
 
 [dependencies]
-# Deliberately zero dependencies: the tokenizer, text prep, corpus, model,
-# training loop and generation compile and test with only the Rust
-# standard library, so this crate never needs network or registry access
-# to build or verify. Everything the project does numerically is in here,
-# which is what makes `cargo test` a real gate rather than a formality.
+# The LLM numerics (RNG, RMSNorm, feed-forward activations) are owned by
+# hmmly-ml; this crate adopts them by pinned revision instead of keeping a copy.
+hmmly-ml-llm-ops = { git = "https://github.com/biffjezos/hmmly-ml", rev = "04f789e5b759d9c3b2e3d4e301ca249d8e7b1a59" }

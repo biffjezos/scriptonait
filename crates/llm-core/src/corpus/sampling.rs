@@ -135,7 +135,7 @@ impl Corpus {
         let mut inputs = Vec::with_capacity(batch_size * context_len);
         let mut targets = Vec::with_capacity(batch_size * context_len);
         for _ in 0..batch_size {
-            let start = rng.gen_range(max_start + 1);
+            let start = rng.gen_range(max_start + 1).expect("the range is never empty");
             inputs.extend_from_slice(&self.val_cache[start..start + context_len]);
             targets.extend_from_slice(&self.val_cache[start + 1..start + 1 + context_len]);
         }
@@ -300,7 +300,7 @@ impl Corpus {
         let mut ids: Vec<String> = usable.keys().cloned().collect();
         ids.sort_unstable();
         for i in (1..ids.len()).rev() {
-            let j = rng.gen_range(i + 1);
+            let j = rng.gen_range(i + 1).expect("i + 1 is positive");
             ids.swap(i, j);
         }
         if ids.len() > 1 {
@@ -450,7 +450,7 @@ fn shuffled_slots(seed: u64, slots: u32) -> Vec<u32> {
     let mut order: Vec<u32> = (0..slots).collect();
     let mut rng = Rng::seed_from_u64(seed);
     for i in (1..order.len()).rev() {
-        let j = rng.gen_range(i + 1);
+        let j = rng.gen_range(i + 1).expect("i + 1 is positive");
         order.swap(i, j);
     }
     order

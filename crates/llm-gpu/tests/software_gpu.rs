@@ -69,7 +69,7 @@ fn configs() -> Vec<(&'static str, ModelConfig)> {
 /// `len` random byte-level token ids.
 fn tokens(seed: u64, len: usize) -> Vec<u32> {
     let mut rng = Rng::seed_from_u64(seed);
-    (0..len).map(|_| rng.gen_range(256) as u32).collect()
+    (0..len).map(|_| rng.gen_range(256).expect("256 is positive") as u32).collect()
 }
 
 /// A sequence and its next-token targets, one step ahead.

@@ -81,8 +81,8 @@ async fn run() -> Result<(), String> {
         let mut inputs = Vec::with_capacity(batch_size * t_len);
         let mut targets = Vec::with_capacity(batch_size * t_len);
         for _ in 0..batch_size * t_len {
-            inputs.push(rng.gen_range(vocab) as u32);
-            targets.push(rng.gen_range(vocab) as u32);
+            inputs.push(rng.gen_range(vocab).expect("vocab is positive") as u32);
+            targets.push(rng.gen_range(vocab).expect("vocab is positive") as u32);
         }
         let started = web_time::Instant::now();
         let report = gpu_trainer

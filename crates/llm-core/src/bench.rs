@@ -164,7 +164,9 @@ pub fn run_cpu(clock: Clock) -> Vec<BenchResult> {
     out.push(case("attention_fwd", format!("t{t} h{heads} d{hd} w{window}"), "rows/s", (t * heads) as f64 / 1e3, ms));
 
     let words = ["the", "story", "of", "a", "quiet", "house", "INT.", "night", "and", "rain"];
-    let text: String = (0..60000).map(|_| format!("{} ", words[rng.gen_range(words.len())])).collect();
+    let text: String = (0..60000)
+        .map(|_| format!("{} ", words[rng.gen_range(words.len()).expect("the word list is not empty")]))
+        .collect();
     let tok = Tokenizer::train(&[&text], 1000);
     let ms = median_ms(clock, 3, || {
         std::hint::black_box(tok.encode(&text));
