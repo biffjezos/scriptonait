@@ -9,7 +9,7 @@
 use std::time::Instant;
 
 use hmmly_compute::ComputeError;
-use llm_core::ops::{attention_bwd, attention_fwd, band_width, linear_fwd};
+use llm_core::ops::{attention_bwd, attention_fwd, band_width, linear_fwd, AttentionGrad, AttentionShape, HeadLayout};
 
 use crate::{variants_for, CudaLlmDevice, MAX_HEAD_DIM};
 
@@ -98,7 +98,8 @@ fn bench_linear(device: &CudaLlmDevice, variant: &str, case: GemmCase, runs: usi
     let mut y = device.allocate_f32(case.rows * case.output)?;
     device.linear_forward(&x, &w, &mut y, case.rows, case.input, case.output)?;
     let checked = CHECKED_ROWS.min(case.rows);
-    let want = linear_fwd(&x_host[..checked * case.input], &w_host, checked, case.input, case.output);
+    let want = linear_fwd(&x_host[..checked * case.input], &w_host, checked, case.input, case.output)
+        .map_err(reference_error)?;
     let got = device.download_f32(&y)?;
     let max_error = largest_difference(&got[..checked * case.output], &want);
     let median_ms =
@@ -132,7 +133,8 @@ fn bench_attention(device: &CudaLlmDevice, case: AttentionCase, runs: usize) -> 
     let mut dv = device.allocate_f32(v_host.len())?;
 
     device.attention_forward(&q, &k, &v, &mut out, &mut probs, rows, heads, kv_heads, head_dim, band)?;
-    let (want_out, want_probs) = attention_fwd(&q_host, &k_host, &v_host, rows, heads, kv_heads, head_dim, window);
+    let shape = AttentionShape { t_len: rows, window, layout: HeadLayout { heads, kv_heads, head_dim } };
+    let (want_out, want_probs) = attention_fwd(&q_host, &k_host, &v_host, shape).map_err(reference_error)?;
     let forward_error = largest_difference(&device.download_f32(&out)?, &want_out);
 
     device.zero(&mut dk, k_host.len())?;
@@ -140,8 +142,8 @@ fn bench_attention(device: &CudaLlmDevice, case: AttentionCase, runs: usize) -> 
     device.attention_backward(
         &dout, &q, &k, &v, &probs, &mut dq, &mut dk, &mut dv, rows, heads, kv_heads, head_dim, band,
     )?;
-    let (want_dq, want_dk, want_dv) =
-        attention_bwd(&dout_host, &q_host, &k_host, &v_host, &want_probs, rows, heads, kv_heads, head_dim, window);
+    let AttentionGrad { dq: want_dq, dk: want_dk, dv: want_dv } =
+        attention_bwd(&dout_host, &q_host, &k_host, &v_host, &want_probs, shape).map_err(reference_error)?;
     let backward_error = largest_difference(&device.download_f32(&dq)?, &want_dq)
         .max(largest_difference(&device.download_f32(&dk)?, &want_dk))
         .max(largest_difference(&device.download_f32(&dv)?, &want_dv));
@@ -203,6 +205,11 @@ pub fn bench_device(
         out.extend(bench_attention(&device, case, runs)?);
     }
     Ok(out)
+}
+
+/// A reference op's error as the device error.
+fn reference_error(error: impl std::fmt::Display) -> ComputeError {
+    ComputeError::Unsupported(error.to_string())
 }
 
 #[cfg(test)]

@@ -20,4 +20,4 @@ native-trainer = []
 [dependencies]
 # The LLM numerics (RNG, RMSNorm, feed-forward activations) are owned by
 # hmmly-ml; this crate adopts them by pinned revision instead of keeping a copy.
-hmmly-ml-llm-ops = { git = "https://github.com/biffjezos/hmmly-ml", rev = "04f789e5b759d9c3b2e3d4e301ca249d8e7b1a59" }
+hmmly-ml-llm-ops = { git = "https://github.com/biffjezos/hmmly-ml", rev = "003fe8bc0cf626fce0428b166e76602ed49b5d08" }

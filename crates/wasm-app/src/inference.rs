@@ -111,7 +111,7 @@ impl WasmLLM {
         // maximum" and is ignored entirely for every other model.
         core_loops: u32,
         on_token: &js_sys::Function,
-    ) -> GenerationResult {
+    ) -> Result<GenerationResult, JsError> {
         // Same signal train_step already gives worker.js when there's no
         // batch to train on ("no-data"): with an empty corpus, every id
         // but EOS is masked out by `allowed` (see sampling_config below),
@@ -119,19 +119,22 @@ impl WasmLLM {
         // words" that reads like a working, oddly terse model rather than
         // "there is nothing to generate from yet".
         if self.0.borrow().corpus.total_tokens() == 0 {
-            return GenerationResult {
+            return Ok(GenerationResult {
                 text: String::new(),
                 word_count: 0,
                 tokens_generated: 0,
                 stop_reason: "no-data".to_string(),
-            };
+            });
         }
         let max_tokens_override = (max_tokens > 0).then_some(max_tokens as usize);
         let core_loops = (core_loops > 0).then_some(core_loops as usize);
         if !prefer_gpu {
             let request = self.build_request(&prompt, &extra_context);
             let sampling = self.sampling_config(temperature, top_k, top_p, min_p, repetition_penalty, seed);
-            return self.generate_on_cpu(&request, &sampling, max_tokens_override, core_loops, on_token).await;
+            return self
+                .generate_on_cpu(&request, &sampling, max_tokens_override, core_loops, on_token)
+                .await
+                .map_err(|error| JsError::new(&error));
         }
 
         // Generation owns the GPU for as long as it runs, and it pulls
@@ -145,12 +148,12 @@ impl WasmLLM {
         // returns "busy" once and stops. Nothing here polls or loops
         // waiting for training to let go of the device.
         if self.acquire().is_err() {
-            return GenerationResult {
+            return Ok(GenerationResult {
                 text: String::new(),
                 word_count: 0,
                 tokens_generated: 0,
                 stop_reason: "busy".to_string(),
-            };
+            });
         }
         let result = self
             .generate_inner(
@@ -168,7 +171,7 @@ impl WasmLLM {
             )
             .await;
         self.release();
-        result
+        result.map_err(|error| JsError::new(&error))
     }
 }
 
@@ -213,7 +216,7 @@ impl WasmLLM {
         max_tokens_override: Option<usize>,
         core_loops: Option<usize>,
         on_token: &js_sys::Function,
-    ) -> GenerationResult {
+    ) -> Result<GenerationResult, String> {
         let request = self.build_request(&prompt, &extra_context);
         let sampling = self.sampling_config(temperature, top_k, top_p, min_p, repetition_penalty, seed);
 
@@ -230,7 +233,7 @@ impl WasmLLM {
         };
         if gpu_is_current {
             match self.generate_on_gpu(&request, &sampling, max_tokens_override, core_loops, on_token).await {
-                Ok(result) => return result,
+                Ok(result) => return Ok(result),
                 Err(_) => {
                     // A device that was lost or a kernel that failed:
                     // drop it and finish on the CPU rather than handing
@@ -277,7 +280,7 @@ impl WasmLLM {
         max_tokens_override: Option<usize>,
         core_loops: Option<usize>,
         on_token: &js_sys::Function,
-    ) -> GenerationResult {
+    ) -> Result<GenerationResult, String> {
         let (weights, config, tokenizer) = {
             let inner = self.0.borrow();
             (inner.weights.clone(), inner.config, inner.corpus.tokenizer().clone())
@@ -290,9 +293,9 @@ impl WasmLLM {
             sampling.clone(),
             max_tokens_override,
             core_loops,
-        );
+        )?;
         loop {
-            let (piece, reason) = session.step();
+            let (piece, reason) = session.step()?;
             let keep_going = report(on_token, &piece, session.words());
             if reason.is_some() {
                 break;
@@ -303,7 +306,7 @@ impl WasmLLM {
             }
             yield_to_event_loop().await;
         }
-        GenerationResult::from_response(session.finish())
+        Ok(GenerationResult::from_response(session.finish()))
     }
 
     /// The same generation, decoded on the GPU.
@@ -340,7 +343,7 @@ impl WasmLLM {
         };
 
         let layout = config.layer_layout(core_loops);
-        let (mut logits, cache) = llm_core::model::prefill(&weights, &config, &prompt_tokens, &layout);
+        let (mut logits, cache) = llm_core::model::prefill(&weights, &config, &prompt_tokens, &layout)?;
         // The model comes out of `Inner` for the rest of this call, the
         // same pattern `train_step_inner` uses for the trainer: holding a
         // `RefCell` borrow across `decode_step`'s `.await` below would
@@ -392,7 +395,7 @@ impl WasmLLM {
                 let keep = (config.context_len / 2).max(1);
                 let tail_start = recent.len().saturating_sub(keep);
                 let tail = recent[tail_start..].to_vec();
-                let (_, rebuilt_cache) = llm_core::model::prefill(&weights, &config, &tail, &layout);
+                let (_, rebuilt_cache) = llm_core::model::prefill(&weights, &config, &tail, &layout)?;
                 model.seed_from_cpu_cache(&ctx, &rebuilt_cache);
             }
 

@@ -598,10 +598,10 @@ impl GpuModel {
         next_token: u32,
     ) -> Result<f64, String> {
         let layout = self.config.layer_layout(None);
-        let (_, mut cpu_cache) = llm_core::model::prefill(weights, &self.config, prompt_tokens, &layout);
+        let (_, mut cpu_cache) = llm_core::model::prefill(weights, &self.config, prompt_tokens, &layout)?;
         self.seed_from_cpu_cache(ctx, &cpu_cache);
         let gpu_logits = self.decode_step(ctx, next_token).await?;
-        let cpu_logits = llm_core::model::decode_step(weights, &self.config, &mut cpu_cache, next_token);
+        let cpu_logits = llm_core::model::decode_step(weights, &self.config, &mut cpu_cache, next_token)?;
         Ok(gpu_logits.iter().zip(&cpu_logits).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max) as f64)
     }
 }

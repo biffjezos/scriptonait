@@ -318,7 +318,7 @@ mod tests {
         let weights = ModelWeights::init(&config, 0x5EED);
         let tokens: Vec<u32> = (0..32).map(|i| (i * 7 % config.vocab_size()) as u32).collect();
         let layout = config.layer_layout(None);
-        let (expected, _) = llm_core::model::forward(&weights, &config, &tokens, &layout);
+        let (expected, _) = llm_core::model::forward(&weights, &config, &tokens, &layout).unwrap();
 
         let device = CudaLlmDevice::new(0).expect("CUDA device and NVRTC must initialize");
         let model = CudaLlmModel::new(&device, config, &weights).unwrap();

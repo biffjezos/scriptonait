@@ -164,7 +164,7 @@ impl GpuTrainer {
             crate::buffers::read_f32(&ctx.device, &ctx.queue, &self.scratch.logits, self.t_len * vocab).await?;
 
         let weights = self.download_weights(ctx).await?;
-        let (cpu_logits, _) = llm_core::model::forward(&weights, &self.config, tokens, &layout);
+        let (cpu_logits, _) = llm_core::model::forward(&weights, &self.config, tokens, &layout)?;
         Ok(cpu_logits.iter().zip(&gpu_logits).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max))
     }
 
@@ -209,7 +209,8 @@ impl GpuTrainer {
         let gpu_rows = crate::buffers::read_f32(&ctx.device, &ctx.queue, &self.scratch.loss_rows, t).await?;
 
         let (cpu_loss, cpu_grad) =
-            llm_core::ops::distill_loss(&student_logits, &teacher_logits, targets, t, vocab, alpha, temperature);
+            llm_core::ops::distill_loss(&student_logits, &teacher_logits, targets, t, vocab, alpha, temperature)
+                .map_err(|error| error.to_string())?;
         let gpu_loss = gpu_rows.iter().sum::<f32>() / t as f32;
         let grad_diff = cpu_grad.iter().zip(&gpu_grad).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
         Ok((grad_diff, (cpu_loss - gpu_loss).abs()))

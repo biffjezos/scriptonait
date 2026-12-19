@@ -24,7 +24,7 @@ use layer::LayerCache;
 #[cfg(test)]
 use crate::config::LayerSharing;
 use crate::config::{LayerLayout, ModelConfig};
-use crate::ops;
+use crate::ops::{self, HeadLayout, OrText};
 use crate::rng::Rng;
 
 const RMS_EPS: f32 = 1e-6;
@@ -229,7 +229,7 @@ pub fn forward(
     config: &ModelConfig,
     tokens: &[u32],
     layout: &LayerLayout,
-) -> (Vec<f32>, Cache) {
+) -> Result<(Vec<f32>, Cache), String> {
     let t_len = tokens.len();
     let h = config.hidden_dim;
     let vocab = config.vocab_size();
@@ -242,15 +242,16 @@ pub fn forward(
     let mut layer_caches = Vec::with_capacity(layout.depth());
     for depth in 0..layout.depth() {
         let layer = &weights.layers[layout.group(depth)];
-        layer_caches.push(layer.forward(&mut hidden, tokens, config, t_len));
+        layer_caches.push(layer.forward(&mut hidden, tokens, config, t_len)?);
     }
 
     let h_final = hidden.clone();
-    let (final_normed, final_inv_rms) = ops::rmsnorm_fwd(&hidden, &weights.final_norm_gain, t_len, h, RMS_EPS);
+    let (final_normed, final_inv_rms) =
+        ops::rmsnorm_fwd(&hidden, &weights.final_norm_gain, t_len, h, RMS_EPS).or_text()?;
     // Weight-tied output head: logits = final_normed @ embed^T.
-    let logits = ops::linear_fwd(&final_normed, &weights.embed, t_len, h, vocab);
+    let logits = ops::linear_fwd(&final_normed, &weights.embed, t_len, h, vocab).or_text()?;
 
-    (
+    Ok((
         logits,
         Cache {
             layout: layout.clone(),
@@ -260,7 +261,7 @@ pub fn forward(
             final_normed,
             final_inv_rms,
         },
-    )
+    ))
 }
 
 /// Key/value cache for one layer: every key and value still inside the
@@ -360,9 +361,9 @@ pub fn prefill(
     config: &ModelConfig,
     tokens: &[u32],
     layout: &LayerLayout,
-) -> (Vec<f32>, GenCache) {
+) -> Result<(Vec<f32>, GenCache), String> {
     let vocab = config.vocab_size();
-    let (logits, cache) = forward(weights, config, tokens, layout);
+    let (logits, cache) = forward(weights, config, tokens, layout)?;
     let last = logits[(tokens.len() - 1) * vocab..tokens.len() * vocab].to_vec();
     // `forward` already computed and cached every key and value; moving
     // them into the decoding cache is what makes prefill cost one
@@ -370,7 +371,7 @@ pub fn prefill(
     let layers = cache.layers.iter().map(|lc| LayerKv { k: lc.k.clone(), v: lc.v.clone() }).collect();
     let mut gen = GenCache { layout: layout.clone(), layers, pos: tokens.len(), tokens: tokens.to_vec() };
     gen.trim_to_window(config.effective_window(), config.kv_dim());
-    (last, gen)
+    Ok((last, gen))
 }
 
 /// Advance the cache by one token and return that token's logits.
@@ -378,7 +379,12 @@ pub fn prefill(
 /// This is the whole decode step: one row through every layer, attending
 /// against the cached keys and values. No activation cache is built —
 /// nothing backpropagates through generation.
-pub fn decode_step(weights: &ModelWeights, config: &ModelConfig, cache: &mut GenCache, token: u32) -> Vec<f32> {
+pub fn decode_step(
+    weights: &ModelWeights,
+    config: &ModelConfig,
+    cache: &mut GenCache,
+    token: u32,
+) -> Result<Vec<f32>, String> {
     let h = config.hidden_dim;
     let kv_dim = config.kv_dim();
     let heads = config.num_heads;
@@ -398,16 +404,16 @@ pub fn decode_step(weights: &ModelWeights, config: &ModelConfig, cache: &mut Gen
             }
         }
 
-        let (normed1, _) = ops::rmsnorm_fwd(&hidden, &layer.attn_norm_gain, 1, h, RMS_EPS);
-        let mut q = ops::linear_fwd(&normed1, &layer.wq, 1, h, h);
-        let mut k = ops::linear_fwd(&normed1, &layer.wk, 1, h, kv_dim);
-        let v = ops::linear_fwd(&normed1, &layer.wv, 1, h, kv_dim);
+        let (normed1, _) = ops::rmsnorm_fwd(&hidden, &layer.attn_norm_gain, 1, h, RMS_EPS).or_text()?;
+        let mut q = ops::linear_fwd(&normed1, &layer.wq, 1, h, h).or_text()?;
+        let mut k = ops::linear_fwd(&normed1, &layer.wk, 1, h, kv_dim).or_text()?;
+        let v = ops::linear_fwd(&normed1, &layer.wv, 1, h, kv_dim).or_text()?;
         // RoPE at this token's absolute position, once, before caching:
         // a cached key keeps the rotation of the position it was written
         // at, which is exactly what the whole-sequence forward pass would
         // have given it.
-        ops::rope_apply_at(&mut q, 1, heads, head_dim, config.rope_theta, pos, false);
-        ops::rope_apply_at(&mut k, 1, kv_heads, head_dim, config.rope_theta, pos, false);
+        ops::rope_apply_at(&mut q, 1, heads, head_dim, config.rope_theta, pos, false).or_text()?;
+        ops::rope_apply_at(&mut k, 1, kv_heads, head_dim, config.rope_theta, pos, false).or_text()?;
 
         let lk = &mut cache.layers[layer_idx];
         lk.k.extend_from_slice(&k);
@@ -424,36 +430,42 @@ pub fn decode_step(weights: &ModelWeights, config: &ModelConfig, cache: &mut Gen
             lk.v.drain(..drop * kv_dim);
             cached_len = window;
         }
-        let concat = ops::attention_step(&q, &lk.k, &lk.v, cached_len, heads, kv_heads, head_dim);
-        let attn_out = ops::linear_fwd(&concat, &layer.wo, 1, h, h);
+        let layout = HeadLayout { heads, kv_heads, head_dim };
+        let concat = ops::attention_step(&q, &lk.k, &lk.v, cached_len, layout).or_text()?;
+        let attn_out = ops::linear_fwd(&concat, &layer.wo, 1, h, h).or_text()?;
         for i in 0..h {
             hidden[i] += attn_out[i];
         }
 
-        let (normed2, _) = ops::rmsnorm_fwd(&hidden, &layer.mlp_norm_gain, 1, h, RMS_EPS);
-        let (gate, up) = ffn_projections(layer, &normed2, config, 1);
-        let act = config.activation.forward(&gate, &up).expect("projections match the activation");
-        let mlp_out = ops::linear_fwd(&act, &layer.w_down, 1, config.ffn_dim(), h);
+        let (normed2, _) = ops::rmsnorm_fwd(&hidden, &layer.mlp_norm_gain, 1, h, RMS_EPS).or_text()?;
+        let (gate, up) = ffn_projections(layer, &normed2, config, 1)?;
+        let act = config.activation.forward(&gate, &up).or_text()?;
+        let mlp_out = ops::linear_fwd(&act, &layer.w_down, 1, config.ffn_dim(), h).or_text()?;
         for i in 0..h {
             hidden[i] += mlp_out[i];
         }
     }
 
-    let (final_normed, _) = ops::rmsnorm_fwd(&hidden, &weights.final_norm_gain, 1, h, RMS_EPS);
-    let logits = ops::linear_fwd(&final_normed, &weights.embed, 1, h, config.vocab_size());
+    let (final_normed, _) = ops::rmsnorm_fwd(&hidden, &weights.final_norm_gain, 1, h, RMS_EPS).or_text()?;
+    let logits = ops::linear_fwd(&final_normed, &weights.embed, 1, h, config.vocab_size()).or_text()?;
 
     cache.pos += 1;
     cache.tokens.push(token);
-    logits
+    Ok(logits)
 }
 
 /// Backward pass given the upstream gradient wrt the logits (from
 /// `ops::cross_entropy`, already mean-reduced over `T`), allocating a
 /// fresh gradient buffer. Prefer `backward_into` in a training loop.
-pub fn backward(weights: &ModelWeights, config: &ModelConfig, cache: &Cache, d_logits: &[f32]) -> Gradients {
+pub fn backward(
+    weights: &ModelWeights,
+    config: &ModelConfig,
+    cache: &Cache,
+    d_logits: &[f32],
+) -> Result<Gradients, String> {
     let mut grads = Gradients::zeros(config);
-    backward_into(weights, config, cache, d_logits, &mut grads);
-    grads
+    backward_into(weights, config, cache, d_logits, &mut grads)?;
+    Ok(grads)
 }
 
 /// Backward pass that *accumulates* into an existing gradient buffer
@@ -472,20 +484,21 @@ pub fn backward_into(
     cache: &Cache,
     d_logits: &[f32],
     grads: &mut Gradients,
-) {
+) -> Result<(), String> {
     let t_len = cache.tokens.len();
     let h = config.hidden_dim;
     let vocab = config.vocab_size();
 
     // Output head (tied with embed): logits = final_normed @ embed^T.
     let (d_final_normed, d_embed_from_head) =
-        ops::linear_bwd(d_logits, &cache.final_normed, &weights.embed, t_len, h, vocab);
+        ops::linear_bwd(d_logits, &cache.final_normed, &weights.embed, t_len, h, vocab).or_text()?;
     for (grad, from_head) in grads.embed.iter_mut().zip(&d_embed_from_head) {
         *grad += from_head;
     }
 
     let (mut d_hidden, d_final_gain) =
-        ops::rmsnorm_bwd(&d_final_normed, &cache.h_final, &weights.final_norm_gain, &cache.final_inv_rms, t_len, h);
+        ops::rmsnorm_bwd(&d_final_normed, &cache.h_final, &weights.final_norm_gain, &cache.final_inv_rms, t_len, h)
+            .or_text()?;
     for (grad, from_norm) in grads.final_norm_gain.iter_mut().zip(&d_final_gain) {
         *grad += from_norm;
     }
@@ -507,11 +520,12 @@ pub fn backward_into(
         let layer = &weights.layers[group];
         let lc = &cache.layers[depth];
         let lg = &mut grads.layers[group];
-        d_hidden = layer.backward(lc, &cache.tokens, config, t_len, d_hidden, lg);
+        d_hidden = layer.backward(lc, &cache.tokens, config, t_len, d_hidden, lg)?;
     }
 
     // Input embedding gather (the other half of the tied embed/head gradient).
     scatter_add_rows(&mut grads.embed, &cache.tokens, &d_hidden, h);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -562,8 +576,8 @@ mod tests {
 
     fn total_loss(weights: &ModelWeights, config: &ModelConfig, tokens: &[u32], targets: &[u32]) -> f32 {
         let layout = config.layer_layout(None);
-        let (logits, _) = forward(weights, config, tokens, &layout);
-        ops::cross_entropy(&logits, targets, tokens.len(), config.vocab_size()).0
+        let (logits, _) = forward(weights, config, tokens, &layout).unwrap();
+        ops::cross_entropy(&logits, targets, tokens.len(), config.vocab_size()).unwrap().0
     }
 
     #[test]
@@ -579,7 +593,7 @@ mod tests {
         let w = ModelWeights::init(&config, 1);
         let tokens = vec![1u32, 2, 3, 4];
         let layout = config.layer_layout(None);
-        let (logits, _) = forward(&w, &config, &tokens, &layout);
+        let (logits, _) = forward(&w, &config, &tokens, &layout).unwrap();
         assert_eq!(logits.len(), tokens.len() * config.vocab_size());
     }
 
@@ -591,9 +605,9 @@ mod tests {
         let targets = vec![12u32, 200, 3, 65, 9];
 
         let layout = config.layer_layout(None);
-        let (logits, cache) = forward(&weights, &config, &tokens, &layout);
-        let (_, d_logits) = ops::cross_entropy(&logits, &targets, tokens.len(), config.vocab_size());
-        let grads = backward(&weights, &config, &cache, &d_logits);
+        let (logits, cache) = forward(&weights, &config, &tokens, &layout).unwrap();
+        let (_, d_logits) = ops::cross_entropy(&logits, &targets, tokens.len(), config.vocab_size()).unwrap();
+        let grads = backward(&weights, &config, &cache, &d_logits).unwrap();
 
         // Spot-check a handful of parameters across different tensors
         // (embedding, a PLE table, attention/MLP weights, norm gains) with
@@ -663,9 +677,9 @@ mod tests {
             let tokens = vec![5u32, 12, 200, 3, 65];
             let targets = vec![12u32, 200, 3, 65, 9];
             let layout = config.layer_layout(None);
-            let (logits, cache) = forward(&weights, &config, &tokens, &layout);
-            let (_, d_logits) = ops::cross_entropy(&logits, &targets, tokens.len(), config.vocab_size());
-            let grads = backward(&weights, &config, &cache, &d_logits);
+            let (logits, cache) = forward(&weights, &config, &tokens, &layout).unwrap();
+            let (_, d_logits) = ops::cross_entropy(&logits, &targets, tokens.len(), config.vocab_size()).unwrap();
+            let grads = backward(&weights, &config, &cache, &d_logits).unwrap();
 
             let eps = 1e-3;
             for (name, idx) in [("w_gate", 1usize), ("w_gate", 20), ("w_up", 4), ("w_down", 7)] {
@@ -728,9 +742,9 @@ mod tests {
         let targets = vec![12u32, 200, 3, 65, 9];
 
         let layout = config.layer_layout(None);
-        let (logits, cache) = forward(&weights, &config, &tokens, &layout);
-        let (_, d_logits) = ops::cross_entropy(&logits, &targets, tokens.len(), config.vocab_size());
-        let grads = backward(&weights, &config, &cache, &d_logits);
+        let (logits, cache) = forward(&weights, &config, &tokens, &layout).unwrap();
+        let (_, d_logits) = ops::cross_entropy(&logits, &targets, tokens.len(), config.vocab_size()).unwrap();
+        let grads = backward(&weights, &config, &cache, &d_logits).unwrap();
 
         let eps = 1e-3;
         for idx in [0usize, 3, 9] {
@@ -781,9 +795,9 @@ mod tests {
 
         let layout = config.layer_layout(None);
         assert_eq!(layout.depth(), 5);
-        let (logits, cache) = forward(&weights, &config, &tokens, &layout);
-        let (_, d_logits) = ops::cross_entropy(&logits, &targets, tokens.len(), config.vocab_size());
-        let grads = backward(&weights, &config, &cache, &d_logits);
+        let (logits, cache) = forward(&weights, &config, &tokens, &layout).unwrap();
+        let (_, d_logits) = ops::cross_entropy(&logits, &targets, tokens.len(), config.vocab_size()).unwrap();
+        let grads = backward(&weights, &config, &cache, &d_logits).unwrap();
 
         let core_group = 1; // group 0 = prelude, group 1 = core, group 2 = coda
         let eps = 1e-3;
@@ -817,8 +831,8 @@ mod tests {
         for loops in [1usize, 2, 3] {
             let layout = config.layer_layout(Some(loops));
             assert_eq!(layout.depth(), 1 + loops + 1);
-            let (_, mut cache) = prefill(&weights, &config, &prompt, &layout);
-            let logits = decode_step(&weights, &config, &mut cache, 7);
+            let (_, mut cache) = prefill(&weights, &config, &prompt, &layout).unwrap();
+            let logits = decode_step(&weights, &config, &mut cache, 7).unwrap();
             assert_eq!(logits.len(), config.vocab_size());
         }
     }
@@ -867,9 +881,9 @@ mod tests {
         let layout = config.layer_layout(None);
         let loss_before = total_loss(&weights, &config, &tokens, &targets);
         for _ in 0..20 {
-            let (logits, cache) = forward(&weights, &config, &tokens, &layout);
-            let (_, d_logits) = ops::cross_entropy(&logits, &targets, tokens.len(), config.vocab_size());
-            let grads = backward(&weights, &config, &cache, &d_logits);
+            let (logits, cache) = forward(&weights, &config, &tokens, &layout).unwrap();
+            let (_, d_logits) = ops::cross_entropy(&logits, &targets, tokens.len(), config.vocab_size()).unwrap();
+            let grads = backward(&weights, &config, &cache, &d_logits).unwrap();
             adam.step(&mut weights, &grads, 0.05, 0.0);
         }
         let loss_after = total_loss(&weights, &config, &tokens, &targets);

@@ -56,12 +56,12 @@ pub fn run(model: GenerationModel, request: GenerateRequest, job: &Job) -> Resul
         sampling,
         max_tokens,
         core_loops,
-    );
+    )?;
     // The job's two numbers are the words and the tokens so far.
     let mut tokens = 0;
     job.report("generating", 0, 0);
     loop {
-        let (piece, reason) = session.step();
+        let (piece, reason) = session.step()?;
         tokens += 1;
         job.append_text(&piece);
         job.report("generating", session.words(), tokens);

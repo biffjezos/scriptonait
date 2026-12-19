@@ -695,11 +695,11 @@ mod tests {
         let layout = config.layer_layout(core_loops);
         for batch_index in 0..batch_size {
             let start = batch_index * rows;
-            let (logits, cache) = model::forward(weights, config, &inputs[start..start + rows], &layout);
+            let (logits, cache) = model::forward(weights, config, &inputs[start..start + rows], &layout).unwrap();
             let (loss, d_logits) =
-                ops::cross_entropy(&logits, &targets[start..start + rows], rows, config.vocab_size());
+                ops::cross_entropy(&logits, &targets[start..start + rows], rows, config.vocab_size()).unwrap();
             total_loss += loss;
-            model::backward_into(weights, config, &cache, &d_logits, &mut gradients);
+            model::backward_into(weights, config, &cache, &d_logits, &mut gradients).unwrap();
         }
         gradients.scale_(1.0 / batch_size as f32);
         let grad_norm = model::clip_global_norm(&mut gradients, grad_clip);

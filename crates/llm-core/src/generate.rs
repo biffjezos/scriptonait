@@ -134,7 +134,7 @@ impl<'a> Generator<'a> {
         prompt_tokens: &[u32],
         seed: u64,
         core_loops: Option<usize>,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let mut tokens: Vec<u32> = prompt_tokens.to_vec();
         // An empty prompt would leave nothing to condition on. BOS is
         // what every training document starts with, so it's a real,
@@ -147,8 +147,8 @@ impl<'a> Generator<'a> {
             tokens = tokens[tokens.len() - config.context_len..].to_vec();
         }
         let layout = config.layer_layout(core_loops);
-        let (next_logits, cache) = model::prefill(weights, config, &tokens, &layout);
-        Self { weights, config, cache, next_logits, rng: Rng::seed_from_u64(seed), generated: Vec::new() }
+        let (next_logits, cache) = model::prefill(weights, config, &tokens, &layout)?;
+        Ok(Self { weights, config, cache, next_logits, rng: Rng::seed_from_u64(seed), generated: Vec::new() })
     }
 
     pub fn generated(&self) -> &[u32] {
@@ -163,23 +163,24 @@ impl<'a> Generator<'a> {
     /// Sample one token, feed it back in, and return it. Returns `None`
     /// once the model emits EOS — the caller decides whether that ends
     /// the generation.
-    pub fn step(&mut self, sampling: &SamplingConfig) -> Option<u32> {
+    pub fn step(&mut self, sampling: &SamplingConfig) -> Result<Option<u32>, String> {
         let recent = self.recent_tokens(sampling.repetition_window);
         let next = sample_with(&self.next_logits, sampling, &recent, &mut self.rng);
         if next == tokenizer::EOS {
-            return None;
+            return Ok(None);
         }
-        self.advance(next);
-        Some(next)
+        self.advance(next)?;
+        Ok(Some(next))
     }
 
     /// Force a specific token into the generation (used to seed a
     /// continuation, or by callers doing their own sampling — the WebGPU
     /// path, for one).
-    pub fn advance(&mut self, token: u32) {
-        self.maybe_reset_cache();
-        self.next_logits = model::decode_step(self.weights, self.config, &mut self.cache, token);
+    pub fn advance(&mut self, token: u32) -> Result<(), String> {
+        self.maybe_reset_cache()?;
+        self.next_logits = model::decode_step(self.weights, self.config, &mut self.cache, token)?;
         self.generated.push(token);
+        Ok(())
     }
 
     /// The last `n` tokens of context (prompt included) — what the
@@ -193,9 +194,9 @@ impl<'a> Generator<'a> {
     /// When the cache reaches `context_len`, rebuild it from the most
     /// recent half of the text. See this module's header for why the
     /// window can't just slide.
-    fn maybe_reset_cache(&mut self) {
+    fn maybe_reset_cache(&mut self) -> Result<(), String> {
         if self.cache.position() < self.config.context_len {
-            return;
+            return Ok(());
         }
         let keep = (self.config.context_len / 2).max(1);
         let all = self.cache.tokens();
@@ -204,9 +205,10 @@ impl<'a> Generator<'a> {
         // so a rebuild mid-generation doesn't change how deep the model
         // is thinking partway through.
         let layout = self.cache.layout().clone();
-        let (logits, cache) = model::prefill(self.weights, self.config, &tail, &layout);
+        let (logits, cache) = model::prefill(self.weights, self.config, &tail, &layout)?;
         self.next_logits = logits;
         self.cache = cache;
+        Ok(())
     }
 }
 
@@ -229,8 +231,8 @@ pub fn generate_stream(
     sampling: &SamplingConfig,
     core_loops: Option<usize>,
     on_token: &mut dyn FnMut(&str, usize) -> bool,
-) -> (String, StopReason) {
-    let mut generator = Generator::new(weights, config, prompt_tokens, sampling.seed, core_loops);
+) -> Result<(String, StopReason), String> {
+    let mut generator = Generator::new(weights, config, prompt_tokens, sampling.seed, core_loops)?;
     let mut out = Vec::with_capacity(max_new_tokens);
     // A BPE token is a byte string, and a character can span several of
     // them, so tokens are decoded through a byte buffer that only
@@ -239,7 +241,7 @@ pub fn generate_stream(
     let mut pending: Vec<u8> = Vec::new();
     let mut reason = StopReason::Budget;
     for i in 0..max_new_tokens {
-        let Some(token) = generator.step(sampling) else {
+        let Some(token) = generator.step(sampling)? else {
             reason = StopReason::EndOfText;
             break;
         };
@@ -259,7 +261,7 @@ pub fn generate_stream(
         pending.clear();
         on_token(&tail, out.len());
     }
-    (tokenizer.decode(&out), reason)
+    Ok((tokenizer.decode(&out), reason))
 }
 
 /// Drain `buf` up to the last complete character, returning that text and
@@ -311,7 +313,7 @@ pub fn generate(
     max_new_tokens: usize,
     temperature: f32,
     seed: u64,
-) -> String {
+) -> Result<String, String> {
     let sampling = SamplingConfig {
         temperature,
         // Greedy decoding has to stay exactly greedy — the truncation
@@ -325,8 +327,8 @@ pub fn generate(
     };
     let prompt_tokens = tokenizer.encode(prompt);
     let (continuation, _) =
-        generate_stream(weights, config, tokenizer, &prompt_tokens, max_new_tokens, &sampling, None, &mut |_, _| true);
-    format!("{prompt}{continuation}")
+        generate_stream(weights, config, tokenizer, &prompt_tokens, max_new_tokens, &sampling, None, &mut |_, _| true)?;
+    Ok(format!("{prompt}{continuation}"))
 }
 
 /// Samples a token id from one row of logits under `sampling`.
@@ -357,7 +359,8 @@ pub fn sample_with(logits: &[f32], sampling: &SamplingConfig, recent: &[u32], rn
     }
 
     if sampling.temperature <= 0.0 {
-        return ops::argmax(&work) as u32;
+        // An empty row has nothing to pick: end the text.
+        return ops::argmax(&work).map_or(tokenizer::EOS, |index| index as u32);
     }
     for l in work.iter_mut() {
         *l /= sampling.temperature;
@@ -468,8 +471,8 @@ mod tests {
         let config = tiny_config();
         let weights = ModelWeights::init(&config, 1);
         let t = Tokenizer::byte_level();
-        let a = generate(&weights, &config, &t, "hi", 10, 0.8, 123);
-        let b = generate(&weights, &config, &t, "hi", 10, 0.8, 123);
+        let a = generate(&weights, &config, &t, "hi", 10, 0.8, 123).unwrap();
+        let b = generate(&weights, &config, &t, "hi", 10, 0.8, 123).unwrap();
         assert_eq!(a, b);
     }
 
@@ -478,7 +481,7 @@ mod tests {
         let config = tiny_config();
         let weights = ModelWeights::init(&config, 1);
         let prompt = "abc";
-        assert_eq!(generate(&weights, &config, &Tokenizer::byte_level(), prompt, 0, 1.0, 7), prompt);
+        assert_eq!(generate(&weights, &config, &Tokenizer::byte_level(), prompt, 0, 1.0, 7).unwrap(), prompt);
     }
 
     #[test]
@@ -487,7 +490,7 @@ mod tests {
         let weights = ModelWeights::init(&config, 1);
         let t = Tokenizer::byte_level();
         for budget in [1, 5, 20] {
-            let out = generate(&weights, &config, &t, "abc", budget, 1.0, 7);
+            let out = generate(&weights, &config, &t, "abc", budget, 1.0, 7).unwrap();
             assert!(out.starts_with("abc"), "budget={budget} out={out:?}");
         }
     }
@@ -497,8 +500,8 @@ mod tests {
         let config = tiny_config();
         let weights = ModelWeights::init(&config, 2);
         let t = Tokenizer::byte_level();
-        let a = generate(&weights, &config, &t, "hello", 8, 0.0, 1);
-        let b = generate(&weights, &config, &t, "hello", 8, 0.0, 999);
+        let a = generate(&weights, &config, &t, "hello", 8, 0.0, 1).unwrap();
+        let b = generate(&weights, &config, &t, "hello", 8, 0.0, 999).unwrap();
         assert_eq!(a, b);
     }
 
@@ -506,7 +509,7 @@ mod tests {
     fn empty_prompt_still_generates() {
         let config = tiny_config();
         let weights = ModelWeights::init(&config, 3);
-        let out = generate(&weights, &config, &Tokenizer::byte_level(), "", 4, 0.0, 5);
+        let out = generate(&weights, &config, &Tokenizer::byte_level(), "", 4, 0.0, 5).unwrap();
         assert!(!out.is_empty(), "empty prompt should still produce output");
     }
 
@@ -533,18 +536,18 @@ mod tests {
         let prompt: Vec<u32> = "the shadows on the wall".bytes().map(u32::from).collect();
         let continuation: Vec<u32> = " are all they know".bytes().map(u32::from).collect();
 
-        let mut generator = Generator::new(&weights, &config, &prompt, 0, None);
+        let mut generator = Generator::new(&weights, &config, &prompt, 0, None).unwrap();
         let vocab = config.vocab_size();
         let layout = config.layer_layout(None);
         let mut all = prompt.clone();
         for &token in &continuation {
             // What the cache says the logits are after `all`...
             let cached = generator.next_logits().to_vec();
-            let (full, _) = model::forward(&weights, &config, &all, &layout);
+            let (full, _) = model::forward(&weights, &config, &all, &layout).unwrap();
             let expected = &full[(all.len() - 1) * vocab..all.len() * vocab];
             let worst = cached.iter().zip(expected).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
             assert!(worst < 2e-3, "cached logits drifted by {worst} at length {}", all.len());
-            generator.advance(token);
+            generator.advance(token).unwrap();
             all.push(token);
         }
     }
@@ -565,7 +568,7 @@ mod tests {
         let t = Tokenizer::byte_level();
         // 40 new tokens against an 8-token context forces several
         // rebuilds.
-        let out = generate(&weights, &config, &t, "abc", 40, 0.9, 11);
+        let out = generate(&weights, &config, &t, "abc", 40, 0.9, 11).unwrap();
         assert!(out.starts_with("abc"));
         assert!(out.len() > 3, "generation stalled after the context filled");
     }
@@ -625,7 +628,8 @@ mod tests {
                 streamed.push_str(piece);
                 true
             },
-        );
+        )
+        .unwrap();
         assert_eq!(streamed, text, "streamed pieces must reassemble into the whole output");
         assert!(matches!(reason, StopReason::Budget | StopReason::EndOfText));
     }
@@ -648,7 +652,8 @@ mod tests {
                 count = n;
                 n < 5
             },
-        );
+        )
+        .unwrap();
         assert_eq!(reason, StopReason::Caller);
         assert_eq!(count, 5);
     }

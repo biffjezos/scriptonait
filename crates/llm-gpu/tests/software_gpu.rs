@@ -83,8 +83,8 @@ fn sequence(seed: u64, t_len: usize) -> (Vec<u32>, Vec<u32>) {
 
 fn cpu_loss(weights: &ModelWeights, config: &ModelConfig, inputs: &[u32], targets: &[u32]) -> f32 {
     let layout = config.layer_layout(None);
-    let (logits, _) = forward(weights, config, inputs, &layout);
-    cross_entropy(&logits, targets, inputs.len(), config.vocab_size()).0
+    let (logits, _) = forward(weights, config, inputs, &layout).unwrap();
+    cross_entropy(&logits, targets, inputs.len(), config.vocab_size()).unwrap().0
 }
 
 #[test]

@@ -1381,7 +1381,7 @@ mod tests {
 
         let x_data = vec![0.3, -0.7, 1.2, 0.4, -0.2, 0.8, 0.5, -1.1];
         let gain_data = vec![1.0, 0.8, 1.1, 0.9];
-        let (cpu_norm, cpu_inv) = llm_core::ops::rmsnorm_fwd(&x_data, &gain_data, 2, 4, 1e-6);
+        let (cpu_norm, cpu_inv) = llm_core::ops::rmsnorm_fwd(&x_data, &gain_data, 2, 4, 1e-6).unwrap();
         let x = device.upload_f32(&x_data).unwrap();
         let gain = device.upload_f32(&gain_data).unwrap();
         let mut norm = device.allocate_f32(8).unwrap();
@@ -1392,7 +1392,7 @@ mod tests {
 
         let upstream_norm_data = vec![0.4, -0.2, 0.1, 0.7, -0.3, 0.8, 0.2, -0.5];
         let (cpu_dnorm, cpu_dgain) =
-            llm_core::ops::rmsnorm_bwd(&upstream_norm_data, &x_data, &gain_data, &cpu_inv, 2, 4);
+            llm_core::ops::rmsnorm_bwd(&upstream_norm_data, &x_data, &gain_data, &cpu_inv, 2, 4).unwrap();
         let upstream_norm = device.upload_f32(&upstream_norm_data).unwrap();
         let mut dnorm = device.allocate_f32(8).unwrap();
         let mut dgain = device.allocate_f32(4).unwrap();
@@ -1403,7 +1403,7 @@ mod tests {
 
         let rope_data = vec![0.2, 0.3, -0.4, 0.7, 0.8, -0.1, 0.5, 0.6];
         let mut cpu_rope = rope_data.clone();
-        llm_core::ops::rope_apply(&mut cpu_rope, 2, 1, 4, 10_000.0, false);
+        llm_core::ops::rope_apply(&mut cpu_rope, 2, 1, 4, 10_000.0, false).unwrap();
         let mut gpu_rope = device.upload_f32(&rope_data).unwrap();
         device.rope(&mut gpu_rope, 2, 1, 4, 0, 10_000.0, false).unwrap();
         close(&device.download_f32(&gpu_rope).unwrap(), &cpu_rope, 2e-5, "RoPE");
@@ -1447,8 +1447,14 @@ mod tests {
         let q_data = vec![0.2, 0.4, -0.1, 0.3, 0.6, -0.2, 0.5, 0.7, -0.4, 0.8, 0.9, -0.3];
         let k_data = vec![0.1, -0.2, 0.5, 0.3, -0.7, 0.4];
         let v_data = vec![0.8, 0.2, -0.1, 0.6, 0.3, -0.5];
-        let (cpu_attn, cpu_probs) =
-            llm_core::ops::attention_fwd(&q_data, &k_data, &v_data, rows, heads, kv_heads, head_dim, band);
+        let (cpu_attn, cpu_probs) = {
+            let shape = llm_core::ops::AttentionShape {
+                t_len: rows,
+                window: band,
+                layout: llm_core::ops::HeadLayout { heads, kv_heads, head_dim },
+            };
+            llm_core::ops::attention_fwd(&q_data, &k_data, &v_data, shape).unwrap()
+        };
         let q = device.upload_f32(&q_data).unwrap();
         let k = device.upload_f32(&k_data).unwrap();
         let v = device.upload_f32(&v_data).unwrap();
@@ -1459,18 +1465,13 @@ mod tests {
         close(&device.download_f32(&probs).unwrap(), &cpu_probs, 5e-5, "attention probabilities");
 
         let upstream_attn_data = vec![0.2, -0.1, 0.3, 0.4, -0.5, 0.6, 0.7, -0.2, 0.1, 0.8, -0.4, 0.5];
-        let (cpu_dq, cpu_dk, cpu_dv) = llm_core::ops::attention_bwd(
-            &upstream_attn_data,
-            &q_data,
-            &k_data,
-            &v_data,
-            &cpu_probs,
-            rows,
-            heads,
-            kv_heads,
-            head_dim,
-            band,
-        );
+        let shape = llm_core::ops::AttentionShape {
+            t_len: rows,
+            window: band,
+            layout: llm_core::ops::HeadLayout { heads, kv_heads, head_dim },
+        };
+        let llm_core::ops::AttentionGrad { dq: cpu_dq, dk: cpu_dk, dv: cpu_dv } =
+            llm_core::ops::attention_bwd(&upstream_attn_data, &q_data, &k_data, &v_data, &cpu_probs, shape).unwrap();
         let upstream_attn = device.upload_f32(&upstream_attn_data).unwrap();
         let mut dq = device.allocate_f32(q_data.len()).unwrap();
         let mut dk = device.allocate_f32(k_data.len()).unwrap();
@@ -1498,7 +1499,7 @@ mod tests {
 
         let logits_data = vec![0.1, 0.7, -0.2, 1.0, -0.5, 0.3, -0.1, 0.4, 0.9];
         let targets_data = vec![1u32, 0, 2];
-        let (cpu_loss, cpu_grad) = llm_core::ops::cross_entropy(&logits_data, &targets_data, 3, 3);
+        let (cpu_loss, cpu_grad) = llm_core::ops::cross_entropy(&logits_data, &targets_data, 3, 3).unwrap();
         let logits = device.upload_f32(&logits_data).unwrap();
         let targets = device.runtime.default_stream().clone_htod(&targets_data).unwrap();
         let mut grad_logits = device.allocate_f32(9).unwrap();
@@ -1521,7 +1522,8 @@ mod tests {
             linear_rows,
             linear_in,
             linear_out,
-        );
+        )
+        .unwrap();
         let linear_x = device.upload_f32(&linear_x_data).unwrap();
         let linear_w = device.upload_f32(&linear_w_data).unwrap();
         let linear_dy = device.upload_f32(&linear_dy_data).unwrap();

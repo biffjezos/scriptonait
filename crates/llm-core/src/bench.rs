@@ -5,7 +5,7 @@
 //! (`performance.now`), neither of which this crate may assume. Nothing
 //! runs unless a caller asks.
 
-use crate::ops::{attention_fwd, linear_fwd};
+use crate::ops::{attention_fwd, linear_fwd, AttentionShape, HeadLayout};
 use crate::rng::Rng;
 use crate::tokenizer::Tokenizer;
 
@@ -151,15 +151,16 @@ pub fn run_cpu(clock: Clock) -> Vec<BenchResult> {
     let (rows, k, n) = (128, 256, 256);
     let (x, w) = (noise(&mut rng, rows * k), noise(&mut rng, n * k));
     let ms = median_ms(clock, 5, || {
-        std::hint::black_box(linear_fwd(&x, &w, rows, k, n));
+        std::hint::black_box(linear_fwd(&x, &w, rows, k, n).expect("bench shapes are valid"));
     });
     out.push(case("linear_fwd", format!("{rows}x{k}x{n}"), "GFLOP/s", 2.0 * (rows * k * n) as f64 / 1e9, ms));
 
     let (t, heads, kv, hd, window) = (128, 4, 2, 32, 64);
     let q = noise(&mut rng, t * heads * hd);
     let (kk, v) = (noise(&mut rng, t * kv * hd), noise(&mut rng, t * kv * hd));
+    let shape = AttentionShape { t_len: t, window, layout: HeadLayout { heads, kv_heads: kv, head_dim: hd } };
     let ms = median_ms(clock, 5, || {
-        std::hint::black_box(attention_fwd(&q, &kk, &v, t, heads, kv, hd, window));
+        std::hint::black_box(attention_fwd(&q, &kk, &v, shape).expect("bench shapes are valid"));
     });
     out.push(case("attention_fwd", format!("t{t} h{heads} d{hd} w{window}"), "rows/s", (t * heads) as f64 / 1e3, ms));
 
