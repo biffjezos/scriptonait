@@ -3702,6 +3702,11 @@ async function serverBackend() {
 // Runs only when a button is pressed. Which shapes are timed comes from the
 // model-shape controls; how many runs, from Settings.
 
+/// The largest dimension the server's kernel benchmark accepts.
+const BENCH_MAX_DIMENSION = 65536;
+/// The most values the server's kernel benchmark holds in one matrix.
+const BENCH_MAX_VALUES = 2 ** 28;
+
 /// What one layer of the shape in Settings runs: the dense projections as
 /// rows x input x output (attention in and out, the MLP both ways, the output
 /// head) and the attention itself.
@@ -3712,14 +3717,20 @@ function benchmarkShapes() {
   if (!shape || !shape.ffnDim || !(hidden > 0) || !(context > 0)) {
     throw new Error('set a valid model shape in Settings first');
   }
-  const rows = context * Math.max(1, Number($('train-batch').value) || 1);
+  // The server times matrices up to a size; a batch beyond it is timed at the largest rows that fit.
+  const widest = Math.max(hidden, shape.ffnDim, shape.vocabSize);
+  const rows = Math.min(
+    BENCH_MAX_DIMENSION,
+    Math.floor(BENCH_MAX_VALUES / widest),
+    context * Math.max(1, Number($('train-batch').value) || 1),
+  );
   const heads = Number($('cfg-heads').value);
   return {
     cases: [
       { rows, input: hidden, output: hidden },
       { rows, input: hidden, output: shape.ffnDim },
       { rows, input: shape.ffnDim, output: hidden },
-      { rows, input: hidden, output: chosenVocabSize() },
+      { rows, input: hidden, output: shape.vocabSize },
     ],
     attention: [
       {

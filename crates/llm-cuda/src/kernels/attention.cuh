@@ -79,14 +79,22 @@ extern "C" __global__ void llm_attention_forward(
 // refuses a model past it rather than overrun the arrays.
 #define LLM_MAX_HEAD_DIM 256
 
-// Attention backward, one warp per (query row, head) like the forward. d_q is
-// overwritten; d_k/d_v accumulate across query rows and grouped-query heads,
-// so they must be zeroed once before dispatch. Each key's score gradient ds
-// comes from one shuffle-reduced dot product and is applied across the head
-// dimension with the lanes writing consecutive addresses.
-extern "C" __global__ void llm_attention_backward(
+// Attention backward in two passes, neither of which needs an atomic.
+//
+// Rows pass, one warp per (query row, head): d_q, and delta = sum_j p_j dp_j
+// for the row, where dp_j = grad_out . v_j. The probabilities of a row sum
+// to one, so delta is the one number the softmax backward needs from the
+// whole row.
+//
+// Keys pass, one warp per (key, kv head): the warp owns that key's d_k and
+// d_v and walks every query row and grouped head that attends to it, so each
+// of them is a sum in registers written once. dp is recomputed from the key's
+// value row, which the warp holds, so no per-key buffer is stored between
+// the passes. Keys near the start have the most rows; they get the lowest
+// task numbers so the longest warps start first.
+extern "C" __global__ void llm_attention_backward_rows(
     const float* grad_out, const float* q, const float* k, const float* v,
-    const float* probs, float* grad_q, float* grad_k, float* grad_v,
+    const float* probs, float* grad_q, float* delta,
     int rows, int heads, int kv_heads, int head_dim, int band
 ) {
     int task = (blockIdx.x * blockDim.x + threadIdx.x) / LLM_WARP;
@@ -100,11 +108,10 @@ extern "C" __global__ void llm_attention_backward(
     int prob_base = (head * rows + row) * band;
     int q_base = row * heads * head_dim + head * head_dim;
     float scale = rsqrtf((float)head_dim);
-    float go[LLM_MAX_LANE_ELEMS], qv[LLM_MAX_LANE_ELEMS], dq[LLM_MAX_LANE_ELEMS];
+    float go[LLM_MAX_LANE_ELEMS], dq[LLM_MAX_LANE_ELEMS];
     for (int i = 0; i < LLM_MAX_LANE_ELEMS; ++i) {
         int d = lane + i * LLM_WARP;
         go[i] = d < head_dim ? grad_out[q_base + d] : 0.0f;
-        qv[i] = d < head_dim ? q[q_base + d] : 0.0f;
         dq[i] = 0.0f;
     }
     float weighted_dp = 0.0f;
@@ -124,20 +131,68 @@ extern "C" __global__ void llm_attention_backward(
             int d = lane + i * LLM_WARP;
             if (d < head_dim) partial += go[i] * v[kv_base + d];
         }
-        float dp = llm_warp_sum(partial);
-        float p = probs[prob_base + j];
-        float ds = p * (dp - weighted_dp);
+        float ds = probs[prob_base + j] * (llm_warp_sum(partial) - weighted_dp);
         for (int i = 0; i < LLM_MAX_LANE_ELEMS; ++i) {
             int d = lane + i * LLM_WARP;
-            if (d < head_dim) {
-                atomicAdd(&grad_k[kv_base + d], ds * qv[i] * scale);
-                atomicAdd(&grad_v[kv_base + d], p * go[i]);
-                dq[i] += ds * k[kv_base + d] * scale;
-            }
+            if (d < head_dim) dq[i] += ds * k[kv_base + d] * scale;
         }
     }
     for (int i = 0; i < LLM_MAX_LANE_ELEMS; ++i) {
         int d = lane + i * LLM_WARP;
         if (d < head_dim) grad_q[q_base + d] = dq[i];
+    }
+    if (lane == 0) delta[head * rows + row] = weighted_dp;
+}
+
+// d_k and d_v are overwritten: every key is attended to by at least its own
+// row, so every key is written.
+extern "C" __global__ void llm_attention_backward_keys(
+    const float* grad_out, const float* q, const float* v,
+    const float* probs, const float* delta, float* grad_k, float* grad_v,
+    int rows, int heads, int kv_heads, int head_dim, int band
+) {
+    int task = (blockIdx.x * blockDim.x + threadIdx.x) / LLM_WARP;
+    int lane = threadIdx.x % LLM_WARP;
+    if (task >= rows * kv_heads) return;
+    int key = task / kv_heads, kv_head = task % kv_heads;
+    int group = heads / kv_heads;
+    int kv_dim = kv_heads * head_dim;
+    int kv_base = key * kv_dim + kv_head * head_dim;
+    int last = key + band - 1 < rows - 1 ? key + band - 1 : rows - 1;
+    float scale = rsqrtf((float)head_dim);
+    float vv[LLM_MAX_LANE_ELEMS], dk[LLM_MAX_LANE_ELEMS], dv[LLM_MAX_LANE_ELEMS];
+    for (int i = 0; i < LLM_MAX_LANE_ELEMS; ++i) {
+        int d = lane + i * LLM_WARP;
+        vv[i] = d < head_dim ? v[kv_base + d] : 0.0f;
+        dk[i] = 0.0f;
+        dv[i] = 0.0f;
+    }
+    for (int g = 0; g < group; ++g) {
+        int head = kv_head * group + g;
+        for (int row = key; row <= last; ++row) {
+            int lo = row + 1 > band ? row + 1 - band : 0;
+            float p = probs[(head * rows + row) * band + (key - lo)];
+            int q_base = row * heads * head_dim + head * head_dim;
+            float partial = 0.0f;
+            for (int i = 0; i < LLM_MAX_LANE_ELEMS; ++i) {
+                int d = lane + i * LLM_WARP;
+                if (d < head_dim) partial += grad_out[q_base + d] * vv[i];
+            }
+            float ds = p * (llm_warp_sum(partial) - delta[head * rows + row]) * scale;
+            for (int i = 0; i < LLM_MAX_LANE_ELEMS; ++i) {
+                int d = lane + i * LLM_WARP;
+                if (d < head_dim) {
+                    dv[i] += p * grad_out[q_base + d];
+                    dk[i] += ds * q[q_base + d];
+                }
+            }
+        }
+    }
+    for (int i = 0; i < LLM_MAX_LANE_ELEMS; ++i) {
+        int d = lane + i * LLM_WARP;
+        if (d < head_dim) {
+            grad_k[kv_base + d] = dk[i];
+            grad_v[kv_base + d] = dv[i];
+        }
     }
 }

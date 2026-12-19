@@ -233,7 +233,8 @@ pub struct CudaLlmDevice {
     activation_forward_kernel: CudaFunction,
     activation_backward_kernel: CudaFunction,
     attention_forward_kernel: CudaFunction,
-    attention_backward_kernel: CudaFunction,
+    attention_backward_rows_kernel: CudaFunction,
+    attention_backward_keys_kernel: CudaFunction,
     cross_entropy_kernel: CudaFunction,
     reduce_sum_kernel: CudaFunction,
     reduce_sumsq_kernel: CudaFunction,
@@ -330,8 +331,11 @@ impl CudaLlmDevice {
         let attention_forward_kernel = module
             .load_function("llm_attention_forward")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let attention_backward_kernel = module
-            .load_function("llm_attention_backward")
+        let attention_backward_rows_kernel = module
+            .load_function("llm_attention_backward_rows")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let attention_backward_keys_kernel = module
+            .load_function("llm_attention_backward_keys")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
         let cross_entropy_kernel =
             module.load_function("llm_cross_entropy").map_err(|error| ComputeError::Compilation(error.to_string()))?;
@@ -360,7 +364,8 @@ impl CudaLlmDevice {
             activation_forward_kernel,
             activation_backward_kernel,
             attention_forward_kernel,
-            attention_backward_kernel,
+            attention_backward_rows_kernel,
+            attention_backward_keys_kernel,
             cross_entropy_kernel,
             reduce_sum_kernel,
             reduce_sumsq_kernel,
@@ -1028,27 +1033,44 @@ impl CudaLlmDevice {
             return Ok(());
         }
         let (r, h, kh, d, bw) = (rows as i32, heads as i32, kv_heads as i32, head_dim as i32, band as i32);
-        // dK/dV are accumulated atomically across query rows. Clear them
-        // here so callers cannot accidentally accumulate a previous step.
-        self.zero(grad_k, kn)?;
-        self.zero(grad_v, kn)?;
+        // Two passes, no atomics: the rows pass writes d_q and each row's
+        // delta; the keys pass writes d_k and d_v whole, so nothing needs
+        // clearing first.
+        let delta = self.allocate_f32(tasks)?;
         let stream = self.runtime.default_stream();
-        let mut b = stream.launch_builder(&self.attention_backward_kernel);
-        b.arg(grad_out);
-        b.arg(q);
-        b.arg(k);
-        b.arg(v);
-        b.arg(probs);
-        b.arg(grad_q);
-        b.arg(grad_k);
-        b.arg(grad_v);
-        b.arg(&r);
-        b.arg(&h);
-        b.arg(&kh);
-        b.arg(&d);
-        b.arg(&bw);
+        let mut rows_pass = stream.launch_builder(&self.attention_backward_rows_kernel);
+        rows_pass.arg(grad_out);
+        rows_pass.arg(q);
+        rows_pass.arg(k);
+        rows_pass.arg(v);
+        rows_pass.arg(probs);
+        rows_pass.arg(grad_q);
+        rows_pass.arg(&delta);
+        rows_pass.arg(&r);
+        rows_pass.arg(&h);
+        rows_pass.arg(&kh);
+        rows_pass.arg(&d);
+        rows_pass.arg(&bw);
         unsafe {
-            b.launch(attention_launch(tasks)?).map_err(|e| ComputeError::Launch(e.to_string()))?;
+            rows_pass.launch(attention_launch(tasks)?).map_err(|e| ComputeError::Launch(e.to_string()))?;
+        }
+        let mut keys_pass = stream.launch_builder(&self.attention_backward_keys_kernel);
+        keys_pass.arg(grad_out);
+        keys_pass.arg(q);
+        keys_pass.arg(v);
+        keys_pass.arg(probs);
+        keys_pass.arg(&delta);
+        keys_pass.arg(grad_k);
+        keys_pass.arg(grad_v);
+        keys_pass.arg(&r);
+        keys_pass.arg(&h);
+        keys_pass.arg(&kh);
+        keys_pass.arg(&d);
+        keys_pass.arg(&bw);
+        unsafe {
+            keys_pass
+                .launch(attention_launch(self.checked_product(rows, kv_heads)?)?)
+                .map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
         Ok(())
     }
@@ -1311,7 +1333,8 @@ mod tests {
             "llm_activation_forward",
             "llm_activation_backward",
             "llm_attention_forward",
-            "llm_attention_backward",
+            "llm_attention_backward_rows",
+            "llm_attention_backward_keys",
             "llm_cross_entropy",
             "llm_reduce_sum",
             "llm_reduce_sumsq",
