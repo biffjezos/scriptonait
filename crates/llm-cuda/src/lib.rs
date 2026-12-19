@@ -7,6 +7,8 @@
 //! CUDA fallback; the server integration must switch only when the full
 //! LLM forward/backward kernel set has been ported and parity-tested.
 
+pub mod bench;
+
 use std::sync::Arc;
 
 use cudarc::driver::{CudaFunction, CudaSlice, LaunchConfig, PushKernelArg};
@@ -296,7 +298,7 @@ impl CudaLlmDevice {
                 .launch(LaunchConfig::for_num_elems(count as u32))
                 .map_err(|error| ComputeError::Launch(error.to_string()))?;
         }
-        stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
+        Ok(())
     }
 
     pub fn copy_f32(
@@ -321,7 +323,7 @@ impl CudaLlmDevice {
                 .launch(LaunchConfig::for_num_elems(count as u32))
                 .map_err(|error| ComputeError::Launch(error.to_string()))?;
         }
-        stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
+        Ok(())
     }
 
     pub fn add_inplace(
@@ -346,7 +348,7 @@ impl CudaLlmDevice {
                 .launch(LaunchConfig::for_num_elems(count as u32))
                 .map_err(|error| ComputeError::Launch(error.to_string()))?;
         }
-        stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -406,7 +408,7 @@ impl CudaLlmDevice {
                 .launch(LaunchConfig::for_num_elems(count as u32))
                 .map_err(|error| ComputeError::Launch(error.to_string()))?;
         }
-        stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
+        Ok(())
     }
 
     /// Dense projection with the LLM row-major [out, in] weight convention.
@@ -542,7 +544,7 @@ impl CudaLlmDevice {
         unsafe {
             b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
-        stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
+        Ok(())
     }
 
     pub fn embedding_scatter_add(
@@ -573,7 +575,7 @@ impl CudaLlmDevice {
         unsafe {
             b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
-        stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -615,7 +617,7 @@ impl CudaLlmDevice {
         unsafe {
             b.launch(LaunchConfig::for_num_elems(rows as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
-        stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
+        Ok(())
     }
 
     pub fn rmsnorm_backward_gain(
@@ -647,7 +649,7 @@ impl CudaLlmDevice {
         unsafe {
             b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
-        stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -683,7 +685,7 @@ impl CudaLlmDevice {
         unsafe {
             b.launch(LaunchConfig::for_num_elems(rows as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
-        stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -720,7 +722,7 @@ impl CudaLlmDevice {
         unsafe {
             b.launch(LaunchConfig::for_num_elems(pairs as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
-        stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
+        Ok(())
     }
 
     pub fn swiglu_forward(
@@ -746,7 +748,7 @@ impl CudaLlmDevice {
         unsafe {
             b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
-        stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
+        Ok(())
     }
 
     pub fn swiglu_backward(
@@ -776,7 +778,7 @@ impl CudaLlmDevice {
         unsafe {
             b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
-        stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -825,7 +827,7 @@ impl CudaLlmDevice {
         unsafe {
             b.launch(LaunchConfig::for_num_elems(tasks as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
-        stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -890,7 +892,7 @@ impl CudaLlmDevice {
         unsafe {
             b.launch(LaunchConfig::for_num_elems(tasks as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
-        stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
+        Ok(())
     }
 
     pub fn cross_entropy(
@@ -933,7 +935,7 @@ impl CudaLlmDevice {
         unsafe {
             b.launch(LaunchConfig::for_num_elems(rows as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
-        stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
+        Ok(())
     }
 
     pub fn reduce_sum(
@@ -957,7 +959,7 @@ impl CudaLlmDevice {
         unsafe {
             b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
-        stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
+        Ok(())
     }
 
     pub fn reduce_sumsq(
@@ -981,7 +983,7 @@ impl CudaLlmDevice {
         unsafe {
             b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
-        stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
+        Ok(())
     }
 
     fn check_dimensions(dimensions: &[usize]) -> Result<(), ComputeError> {
@@ -998,6 +1000,14 @@ impl CudaLlmDevice {
             return Err(ComputeError::Unsupported("tensor dimensions exceed CUDA int32 indexing".into()));
         }
         Ok(product)
+    }
+
+    /// Waits for every launched kernel to finish. Launches are queued on one
+    /// in-order stream and return at once; a readback (`download_f32`)
+    /// already waits, so this is for timing and for surfacing a fault from a
+    /// kernel that has not been read back yet.
+    pub fn synchronize(&self) -> Result<(), ComputeError> {
+        self.runtime.default_stream().synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
     }
 
     /// The device's kernel class.
@@ -1032,7 +1042,7 @@ impl CudaLlmDevice {
         unsafe {
             builder.launch(self.gemm_tile.launch(g.m, g.n)).map_err(|error| ComputeError::Launch(error.to_string()))?;
         }
-        stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
+        Ok(())
     }
 
     fn dimension_i32(&self, value: usize) -> Result<i32, ComputeError> {
