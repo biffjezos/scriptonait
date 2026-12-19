@@ -23,6 +23,7 @@
 //! or chapter.
 
 use crate::tokenizer::BASE_VOCAB_SIZE;
+pub use hmmly_ml_llm_ops::Activation;
 
 /// Output rows/columns per workgroup in `llm-gpu`'s tiled matmul kernels
 /// (see `crates/llm-gpu/src/shaders/linear.wgsl`'s own `TILE` constant,
@@ -86,6 +87,9 @@ pub struct ModelConfig {
     /// Whether — and how — depth positions share weights instead of each
     /// having their own. See `LayerSharing` and `layer_layout`.
     pub layer_sharing: LayerSharing,
+    /// The feed-forward activation. It fixes the FFN width and how many
+    /// weight matrices the block has, so it is stored with the model.
+    pub activation: Activation,
 }
 
 /// How `num_layers` depth positions map to weight sets. Two independent
@@ -136,6 +140,7 @@ impl Default for ModelConfig {
             rope_theta: DEFAULT_ROPE_THETA,
             use_ple: false,
             layer_sharing: LayerSharing::Off,
+            activation: Activation::default(),
         }
     }
 }
@@ -233,14 +238,6 @@ pub const MAX_VOCAB_SIZE: usize = 32768;
 /// when the vocabulary is computed. Past this, rows are capacity taken
 /// from attention and the MLP, which a small model needs more.
 const MAX_EMBEDDING_SHARE: f64 = 0.25;
-
-/// Llama-style SwiGLU hidden size: 2/3 of the usual 4x MLP expansion,
-/// rounded up to a multiple of 32 so it's a friendly size for GPU tiling.
-pub fn default_ffn_dim(hidden_dim: usize) -> usize {
-    let raw = (hidden_dim * 8) / 3;
-    let multiple = 32;
-    raw.div_ceil(multiple) * multiple
-}
 
 /// Ceiling on a config's estimated training memory.
 ///
@@ -416,8 +413,10 @@ impl ModelConfig {
         self.local_window.min(self.context_len)
     }
 
+    /// The feed-forward width, from the activation's own rule. Zero only
+    /// for a `hidden_dim` of zero, which `validate` rejects.
     pub fn ffn_dim(&self) -> usize {
-        default_ffn_dim(self.hidden_dim)
+        self.activation.ffn_dim(self.hidden_dim).unwrap_or(0)
     }
 
     /// How many *distinct* sets of layer weights actually exist —
@@ -523,7 +522,7 @@ impl ModelConfig {
         // Wq[h,h], Wo[h,h], and Wk/Wv[kv,h] - grouped-query attention
         // shrinks exactly those two.
         let per_layer_attn = add(h /* rmsnorm gain */, add(mul(2, mul(h, h)), mul(2, mul(kv, h))));
-        let per_layer_mlp = add(h /* rmsnorm gain */, mul(3, mul(h, f))); // Wgate,Wup,Wdown
+        let per_layer_mlp = add(h /* rmsnorm gain */, mul(self.activation.ffn_matrices() as u64, mul(h, f))); // Wgate,Wup,Wdown, or Wup,Wdown when ungated
         let per_layer = add(per_layer_ple, add(per_layer_attn, per_layer_mlp));
         let final_norm = h;
 
@@ -565,7 +564,7 @@ impl ModelConfig {
         let per_layer = [
             mul(6, mul(t, h)),
             mul(2, mul(t, kv)),
-            mul(2, mul(t, f)),
+            mul(self.activation.ffn_matrices() as u64 - 1, mul(t, f)),
             mul(self.num_heads as u64, mul(t, band)),
             mul(2, t),
         ]
@@ -609,11 +608,11 @@ impl ModelConfig {
         // contraction dimension is walked in slabs and does not pay tile
         // padding, so only rows and columns count here.
         let shapes = [
-            (h, h, 2 * layers),   // Wq, Wo
-            (h, kv, 2 * layers),  // Wk, Wv
-            (h, ffn, 2 * layers), // Wgate, Wup
-            (ffn, h, layers),     // Wdown
-            (h, v, 1),            // the tied output head
+            (h, h, 2 * layers),                                      // Wq, Wo
+            (h, kv, 2 * layers),                                     // Wk, Wv
+            (h, ffn, (self.activation.ffn_matrices() - 1) * layers), // Wgate, Wup
+            (ffn, h, layers),                                        // Wdown
+            (h, v, 1),                                               // the tied output head
         ];
         let mut needed = 0.0f64;
         let mut dispatched = 0.0f64;
@@ -752,8 +751,11 @@ mod tests {
 
     #[test]
     fn ffn_dim_is_multiple_of_32() {
-        assert_eq!(default_ffn_dim(128) % 32, 0);
-        assert_eq!(default_ffn_dim(128), 352); // 128*8/3 = 341.33 -> ceil to 352
+        let cfg = ModelConfig::default();
+        assert_eq!(cfg.ffn_dim() % 32, 0);
+        assert_eq!(cfg.ffn_dim(), 352); // 128*8/3 = 341.33 -> ceil to 352
+        let relu = ModelConfig { activation: Activation::SquaredRelu, ..cfg };
+        assert_eq!(relu.ffn_dim(), 512);
     }
 
     #[test]

@@ -192,6 +192,7 @@ mod tests {
             rope_theta: 10000.0,
             use_ple: false,
             layer_sharing: LayerSharing::Off,
+            activation: Default::default(),
         };
         assert!(AdamState::from_bytes(&bytes, &config).is_err());
     }

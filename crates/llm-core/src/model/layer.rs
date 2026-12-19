@@ -11,6 +11,7 @@
 use crate::config::ModelConfig;
 use crate::ops;
 use crate::rng::Rng;
+use hmmly_ml_llm_ops::Activation;
 
 use super::{gather_rows, scatter_add_rows, RMS_EPS};
 
@@ -23,9 +24,24 @@ pub struct LayerWeights {
     pub wv: Vec<f32>,             // [hidden, hidden]
     pub wo: Vec<f32>,             // [hidden, hidden]
     pub mlp_norm_gain: Vec<f32>,  // [hidden]
-    pub w_gate: Vec<f32>,         // [ffn, hidden]
-    pub w_up: Vec<f32>,           // [ffn, hidden]
+    pub w_gate: Vec<f32>,         // [ffn, hidden] (the only projection when ungated)
+    pub w_up: Vec<f32>,           // [ffn, hidden], empty when the activation is ungated
     pub w_down: Vec<f32>,         // [hidden, ffn]
+}
+
+/// The feed-forward input projections of `normed`: the gate projection and,
+/// for a gated activation, the `up` projection (empty otherwise). The one
+/// place both the training forward and the decode step read them from.
+pub(super) fn ffn_projections(
+    layer: &LayerWeights,
+    normed: &[f32],
+    config: &ModelConfig,
+    rows: usize,
+) -> (Vec<f32>, Vec<f32>) {
+    let (h, f) = (config.hidden_dim, config.ffn_dim());
+    let gate = ops::linear_fwd(normed, &layer.w_gate, rows, h, f);
+    let up = if config.activation.is_gated() { ops::linear_fwd(normed, &layer.w_up, rows, h, f) } else { Vec::new() };
+    (gate, up)
 }
 
 /// One layer's cached activations, for its own `backward`.
@@ -59,8 +75,8 @@ impl FfnCache {
     /// isn't stored directly (only its `gate`/`up` inputs are) — recompute
     /// it, which is exact (not an approximation) since SwiGLU is a pure
     /// function of the cached `gate`/`up`.
-    fn up_act_input(&self) -> Vec<f32> {
-        ops::swiglu_fwd(&self.gate, &self.up)
+    fn up_act_input(&self, activation: Activation) -> Vec<f32> {
+        activation.forward(&self.gate, &self.up).expect("cached gate and up match the activation")
     }
 }
 
@@ -77,7 +93,7 @@ impl LayerWeights {
             wo: vec![0.0; hidden * hidden],
             mlp_norm_gain: vec![0.0; hidden],
             w_gate: vec![0.0; ffn * hidden],
-            w_up: vec![0.0; ffn * hidden],
+            w_up: vec![0.0; if config.activation.is_gated() { ffn * hidden } else { 0 }],
             w_down: vec![0.0; hidden * ffn],
         }
     }
@@ -109,7 +125,7 @@ impl LayerWeights {
             wo: scaled(hidden, hidden, rng),
             mlp_norm_gain: vec![1.0; hidden],
             w_gate: linear(ffn, hidden, rng),
-            w_up: linear(ffn, hidden, rng),
+            w_up: if config.activation.is_gated() { linear(ffn, hidden, rng) } else { Vec::new() },
             w_down: scaled(hidden, ffn, rng),
         }
     }
@@ -198,9 +214,8 @@ impl LayerWeights {
     fn ffn_forward(&self, hidden: &mut [f32], config: &ModelConfig, t_len: usize) -> FfnCache {
         let h = config.hidden_dim;
         let (normed2, inv_rms2) = ops::rmsnorm_fwd(hidden, &self.mlp_norm_gain, t_len, h, RMS_EPS);
-        let gate = ops::linear_fwd(&normed2, &self.w_gate, t_len, h, config.ffn_dim());
-        let up = ops::linear_fwd(&normed2, &self.w_up, t_len, h, config.ffn_dim());
-        let act = ops::swiglu_fwd(&gate, &up);
+        let (gate, up) = ffn_projections(self, &normed2, config, t_len);
+        let act = config.activation.forward(&gate, &up).expect("projections match the activation");
         let mlp_out = ops::linear_fwd(&act, &self.w_down, t_len, config.ffn_dim(), h);
 
         for i in 0..hidden.len() {
@@ -233,17 +248,18 @@ impl LayerWeights {
         // Residual: h_after_attn + mlp_out.
         let d_mlp_out = d_hidden.to_vec(); // gradient splits equally into both residual branches
         let (d_act, d_w_down) =
-            ops::linear_bwd(&d_mlp_out, &ffn.up_act_input(), &self.w_down, t_len, config.ffn_dim(), h);
+            ops::linear_bwd(&d_mlp_out, &ffn.up_act_input(config.activation), &self.w_down, t_len, config.ffn_dim(), h);
         lg.w_down.iter_mut().zip(&d_w_down).for_each(|(g, d)| *g += d);
-        let (d_gate, d_up) = ops::swiglu_bwd(&d_act, &ffn.gate, &ffn.up);
-        let (d_normed2_from_gate, d_w_gate) =
-            ops::linear_bwd(&d_gate, &ffn.normed2, &self.w_gate, t_len, h, config.ffn_dim());
-        let (d_normed2_from_up, d_w_up) = ops::linear_bwd(&d_up, &ffn.normed2, &self.w_up, t_len, h, config.ffn_dim());
+        let grad =
+            config.activation.backward(&d_act, &ffn.gate, &ffn.up).expect("cached gate and up match the activation");
+        let (mut d_normed2, d_w_gate) =
+            ops::linear_bwd(&grad.d_gate, &ffn.normed2, &self.w_gate, t_len, h, config.ffn_dim());
         lg.w_gate.iter_mut().zip(&d_w_gate).for_each(|(g, d)| *g += d);
-        lg.w_up.iter_mut().zip(&d_w_up).for_each(|(g, d)| *g += d);
-        let mut d_normed2 = vec![0.0f32; t_len * h];
-        for i in 0..d_normed2.len() {
-            d_normed2[i] = d_normed2_from_gate[i] + d_normed2_from_up[i];
+        if config.activation.is_gated() {
+            let (d_normed2_from_up, d_w_up) =
+                ops::linear_bwd(&grad.d_up, &ffn.normed2, &self.w_up, t_len, h, config.ffn_dim());
+            lg.w_up.iter_mut().zip(&d_w_up).for_each(|(g, d)| *g += d);
+            d_normed2.iter_mut().zip(&d_normed2_from_up).for_each(|(a, b)| *a += b);
         }
 
         let (d_h_after_attn_from_norm, d_mlp_gain) =

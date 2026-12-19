@@ -21,6 +21,13 @@ pub struct ParameterLayout {
     total_elements: usize,
 }
 
+/// Device tensors one layer holds: the two norm gains, `wq`/`wk`/`wv`/`wo`
+/// and the feed-forward matrices of the model's activation (the last one is
+/// always `w_down`). The one place the per-layer stride comes from.
+pub fn layer_tensor_count(config: &ModelConfig) -> usize {
+    6 + config.activation.ffn_matrices()
+}
+
 impl ParameterLayout {
     pub fn for_config(config: &ModelConfig) -> Result<Self, String> {
         config.validate().map_err(|error| error.to_string())?;
@@ -32,7 +39,7 @@ impl ParameterLayout {
         let ffn = config.ffn_dim();
         let kv = config.kv_dim();
         let vocab = config.vocab_size();
-        let mut tensors = Vec::with_capacity(2 + config.unique_layer_count() * 9);
+        let mut tensors = Vec::with_capacity(2 + config.unique_layer_count() * layer_tensor_count(config));
         let mut push = |name, elements, weight_decay| -> Result<(), String> {
             if elements == 0 {
                 return Err(format!("parameter tensor {name} has zero elements"));
@@ -50,7 +57,9 @@ impl ParameterLayout {
             push("wo", checked_mul(h, h)?, true)?;
             push("mlp_norm_gain", h, false)?;
             push("w_gate", checked_mul(ffn, h)?, true)?;
-            push("w_up", checked_mul(ffn, h)?, true)?;
+            if config.activation.is_gated() {
+                push("w_up", checked_mul(ffn, h)?, true)?;
+            }
             push("w_down", checked_mul(h, ffn)?, true)?;
         }
         push("final_norm_gain", h, false)?;
@@ -76,7 +85,8 @@ impl ParameterLayout {
     }
 
     pub fn total_bytes(&self) -> Result<usize, String> {
-        self.total_elements.checked_mul(std::mem::size_of::<f32>())
+        self.total_elements
+            .checked_mul(std::mem::size_of::<f32>())
             .ok_or_else(|| "parameter byte count overflows usize".into())
     }
 
@@ -99,7 +109,11 @@ impl ParameterLayout {
     /// Rebuild weights from a flat parameter vector in canonical order.
     pub fn restore(&self, values: &[f32], config: &ModelConfig) -> Result<ModelWeights, String> {
         if values.len() != self.total_elements {
-            return Err(format!("parameter vector has {} elements; layout expects {}", values.len(), self.total_elements));
+            return Err(format!(
+                "parameter vector has {} elements; layout expects {}",
+                values.len(),
+                self.total_elements
+            ));
         }
         let mut bytes = Vec::with_capacity(self.total_bytes()?);
         for value in values {
@@ -116,7 +130,8 @@ impl ParameterLayout {
         if bytes.len() != self.total_bytes()? {
             return Err(format!(
                 "model weight byte length {} does not match expected {}",
-                bytes.len(), self.total_bytes()?
+                bytes.len(),
+                self.total_bytes()?
             ));
         }
         Ok(())
@@ -133,20 +148,22 @@ mod tests {
 
     #[test]
     fn layout_matches_llm_core_parameter_count_and_decay_policy() {
-        let config = ModelConfig::default();
-        let layout = ParameterLayout::for_config(&config).unwrap();
-        assert_eq!(layout.total_elements(), config.param_count());
-        assert_eq!(layout.tensors().first().unwrap().name, "embed");
-        assert_eq!(layout.tensors().last().unwrap().name, "final_norm_gain");
-        assert!(layout.tensors().first().unwrap().weight_decay);
-        assert!(!layout.tensors().last().unwrap().weight_decay);
-        let (layers, remainder) = layout.tensors()[1..layout.tensors().len() - 1].as_chunks::<9>();
-        assert!(remainder.is_empty());
-        for layer in layers {
-            assert_eq!(layer.len(), 9);
-            assert!(!layer[0].weight_decay);
-            assert!(!layer[5].weight_decay);
-            assert!(layer[1].weight_decay);
+        for activation in llm_core::config::Activation::ALL {
+            let config = ModelConfig { activation, ..ModelConfig::default() };
+            let layout = ParameterLayout::for_config(&config).unwrap();
+            assert_eq!(layout.total_elements(), config.param_count(), "{}", activation.id());
+            assert_eq!(layout.tensors().first().unwrap().name, "embed");
+            assert_eq!(layout.tensors().last().unwrap().name, "final_norm_gain");
+            assert!(layout.tensors().first().unwrap().weight_decay);
+            assert!(!layout.tensors().last().unwrap().weight_decay);
+            let stride = layer_tensor_count(&config);
+            for layer in layout.tensors()[1..layout.tensors().len() - 1].chunks_exact(stride) {
+                assert!(!layer[0].weight_decay);
+                assert!(!layer[5].weight_decay);
+                assert!(layer[1].weight_decay);
+                assert_eq!(layer[stride - 1].name, "w_down");
+            }
+            assert_eq!((layout.tensors().len() - 2) % stride, 0);
         }
     }
 

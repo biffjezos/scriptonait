@@ -14,6 +14,7 @@ use std::sync::Arc;
 use cudarc::driver::{CudaFunction, CudaSlice, LaunchConfig, PushKernelArg};
 use hmmly_compute::{ComputeBackend, ComputeDevice, ComputeError, DeviceInfo};
 use hmmly_compute_cuda::{CudaRuntime, GpuClass, KernelSources, SourceFile};
+use llm_core::config::Activation;
 
 macro_rules! kernel_file {
     ($name:literal) => {
@@ -27,6 +28,12 @@ pub fn class_name(ordinal: u32) -> Result<&'static str, ComputeError> {
 }
 
 /// `LLM_MAX_HEAD_DIM` in attention.cuh; a test keeps the two equal.
+/// The kernel's id for `activation`: its position in `Activation::ALL`,
+/// which `elementwise.cuh` names `LLM_ACT_*`.
+fn activation_kind(activation: Activation) -> i32 {
+    Activation::ALL.iter().position(|a| *a == activation).map_or(0, |i| i as i32)
+}
+
 pub const MAX_HEAD_DIM: usize = 256;
 
 const HEADERS: &[SourceFile] = &[
@@ -223,8 +230,8 @@ pub struct CudaLlmDevice {
     rmsnorm_backward_gain_kernel: CudaFunction,
     rmsnorm_backward_input_kernel: CudaFunction,
     rope_kernel: CudaFunction,
-    swiglu_forward_kernel: CudaFunction,
-    swiglu_backward_kernel: CudaFunction,
+    activation_forward_kernel: CudaFunction,
+    activation_backward_kernel: CudaFunction,
     attention_forward_kernel: CudaFunction,
     attention_backward_kernel: CudaFunction,
     cross_entropy_kernel: CudaFunction,
@@ -300,10 +307,11 @@ impl CudaLlmDevice {
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
         let rope_kernel =
             module.load_function("llm_rope").map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let swiglu_forward_kernel =
-            module.load_function("llm_swiglu_forward").map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let swiglu_backward_kernel = module
-            .load_function("llm_swiglu_backward")
+        let activation_forward_kernel = module
+            .load_function("llm_activation_forward")
+            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let activation_backward_kernel = module
+            .load_function("llm_activation_backward")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
         let attention_forward_kernel = module
             .load_function("llm_attention_forward")
@@ -335,8 +343,8 @@ impl CudaLlmDevice {
             rmsnorm_backward_gain_kernel,
             rmsnorm_backward_input_kernel,
             rope_kernel,
-            swiglu_forward_kernel,
-            swiglu_backward_kernel,
+            activation_forward_kernel,
+            activation_backward_kernel,
             attention_forward_kernel,
             attention_backward_kernel,
             cross_entropy_kernel,
@@ -812,60 +820,104 @@ impl CudaLlmDevice {
         Ok(())
     }
 
-    pub fn swiglu_forward(
+    /// The feed-forward activation of `gate` (and `up` for a gated one).
+    /// `up` is `None` exactly when `activation` is ungated.
+    pub fn activation_forward(
         &self,
+        activation: Activation,
         gate: &CudaSlice<f32>,
-        up: &CudaSlice<f32>,
+        up: Option<&CudaSlice<f32>>,
         output: &mut CudaSlice<f32>,
         count: usize,
     ) -> Result<(), ComputeError> {
         self.check_count(count, gate.len())?;
-        self.check_count(count, up.len())?;
         self.check_count(count, output.len())?;
+        let up = self.gated_input(activation, up, count)?;
         if count == 0 {
             return Ok(());
         }
         let n = count as i32;
+        let kind = activation_kind(activation);
         let stream = self.runtime.default_stream();
-        let mut b = stream.launch_builder(&self.swiglu_forward_kernel);
+        let mut b = stream.launch_builder(&self.activation_forward_kernel);
         b.arg(gate);
-        b.arg(up);
+        match up {
+            Some(up) => b.arg(up),
+            None => b.arg(&0u64),
+        };
         b.arg(output);
         b.arg(&n);
+        b.arg(&kind);
         unsafe {
             b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
         Ok(())
     }
 
-    pub fn swiglu_backward(
+    /// Gradients of [`Self::activation_forward`]. `up` and `grad_up` are
+    /// `None` exactly when `activation` is ungated.
+    #[allow(clippy::too_many_arguments)]
+    pub fn activation_backward(
         &self,
+        activation: Activation,
         grad_output: &CudaSlice<f32>,
         gate: &CudaSlice<f32>,
-        up: &CudaSlice<f32>,
+        up: Option<&CudaSlice<f32>>,
         grad_gate: &mut CudaSlice<f32>,
-        grad_up: &mut CudaSlice<f32>,
+        grad_up: Option<&mut CudaSlice<f32>>,
         count: usize,
     ) -> Result<(), ComputeError> {
-        for len in [grad_output.len(), gate.len(), up.len(), grad_gate.len(), grad_up.len()] {
+        for len in [grad_output.len(), gate.len(), grad_gate.len()] {
             self.check_count(count, len)?;
+        }
+        let up = self.gated_input(activation, up, count)?;
+        if activation.is_gated() != grad_up.is_some() {
+            return Err(ComputeError::Unsupported("grad_up must be given exactly for a gated activation".into()));
+        }
+        if let Some(grad_up) = &grad_up {
+            self.check_count(count, grad_up.len())?;
         }
         if count == 0 {
             return Ok(());
         }
         let n = count as i32;
+        let kind = activation_kind(activation);
         let stream = self.runtime.default_stream();
-        let mut b = stream.launch_builder(&self.swiglu_backward_kernel);
+        let mut b = stream.launch_builder(&self.activation_backward_kernel);
         b.arg(grad_output);
         b.arg(gate);
-        b.arg(up);
+        match up {
+            Some(up) => b.arg(up),
+            None => b.arg(&0u64),
+        };
         b.arg(grad_gate);
-        b.arg(grad_up);
+        match grad_up {
+            Some(grad_up) => b.arg(grad_up),
+            None => b.arg(&0u64),
+        };
         b.arg(&n);
+        b.arg(&kind);
         unsafe {
             b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
         Ok(())
+    }
+
+    /// `up` checked against the activation: present and `count` long when
+    /// gated, absent when not.
+    fn gated_input<'a>(
+        &self,
+        activation: Activation,
+        up: Option<&'a CudaSlice<f32>>,
+        count: usize,
+    ) -> Result<Option<&'a CudaSlice<f32>>, ComputeError> {
+        if activation.is_gated() != up.is_some() {
+            return Err(ComputeError::Unsupported("up must be given exactly for a gated activation".into()));
+        }
+        if let Some(up) = up {
+            self.check_count(count, up.len())?;
+        }
+        Ok(up)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1242,8 +1294,8 @@ mod tests {
             "llm_rmsnorm_backward_gain",
             "llm_rmsnorm_backward_input",
             "llm_rope",
-            "llm_swiglu_forward",
-            "llm_swiglu_backward",
+            "llm_activation_forward",
+            "llm_activation_backward",
             "llm_attention_forward",
             "llm_attention_backward",
             "llm_cross_entropy",
@@ -1358,21 +1410,38 @@ mod tests {
 
         let gate_data = vec![-1.0, 0.2, 0.7, 1.1];
         let up_data = vec![0.5, -0.3, 0.8, 1.2];
-        let cpu_swiglu = llm_core::ops::swiglu_fwd(&gate_data, &up_data);
+        let upstream_data = vec![0.3, -0.6, 0.2, 0.9];
         let gate = device.upload_f32(&gate_data).unwrap();
         let up = device.upload_f32(&up_data).unwrap();
-        let mut swiglu = device.allocate_f32(4).unwrap();
-        device.swiglu_forward(&gate, &up, &mut swiglu, 4).unwrap();
-        close(&device.download_f32(&swiglu).unwrap(), &cpu_swiglu, 2e-5, "SwiGLU");
+        let upstream = device.upload_f32(&upstream_data).unwrap();
+        for activation in Activation::ALL {
+            let name = activation.id();
+            let gated = activation.is_gated();
+            let cpu_up: &[f32] = if gated { &up_data } else { &[] };
+            let cpu_out = activation.forward(&gate_data, cpu_up).unwrap();
+            let mut out = device.allocate_f32(4).unwrap();
+            device.activation_forward(activation, &gate, gated.then_some(&up), &mut out, 4).unwrap();
+            close(&device.download_f32(&out).unwrap(), &cpu_out, 2e-5, &format!("{name} forward"));
 
-        let upstream_swiglu_data = vec![0.3, -0.6, 0.2, 0.9];
-        let (cpu_dgate, cpu_dup) = llm_core::ops::swiglu_bwd(&upstream_swiglu_data, &gate_data, &up_data);
-        let upstream_swiglu = device.upload_f32(&upstream_swiglu_data).unwrap();
-        let mut dgate = device.allocate_f32(4).unwrap();
-        let mut dup = device.allocate_f32(4).unwrap();
-        device.swiglu_backward(&upstream_swiglu, &gate, &up, &mut dgate, &mut dup, 4).unwrap();
-        close(&device.download_f32(&dgate).unwrap(), &cpu_dgate, 3e-5, "SwiGLU backward gate");
-        close(&device.download_f32(&dup).unwrap(), &cpu_dup, 3e-5, "SwiGLU backward up");
+            let cpu_grad = activation.backward(&upstream_data, &gate_data, cpu_up).unwrap();
+            let mut dgate = device.allocate_f32(4).unwrap();
+            let mut dup = device.allocate_f32(4).unwrap();
+            device
+                .activation_backward(
+                    activation,
+                    &upstream,
+                    &gate,
+                    gated.then_some(&up),
+                    &mut dgate,
+                    gated.then_some(&mut dup),
+                    4,
+                )
+                .unwrap();
+            close(&device.download_f32(&dgate).unwrap(), &cpu_grad.d_gate, 3e-5, &format!("{name} backward gate"));
+            if gated {
+                close(&device.download_f32(&dup).unwrap(), &cpu_grad.d_up, 3e-5, &format!("{name} backward up"));
+            }
+        }
 
         let (rows, heads, kv_heads, head_dim, band) = (3usize, 2usize, 1usize, 2usize, 2usize);
         let q_data = vec![0.2, 0.4, -0.1, 0.3, 0.6, -0.2, 0.5, 0.7, -0.4, 0.8, 0.9, -0.3];

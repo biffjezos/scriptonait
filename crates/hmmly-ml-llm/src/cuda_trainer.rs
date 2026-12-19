@@ -10,10 +10,17 @@ use std::collections::BTreeMap;
 
 use cudarc::driver::CudaSlice;
 use hmmly_ml_core::ModelArtifact;
-use llm_core::{config::{LayerSharing, ModelConfig}, model::{ModelWeights, ADAM_BETA1, ADAM_BETA2, ADAM_EPS}, rng::Rng};
+use llm_core::{
+    config::{LayerSharing, ModelConfig},
+    model::{ModelWeights, ADAM_BETA1, ADAM_BETA2, ADAM_EPS},
+    rng::Rng,
+};
 use llm_cuda::CudaLlmDevice;
 
-use crate::{cuda_model::{CudaLlmModel, ForwardCache}, ParameterLayout};
+use crate::{
+    cuda_model::{CudaLlmModel, ForwardCache},
+    layer_tensor_count, ParameterLayout,
+};
 
 const ADAM_EPSILON: f32 = ADAM_EPS;
 const CHECKPOINT_FORMAT: &str = "hmmly.llm.cuda-checkpoint";
@@ -47,7 +54,7 @@ struct BackwardScratch {
     act: CudaSlice<f32>,
     d_act: CudaSlice<f32>,
     d_gate: CudaSlice<f32>,
-    d_up: CudaSlice<f32>,
+    d_up: Option<CudaSlice<f32>>,
 }
 
 impl BackwardScratch {
@@ -67,17 +74,13 @@ impl BackwardScratch {
             act: alloc(rows * ffn)?,
             d_act: alloc(rows * ffn)?,
             d_gate: alloc(rows * ffn)?,
-            d_up: alloc(rows * ffn)?,
+            d_up: if config.activation.is_gated() { Some(alloc(rows * ffn)?) } else { None },
         })
     }
 }
 
 impl CudaLlmTrainer {
-    pub fn new(
-        device: &CudaLlmDevice,
-        config: ModelConfig,
-        weights: &ModelWeights,
-    ) -> Result<Self, String> {
+    pub fn new(device: &CudaLlmDevice, config: ModelConfig, weights: &ModelWeights) -> Result<Self, String> {
         let layout = ParameterLayout::for_config(&config)?;
         layout.validate_weights(weights)?;
         let model = CudaLlmModel::new(device, config, weights)?;
@@ -112,9 +115,7 @@ impl CudaLlmTrainer {
         weight_decay: f32,
         grad_clip: f32,
     ) -> Result<CudaStepReport, String> {
-        self.train_batch_with_core_loops(
-            device, inputs, targets, learning_rate, weight_decay, grad_clip, None,
-        )
+        self.train_batch_with_core_loops(device, inputs, targets, learning_rate, weight_decay, grad_clip, None)
     }
 
     /// Sample recurrent-core depth from the same RNG policy as llm-core,
@@ -131,9 +132,7 @@ impl CudaLlmTrainer {
         rng: &mut Rng,
     ) -> Result<CudaStepReport, String> {
         let core_loops = self.model.config().sample_core_loops(rng);
-        self.train_batch_with_core_loops(
-            device, inputs, targets, learning_rate, weight_decay, grad_clip, core_loops,
-        )
+        self.train_batch_with_core_loops(device, inputs, targets, learning_rate, weight_decay, grad_clip, core_loops)
     }
 
     /// Train using the same sampled recurrent-core depth for every sequence
@@ -153,9 +152,12 @@ impl CudaLlmTrainer {
         if inputs.is_empty() || inputs.len() != targets.len() {
             return Err("training inputs and targets must be nonempty and have equal lengths".into());
         }
-        if !learning_rate.is_finite() || learning_rate < 0.0
-            || !weight_decay.is_finite() || weight_decay < 0.0
-            || !grad_clip.is_finite() || grad_clip <= 0.0
+        if !learning_rate.is_finite()
+            || learning_rate < 0.0
+            || !weight_decay.is_finite()
+            || weight_decay < 0.0
+            || !grad_clip.is_finite()
+            || grad_clip <= 0.0
         {
             return Err("learning rate, weight decay, or gradient clip is invalid".into());
         }
@@ -186,15 +188,25 @@ impl CudaLlmTrainer {
             let seq_targets = &targets[start..start + rows];
             let cache = self.model.forward_cached(device, seq_inputs, core_loops)?;
             let target_device = device.upload_u32(seq_targets).map_err(|e| e.to_string())?;
-            let mut d_logits = device.allocate_f32(rows * self.model.config().vocab_size())
-                .map_err(|e| e.to_string())?;
+            let mut d_logits =
+                device.allocate_f32(rows * self.model.config().vocab_size()).map_err(|e| e.to_string())?;
             let mut loss_rows = device.allocate_f32(rows).map_err(|e| e.to_string())?;
-            device.cross_entropy(
-                &cache.logits, &target_device, &mut d_logits, &mut loss_rows,
-                rows, self.model.config().vocab_size(),
-            ).map_err(|e| e.to_string())?;
-            total_loss += device.download_f32(&loss_rows).map_err(|e| e.to_string())?
-                .iter().map(|value| *value as f64).sum::<f64>();
+            device
+                .cross_entropy(
+                    &cache.logits,
+                    &target_device,
+                    &mut d_logits,
+                    &mut loss_rows,
+                    rows,
+                    self.model.config().vocab_size(),
+                )
+                .map_err(|e| e.to_string())?;
+            total_loss += device
+                .download_f32(&loss_rows)
+                .map_err(|e| e.to_string())?
+                .iter()
+                .map(|value| *value as f64)
+                .sum::<f64>();
             let mut scratch = BackwardScratch::new(device, self.model.config(), rows)?;
             self.backward_sequence(device, &cache, &d_logits, &mut scratch)?;
         }
@@ -208,11 +220,8 @@ impl CudaLlmTrainer {
             sum_sq += device.download_f32(&scalar).map_err(|e| e.to_string())?[0] as f64;
         }
         let grad_norm = (sum_sq.sqrt() as f32) / batch_size as f32;
-        let clip_scale = if grad_norm.is_finite() && grad_norm > grad_clip && grad_norm > 0.0 {
-            grad_clip / grad_norm
-        } else {
-            1.0
-        };
+        let clip_scale =
+            if grad_norm.is_finite() && grad_norm > grad_clip && grad_norm > 0.0 { grad_clip / grad_norm } else { 1.0 };
         let grad_scale = clip_scale / batch_size as f32;
 
         self.step = self.step.checked_add(1).ok_or_else(|| "optimizer step overflow".to_string())?;
@@ -221,21 +230,23 @@ impl CudaLlmTrainer {
         for index in 0..self.gradients.len() {
             let decay = if self.layout.tensors()[index].weight_decay { weight_decay } else { 0.0 };
             let count = self.layout.tensors()[index].elements;
-            device.adamw(
-                &mut self.model.parameters[index],
-                &self.gradients[index],
-                &mut self.first_moment[index],
-                &mut self.second_moment[index],
-                count,
-                grad_scale,
-                learning_rate,
-                ADAM_BETA1,
-                ADAM_BETA2,
-                ADAM_EPSILON,
-                decay,
-                bias1,
-                bias2,
-            ).map_err(|e| e.to_string())?;
+            device
+                .adamw(
+                    &mut self.model.parameters[index],
+                    &self.gradients[index],
+                    &mut self.first_moment[index],
+                    &mut self.second_moment[index],
+                    count,
+                    grad_scale,
+                    learning_rate,
+                    ADAM_BETA1,
+                    ADAM_BETA2,
+                    ADAM_EPSILON,
+                    decay,
+                    bias1,
+                    bias2,
+                )
+                .map_err(|e| e.to_string())?;
         }
 
         Ok(CudaStepReport {
@@ -263,118 +274,164 @@ impl CudaLlmTrainer {
         let kv_heads = c.num_kv_heads;
         let head_dim = c.head_dim();
         let band = t.min(c.effective_window());
-        let final_gain = 1 + c.unique_layer_count() * 9;
+        let stride = layer_tensor_count(c);
+        let final_gain = 1 + c.unique_layer_count() * stride;
 
         // Tied output projection contributes to the same embedding
         // gradient later updated by the input-embedding scatter.
-        device.linear_backward_weights(
-            d_logits, &cache.final_normed, &mut self.gradients[0], t, h, vocab,
-        ).map_err(|e| e.to_string())?;
-        device.linear_backward_input(
-            d_logits, &self.model.parameters[0], &mut scratch.d_a, t, h, vocab,
-        ).map_err(|e| e.to_string())?;
-        device.rmsnorm_backward_gain(
-            &scratch.d_a, &cache.h_final, &cache.final_inv_rms,
-            &mut self.gradients[final_gain], t, h,
-        ).map_err(|e| e.to_string())?;
-        device.rmsnorm_backward_input(
-            &scratch.d_a, &cache.h_final, &self.model.parameters[final_gain],
-            &cache.final_inv_rms, &mut scratch.d_hidden, t, h,
-        ).map_err(|e| e.to_string())?;
+        device
+            .linear_backward_weights(d_logits, &cache.final_normed, &mut self.gradients[0], t, h, vocab)
+            .map_err(|e| e.to_string())?;
+        device
+            .linear_backward_input(d_logits, &self.model.parameters[0], &mut scratch.d_a, t, h, vocab)
+            .map_err(|e| e.to_string())?;
+        device
+            .rmsnorm_backward_gain(
+                &scratch.d_a,
+                &cache.h_final,
+                &cache.final_inv_rms,
+                &mut self.gradients[final_gain],
+                t,
+                h,
+            )
+            .map_err(|e| e.to_string())?;
+        device
+            .rmsnorm_backward_input(
+                &scratch.d_a,
+                &cache.h_final,
+                &self.model.parameters[final_gain],
+                &cache.final_inv_rms,
+                &mut scratch.d_hidden,
+                t,
+                h,
+            )
+            .map_err(|e| e.to_string())?;
 
         let layout = &cache.layout;
         for depth in (0..layout.depth()).rev() {
             let group = layout.group(depth);
-            let base = 1 + group * 9;
-            let weights = &self.model.parameters[base..base + 9];
+            let base = 1 + group * stride;
+            let weights = &self.model.parameters[base..base + stride];
+            let down = stride - 1;
             let grads = base;
 
             let layer = &cache.layers[depth];
             // MLP branch.
-            device.swiglu_forward(&layer.gate, &layer.up, &mut scratch.act, t * ffn)
+            device
+                .activation_forward(c.activation, &layer.gate, layer.up.as_ref(), &mut scratch.act, t * ffn)
                 .map_err(|e| e.to_string())?;
-            device.linear_backward_weights(
-                &scratch.d_hidden, &scratch.act, &mut self.gradients[grads + 8], t, ffn, h,
-            ).map_err(|e| e.to_string())?;
-            device.linear_backward_input(
-                &scratch.d_hidden, &weights[8], &mut scratch.d_act, t, ffn, h,
-            ).map_err(|e| e.to_string())?;
-            device.swiglu_backward(
-                &scratch.d_act, &layer.gate, &layer.up, &mut scratch.d_gate, &mut scratch.d_up, t * ffn,
-            ).map_err(|e| e.to_string())?;
-            device.linear_backward_weights(
-                &scratch.d_gate, &layer.normed2, &mut self.gradients[grads + 6], t, h, ffn,
-            ).map_err(|e| e.to_string())?;
-            device.linear_backward_weights(
-                &scratch.d_up, &layer.normed2, &mut self.gradients[grads + 7], t, h, ffn,
-            ).map_err(|e| e.to_string())?;
-            device.linear_backward_input(
-                &scratch.d_gate, &weights[6], &mut scratch.d_a, t, h, ffn,
-            ).map_err(|e| e.to_string())?;
-            device.linear_backward_input(
-                &scratch.d_up, &weights[7], &mut scratch.d_b, t, h, ffn,
-            ).map_err(|e| e.to_string())?;
-            device.add_inplace(&mut scratch.d_a, &scratch.d_b, t * h).map_err(|e| e.to_string())?;
-            device.rmsnorm_backward_gain(
-                &scratch.d_a, &layer.h_after_attn, &layer.inv_rms2,
-                &mut self.gradients[grads + 5], t, h,
-            ).map_err(|e| e.to_string())?;
-            device.rmsnorm_backward_input(
-                &scratch.d_a, &layer.h_after_attn, &weights[5], &layer.inv_rms2,
-                &mut scratch.d_c, t, h,
-            ).map_err(|e| e.to_string())?;
-            device.add_inplace(&mut scratch.d_hidden, &scratch.d_c, t * h)
+            device
+                .linear_backward_weights(&scratch.d_hidden, &scratch.act, &mut self.gradients[grads + down], t, ffn, h)
                 .map_err(|e| e.to_string())?;
+            device
+                .linear_backward_input(&scratch.d_hidden, &weights[down], &mut scratch.d_act, t, ffn, h)
+                .map_err(|e| e.to_string())?;
+            device
+                .activation_backward(
+                    c.activation,
+                    &scratch.d_act,
+                    &layer.gate,
+                    layer.up.as_ref(),
+                    &mut scratch.d_gate,
+                    scratch.d_up.as_mut(),
+                    t * ffn,
+                )
+                .map_err(|e| e.to_string())?;
+            device
+                .linear_backward_weights(&scratch.d_gate, &layer.normed2, &mut self.gradients[grads + 6], t, h, ffn)
+                .map_err(|e| e.to_string())?;
+            device
+                .linear_backward_input(&scratch.d_gate, &weights[6], &mut scratch.d_a, t, h, ffn)
+                .map_err(|e| e.to_string())?;
+            if let Some(d_up) = &scratch.d_up {
+                device
+                    .linear_backward_weights(d_up, &layer.normed2, &mut self.gradients[grads + 7], t, h, ffn)
+                    .map_err(|e| e.to_string())?;
+                device
+                    .linear_backward_input(d_up, &weights[7], &mut scratch.d_b, t, h, ffn)
+                    .map_err(|e| e.to_string())?;
+                device.add_inplace(&mut scratch.d_a, &scratch.d_b, t * h).map_err(|e| e.to_string())?;
+            }
+            device
+                .rmsnorm_backward_gain(
+                    &scratch.d_a,
+                    &layer.h_after_attn,
+                    &layer.inv_rms2,
+                    &mut self.gradients[grads + 5],
+                    t,
+                    h,
+                )
+                .map_err(|e| e.to_string())?;
+            device
+                .rmsnorm_backward_input(
+                    &scratch.d_a,
+                    &layer.h_after_attn,
+                    &weights[5],
+                    &layer.inv_rms2,
+                    &mut scratch.d_c,
+                    t,
+                    h,
+                )
+                .map_err(|e| e.to_string())?;
+            device.add_inplace(&mut scratch.d_hidden, &scratch.d_c, t * h).map_err(|e| e.to_string())?;
 
             // Attention branch.
-            device.linear_backward_weights(
-                &scratch.d_hidden, &layer.concat, &mut self.gradients[grads + 4], t, h, h,
-            ).map_err(|e| e.to_string())?;
-            device.linear_backward_input(
-                &scratch.d_hidden, &weights[4], &mut scratch.d_a, t, h, h,
-            ).map_err(|e| e.to_string())?;
-            device.attention_backward(
-                &scratch.d_a, &layer.q, &layer.k, &layer.v, &layer.probs,
-                &mut scratch.d_q, &mut scratch.d_k, &mut scratch.d_v,
-                t, heads, kv_heads, head_dim, band,
-            ).map_err(|e| e.to_string())?;
-            device.rope(&mut scratch.d_q, t, heads, head_dim, 0, c.rope_theta, true)
+            device
+                .linear_backward_weights(&scratch.d_hidden, &layer.concat, &mut self.gradients[grads + 4], t, h, h)
                 .map_err(|e| e.to_string())?;
-            device.rope(&mut scratch.d_k, t, kv_heads, head_dim, 0, c.rope_theta, true)
+            device
+                .linear_backward_input(&scratch.d_hidden, &weights[4], &mut scratch.d_a, t, h, h)
                 .map_err(|e| e.to_string())?;
-            device.linear_backward_weights(
-                &scratch.d_q, &layer.normed1, &mut self.gradients[grads + 1], t, h, h,
-            ).map_err(|e| e.to_string())?;
-            device.linear_backward_weights(
-                &scratch.d_k, &layer.normed1, &mut self.gradients[grads + 2], t, h, kv,
-            ).map_err(|e| e.to_string())?;
-            device.linear_backward_weights(
-                &scratch.d_v, &layer.normed1, &mut self.gradients[grads + 3], t, h, kv,
-            ).map_err(|e| e.to_string())?;
-            device.linear_backward_input(
-                &scratch.d_q, &weights[1], &mut scratch.d_a, t, h, h,
-            ).map_err(|e| e.to_string())?;
-            device.linear_backward_input(
-                &scratch.d_k, &weights[2], &mut scratch.d_b, t, h, kv,
-            ).map_err(|e| e.to_string())?;
-            device.linear_backward_input(
-                &scratch.d_v, &weights[3], &mut scratch.d_c, t, h, kv,
-            ).map_err(|e| e.to_string())?;
+            device
+                .attention_backward(
+                    &scratch.d_a,
+                    &layer.q,
+                    &layer.k,
+                    &layer.v,
+                    &layer.probs,
+                    &mut scratch.d_q,
+                    &mut scratch.d_k,
+                    &mut scratch.d_v,
+                    t,
+                    heads,
+                    kv_heads,
+                    head_dim,
+                    band,
+                )
+                .map_err(|e| e.to_string())?;
+            device.rope(&mut scratch.d_q, t, heads, head_dim, 0, c.rope_theta, true).map_err(|e| e.to_string())?;
+            device.rope(&mut scratch.d_k, t, kv_heads, head_dim, 0, c.rope_theta, true).map_err(|e| e.to_string())?;
+            device
+                .linear_backward_weights(&scratch.d_q, &layer.normed1, &mut self.gradients[grads + 1], t, h, h)
+                .map_err(|e| e.to_string())?;
+            device
+                .linear_backward_weights(&scratch.d_k, &layer.normed1, &mut self.gradients[grads + 2], t, h, kv)
+                .map_err(|e| e.to_string())?;
+            device
+                .linear_backward_weights(&scratch.d_v, &layer.normed1, &mut self.gradients[grads + 3], t, h, kv)
+                .map_err(|e| e.to_string())?;
+            device
+                .linear_backward_input(&scratch.d_q, &weights[1], &mut scratch.d_a, t, h, h)
+                .map_err(|e| e.to_string())?;
+            device
+                .linear_backward_input(&scratch.d_k, &weights[2], &mut scratch.d_b, t, h, kv)
+                .map_err(|e| e.to_string())?;
+            device
+                .linear_backward_input(&scratch.d_v, &weights[3], &mut scratch.d_c, t, h, kv)
+                .map_err(|e| e.to_string())?;
             device.add_inplace(&mut scratch.d_a, &scratch.d_b, t * h).map_err(|e| e.to_string())?;
             device.add_inplace(&mut scratch.d_a, &scratch.d_c, t * h).map_err(|e| e.to_string())?;
-            device.rmsnorm_backward_gain(
-                &scratch.d_a, &layer.h_in, &layer.inv_rms1,
-                &mut self.gradients[grads], t, h,
-            ).map_err(|e| e.to_string())?;
-            device.rmsnorm_backward_input(
-                &scratch.d_a, &layer.h_in, &weights[0], &layer.inv_rms1,
-                &mut scratch.d_c, t, h,
-            ).map_err(|e| e.to_string())?;
-            device.add_inplace(&mut scratch.d_hidden, &scratch.d_c, t * h)
+            device
+                .rmsnorm_backward_gain(&scratch.d_a, &layer.h_in, &layer.inv_rms1, &mut self.gradients[grads], t, h)
                 .map_err(|e| e.to_string())?;
+            device
+                .rmsnorm_backward_input(&scratch.d_a, &layer.h_in, &weights[0], &layer.inv_rms1, &mut scratch.d_c, t, h)
+                .map_err(|e| e.to_string())?;
+            device.add_inplace(&mut scratch.d_hidden, &scratch.d_c, t * h).map_err(|e| e.to_string())?;
         }
 
-        device.embedding_scatter_add(&cache.ids, &scratch.d_hidden, &mut self.gradients[0], t, vocab, h)
+        device
+            .embedding_scatter_add(&cache.ids, &scratch.d_hidden, &mut self.gradients[0], t, vocab, h)
             .map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -425,9 +482,11 @@ impl CudaLlmTrainer {
             let end = start + tensor.elements;
             let first_device = device.upload_f32(&first[start..end]).map_err(|e| e.to_string())?;
             let second_device = device.upload_f32(&second[start..end]).map_err(|e| e.to_string())?;
-            device.copy_f32(&first_device, &mut self.first_moment[index], tensor.elements)
+            device
+                .copy_f32(&first_device, &mut self.first_moment[index], tensor.elements)
                 .map_err(|e| e.to_string())?;
-            device.copy_f32(&second_device, &mut self.second_moment[index], tensor.elements)
+            device
+                .copy_f32(&second_device, &mut self.second_moment[index], tensor.elements)
                 .map_err(|e| e.to_string())?;
         }
         self.step = step;
@@ -463,11 +522,7 @@ impl CudaLlmTrainer {
 
     /// Restore a checkpoint produced by checkpoint_artifact. Shape and
     /// architecture checks happen before any live device parameters change.
-    pub fn restore_artifact(
-        &mut self,
-        device: &CudaLlmDevice,
-        artifact: &ModelArtifact,
-    ) -> Result<(), String> {
+    pub fn restore_artifact(&mut self, device: &CudaLlmDevice, artifact: &ModelArtifact) -> Result<(), String> {
         if artifact.format != CHECKPOINT_FORMAT || artifact.format_version != 1 {
             return Err("unsupported CUDA LLM checkpoint format or version".into());
         }
@@ -476,8 +531,10 @@ impl CudaLlmTrainer {
             return Err("checkpoint model configuration does not match this trainer".into());
         }
         let (weight_bytes, optimizer_bytes) = decode_checkpoint_payload(&artifact.payload)?;
-        if artifact.metadata.get("weights_bytes").and_then(|value| value.parse::<usize>().ok()) != Some(weight_bytes.len())
-            || artifact.metadata.get("optimizer_bytes").and_then(|value| value.parse::<usize>().ok()) != Some(optimizer_bytes.len())
+        if artifact.metadata.get("weights_bytes").and_then(|value| value.parse::<usize>().ok())
+            != Some(weight_bytes.len())
+            || artifact.metadata.get("optimizer_bytes").and_then(|value| value.parse::<usize>().ok())
+                != Some(optimizer_bytes.len())
         {
             return Err("checkpoint payload lengths do not match artifact metadata".into());
         }
@@ -493,10 +550,12 @@ impl CudaLlmTrainer {
         let flat = self.layout.flatten(&weights)?;
         let mut offset = 0usize;
         for (index, tensor) in self.layout.tensors().iter().enumerate() {
-            let end = offset.checked_add(tensor.elements)
+            let end = offset
+                .checked_add(tensor.elements)
                 .ok_or_else(|| "checkpoint parameter offset overflows usize".to_string())?;
             let uploaded = device.upload_f32(&flat[offset..end]).map_err(|e| e.to_string())?;
-            device.copy_f32(&uploaded, &mut self.model.parameters[index], tensor.elements)
+            device
+                .copy_f32(&uploaded, &mut self.model.parameters[index], tensor.elements)
                 .map_err(|e| e.to_string())?;
             offset = end;
         }
@@ -513,11 +572,7 @@ impl CudaLlmTrainer {
     }
 
     /// Restore moments from the canonical llm-core optimizer-state format.
-    pub fn restore_optimizer_state_bytes(
-        &mut self,
-        device: &CudaLlmDevice,
-        bytes: &[u8],
-    ) -> Result<(), String> {
+    pub fn restore_optimizer_state_bytes(&mut self, device: &CudaLlmDevice, bytes: &[u8]) -> Result<(), String> {
         let state = llm_core::model::AdamState::from_bytes(bytes, self.model.config())?;
         let (first, second, step) = state.parts();
         self.restore_optimizer_state(device, first, second, step)
@@ -528,18 +583,16 @@ impl CudaLlmTrainer {
     }
 }
 
-
-
 fn config_fingerprint(config: &ModelConfig) -> String {
     let sharing = match config.layer_sharing {
         LayerSharing::Off => "off".to_string(),
         LayerSharing::UniformGroups { unique_layers } => format!("uniform:{unique_layers}"),
-        LayerSharing::RecurrentCore {
-            prelude_layers, coda_layers, core_loop_min, core_loop_max,
-        } => format!("recurrent:{prelude_layers}:{coda_layers}:{core_loop_min}:{core_loop_max}"),
+        LayerSharing::RecurrentCore { prelude_layers, coda_layers, core_loop_min, core_loop_max } => {
+            format!("recurrent:{prelude_layers}:{coda_layers}:{core_loop_min}:{core_loop_max}")
+        }
     };
     format!(
-        "v1|layers={}|hidden={}|heads={}|kv_heads={}|context={}|vocab={}|rope={:08x}|ple={}|window={}|sharing={sharing}",
+        "v2|layers={}|hidden={}|heads={}|kv_heads={}|context={}|vocab={}|rope={:08x}|ple={}|window={}|activation={}|sharing={sharing}",
         config.num_layers,
         config.hidden_dim,
         config.num_heads,
@@ -549,13 +602,15 @@ fn config_fingerprint(config: &ModelConfig) -> String {
         config.rope_theta.to_bits(),
         config.use_ple,
         config.local_window,
+        config.activation.id(),
     )
 }
 
 fn encode_checkpoint_payload(weights: &[u8], optimizer: &[u8]) -> Result<Vec<u8>, String> {
     let weights_len = u64::try_from(weights.len()).map_err(|_| "weights payload is too large")?;
     let optimizer_len = u64::try_from(optimizer.len()).map_err(|_| "optimizer payload is too large")?;
-    let capacity = 24usize.checked_add(weights.len())
+    let capacity = 24usize
+        .checked_add(weights.len())
         .and_then(|value| value.checked_add(optimizer.len()))
         .ok_or_else(|| "checkpoint payload size overflows usize".to_string())?;
     let mut payload = Vec::with_capacity(capacity);
@@ -575,9 +630,10 @@ fn decode_checkpoint_payload(payload: &[u8]) -> Result<(&[u8], &[u8]), String> {
         .map_err(|_| "checkpoint weights length exceeds this platform's address space")?;
     let optimizer_len = usize::try_from(u64::from_le_bytes(payload[16..24].try_into().unwrap()))
         .map_err(|_| "checkpoint optimizer length exceeds this platform's address space")?;
-    let weights_end = 24usize.checked_add(weights_len)
-        .ok_or_else(|| "checkpoint weights length overflows usize".to_string())?;
-    let payload_end = weights_end.checked_add(optimizer_len)
+    let weights_end =
+        24usize.checked_add(weights_len).ok_or_else(|| "checkpoint weights length overflows usize".to_string())?;
+    let payload_end = weights_end
+        .checked_add(optimizer_len)
         .ok_or_else(|| "checkpoint optimizer length overflows usize".to_string())?;
     if payload_end != payload.len() {
         return Err("CUDA LLM checkpoint payload is truncated or has trailing data".into());
@@ -588,14 +644,20 @@ fn decode_checkpoint_payload(payload: &[u8]) -> Result<(&[u8], &[u8]), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use llm_core::{config::{LayerSharing, ModelConfig}, model::{self, AdamState}, ops};
+    use llm_core::{
+        config::{LayerSharing, ModelConfig},
+        model::{self, AdamState},
+        ops,
+    };
 
     fn max_f32_diff_from_bytes(left: &[u8], right: &[u8]) -> f32 {
         assert_eq!(left.len(), right.len());
         let (left_chunks, left_remainder) = left.as_chunks::<4>();
         let (right_chunks, right_remainder) = right.as_chunks::<4>();
         assert!(left_remainder.is_empty() && right_remainder.is_empty());
-        left_chunks.iter().zip(right_chunks.iter())
+        left_chunks
+            .iter()
+            .zip(right_chunks.iter())
             .map(|(a, b)| (f32::from_le_bytes(*a) - f32::from_le_bytes(*b)).abs())
             .fold(0.0f32, f32::max)
     }
@@ -633,12 +695,9 @@ mod tests {
         let layout = config.layer_layout(core_loops);
         for batch_index in 0..batch_size {
             let start = batch_index * rows;
-            let (logits, cache) = model::forward(
-                weights, config, &inputs[start..start + rows], &layout,
-            );
-            let (loss, d_logits) = ops::cross_entropy(
-                &logits, &targets[start..start + rows], rows, config.vocab_size(),
-            );
+            let (logits, cache) = model::forward(weights, config, &inputs[start..start + rows], &layout);
+            let (loss, d_logits) =
+                ops::cross_entropy(&logits, &targets[start..start + rows], rows, config.vocab_size());
             total_loss += loss;
             model::backward_into(weights, config, &cache, &d_logits, &mut gradients);
         }
@@ -691,17 +750,19 @@ mod tests {
 
         let mut cpu_weights = initial.clone();
         let mut cpu_adam = AdamState::new(&config);
-        let (cpu_loss, cpu_norm) = cpu_step(
-            &mut cpu_weights, &mut cpu_adam, &config, &inputs, &targets, lr, decay, clip, core_loops,
-        );
+        let (cpu_loss, cpu_norm) =
+            cpu_step(&mut cpu_weights, &mut cpu_adam, &config, &inputs, &targets, lr, decay, clip, core_loops);
 
         let device = CudaLlmDevice::new(0).expect("CUDA device and NVRTC must initialize");
         let mut cuda = CudaLlmTrainer::new(&device, config, &initial).unwrap();
-        let report = cuda.train_batch_with_core_loops(
-            &device, &inputs, &targets, lr, decay, clip, core_loops,
-        ).unwrap();
+        let report = cuda.train_batch_with_core_loops(&device, &inputs, &targets, lr, decay, clip, core_loops).unwrap();
         assert!((report.loss - cpu_loss).abs() <= 1e-3, "recurrent loss: CUDA={} CPU={}", report.loss, cpu_loss);
-        assert!((report.grad_norm - cpu_norm).abs() <= 2e-3, "recurrent grad norm: CUDA={} CPU={}", report.grad_norm, cpu_norm);
+        assert!(
+            (report.grad_norm - cpu_norm).abs() <= 2e-3,
+            "recurrent grad norm: CUDA={} CPU={}",
+            report.grad_norm,
+            cpu_norm
+        );
 
         let actual = cuda.download_weights(&device).unwrap().to_bytes();
         let expected = cpu_weights.to_bytes();
@@ -723,25 +784,33 @@ mod tests {
 
         let mut cpu_weights = initial.clone();
         let mut cpu_adam = AdamState::new(&config);
-        let (cpu_loss, cpu_norm) = cpu_step(
-            &mut cpu_weights, &mut cpu_adam, &config, &inputs, &targets, lr, decay, clip, None,
-        );
+        let (cpu_loss, cpu_norm) =
+            cpu_step(&mut cpu_weights, &mut cpu_adam, &config, &inputs, &targets, lr, decay, clip, None);
 
         let device = CudaLlmDevice::new(0).expect("CUDA device and NVRTC must initialize");
         let mut cuda = CudaLlmTrainer::new(&device, config, &initial).unwrap();
         let report = cuda.train_batch(&device, &inputs, &targets, lr, decay, clip).unwrap();
 
         assert!((report.loss - cpu_loss).abs() <= 1e-3, "loss: CUDA={} CPU={}", report.loss, cpu_loss);
-        assert!((report.grad_norm - cpu_norm).abs() <= 2e-3, "gradient norm: CUDA={} CPU={}", report.grad_norm, cpu_norm);
+        assert!(
+            (report.grad_norm - cpu_norm).abs() <= 2e-3,
+            "gradient norm: CUDA={} CPU={}",
+            report.grad_norm,
+            cpu_norm
+        );
 
         // A second update exercises the persistent Adam moments and
         // verifies that batch averaging/clipping stay aligned over time.
-        let (cpu_loss_2, cpu_norm_2) = cpu_step(
-            &mut cpu_weights, &mut cpu_adam, &config, &inputs, &targets, lr, decay, clip, None,
-        );
+        let (cpu_loss_2, cpu_norm_2) =
+            cpu_step(&mut cpu_weights, &mut cpu_adam, &config, &inputs, &targets, lr, decay, clip, None);
         let report_2 = cuda.train_batch(&device, &inputs, &targets, lr, decay, clip).unwrap();
         assert!((report_2.loss - cpu_loss_2).abs() <= 1e-3, "second loss: CUDA={} CPU={}", report_2.loss, cpu_loss_2);
-        assert!((report_2.grad_norm - cpu_norm_2).abs() <= 2e-3, "second gradient norm: CUDA={} CPU={}", report_2.grad_norm, cpu_norm_2);
+        assert!(
+            (report_2.grad_norm - cpu_norm_2).abs() <= 2e-3,
+            "second gradient norm: CUDA={} CPU={}",
+            report_2.grad_norm,
+            cpu_norm_2
+        );
 
         let cuda_weights = cuda.download_weights(&device).unwrap();
         let cpu_bytes = cpu_weights.to_bytes();

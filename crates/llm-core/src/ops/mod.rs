@@ -18,7 +18,7 @@ mod linear;
 mod loss;
 mod rope;
 
-pub use activation::{rmsnorm_bwd, rmsnorm_fwd, sigmoid, silu, silu_grad, swiglu_bwd, swiglu_fwd};
+pub use activation::{rmsnorm_bwd, rmsnorm_fwd};
 pub use attention::{attention_bwd, attention_fwd, attention_step, band_width, softmax_row_inplace};
 pub use linear::{linear_bwd, linear_fwd};
 pub use loss::{argmax, cross_entropy, distill_loss};

@@ -1,4 +1,4 @@
-//! RMSNorm and SwiGLU, the two nonlinearities the transformer block uses.
+//! RMSNorm. The feed-forward activations are `hmmly_ml_llm_ops::Activation`.
 
 /// RMSNorm forward. Returns `(y, inv_rms)`; `inv_rms` (one scalar per row)
 /// must be kept for the backward pass.
@@ -46,36 +46,6 @@ pub fn rmsnorm_bwd(
     (dx, dgain)
 }
 
-pub fn sigmoid(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
-}
-
-pub fn silu(x: f32) -> f32 {
-    x * sigmoid(x)
-}
-
-/// d(silu(x))/dx.
-pub fn silu_grad(x: f32) -> f32 {
-    let s = sigmoid(x);
-    s + x * s * (1.0 - s)
-}
-
-/// `SwiGLU(gate, up) = silu(gate) * up`, elementwise.
-pub fn swiglu_fwd(gate: &[f32], up: &[f32]) -> Vec<f32> {
-    gate.iter().zip(up).map(|(&g, &u)| silu(g) * u).collect()
-}
-
-/// Returns `(dgate, dup)`.
-pub fn swiglu_bwd(d_act: &[f32], gate: &[f32], up: &[f32]) -> (Vec<f32>, Vec<f32>) {
-    let mut dgate = vec![0.0f32; gate.len()];
-    let mut dup = vec![0.0f32; up.len()];
-    for i in 0..gate.len() {
-        dgate[i] = d_act[i] * up[i] * silu_grad(gate[i]);
-        dup[i] = d_act[i] * silu(gate[i]);
-    }
-    (dgate, dup)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,20 +73,5 @@ mod tests {
 
         let num_dgain = numerical_grad(&gain, |gg| loss_of(&x, gg), 1e-3);
         assert_close(&dgain, &num_dgain, 5e-2, "rmsnorm dgain");
-    }
-
-    #[test]
-    fn swiglu_gradient_check() {
-        let n = 6;
-        let gate = seeded_vec(30, n);
-        let up = seeded_vec(31, n);
-        let upstream = seeded_vec(32, n);
-
-        let (dgate, dup) = swiglu_bwd(&upstream, &gate, &up);
-        let loss_of = |g: &[f32], u: &[f32]| swiglu_fwd(g, u).iter().zip(&upstream).map(|(a, b)| a * b).sum::<f32>();
-        let num_dgate = numerical_grad(&gate, |g| loss_of(g, &up), 1e-3);
-        assert_close(&dgate, &num_dgate, 1e-3, "swiglu dgate");
-        let num_dup = numerical_grad(&up, |u| loss_of(&gate, u), 1e-3);
-        assert_close(&dup, &num_dup, 1e-3, "swiglu dup");
     }
 }

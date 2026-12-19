@@ -18,6 +18,7 @@ mod optimizer;
 pub use layer::LayerWeights;
 pub use optimizer::{clip_global_norm, AdamState, ADAM_BETA1, ADAM_BETA2, ADAM_EPS};
 
+use layer::ffn_projections;
 use layer::LayerCache;
 
 #[cfg(test)]
@@ -430,9 +431,8 @@ pub fn decode_step(weights: &ModelWeights, config: &ModelConfig, cache: &mut Gen
         }
 
         let (normed2, _) = ops::rmsnorm_fwd(&hidden, &layer.mlp_norm_gain, 1, h, RMS_EPS);
-        let gate = ops::linear_fwd(&normed2, &layer.w_gate, 1, h, config.ffn_dim());
-        let up = ops::linear_fwd(&normed2, &layer.w_up, 1, h, config.ffn_dim());
-        let act = ops::swiglu_fwd(&gate, &up);
+        let (gate, up) = ffn_projections(layer, &normed2, config, 1);
+        let act = config.activation.forward(&gate, &up).expect("projections match the activation");
         let mlp_out = ops::linear_fwd(&act, &layer.w_down, 1, config.ffn_dim(), h);
         for i in 0..h {
             hidden[i] += mlp_out[i];
@@ -648,6 +648,57 @@ mod tests {
             let diff = (analytic - numeric_grad).abs();
             let scale = analytic.abs().max(numeric_grad.abs()).max(1.0);
             assert!(diff / scale < 5e-2, "{name}[{idx}]: analytic={analytic} numeric={numeric_grad}");
+        }
+    }
+
+    /// The FFN weights of every activation, checked against numerical
+    /// differentiation through the whole model, so the gated and the
+    /// ungated layouts both backpropagate correctly.
+    #[test]
+    fn every_activation_passes_the_model_gradient_check() {
+        for activation in hmmly_ml_llm_ops::Activation::ALL {
+            let config = ModelConfig { activation, ..tiny_shape() };
+            assert_eq!(ModelWeights::init(&config, 1).param_count(), config.param_count(), "{}", activation.id());
+            let weights = ModelWeights::init(&config, 13);
+            let tokens = vec![5u32, 12, 200, 3, 65];
+            let targets = vec![12u32, 200, 3, 65, 9];
+            let layout = config.layer_layout(None);
+            let (logits, cache) = forward(&weights, &config, &tokens, &layout);
+            let (_, d_logits) = ops::cross_entropy(&logits, &targets, tokens.len(), config.vocab_size());
+            let grads = backward(&weights, &config, &cache, &d_logits);
+
+            let eps = 1e-3;
+            for (name, idx) in [("w_gate", 1usize), ("w_gate", 20), ("w_up", 4), ("w_down", 7)] {
+                if name == "w_up" && !activation.is_gated() {
+                    assert!(weights.layers[0].w_up.is_empty());
+                    continue;
+                }
+                fn pick<'a>(w: &'a mut ModelWeights, name: &str, idx: usize) -> &'a mut f32 {
+                    match name {
+                        "w_gate" => &mut w.layers[0].w_gate[idx],
+                        "w_up" => &mut w.layers[0].w_up[idx],
+                        _ => &mut w.layers[0].w_down[idx],
+                    }
+                }
+                let mut w_plus = weights.clone();
+                let mut w_minus = weights.clone();
+                *pick(&mut w_plus, name, idx) += eps;
+                *pick(&mut w_minus, name, idx) -= eps;
+                let numeric = (total_loss(&w_plus, &config, &tokens, &targets)
+                    - total_loss(&w_minus, &config, &tokens, &targets))
+                    / (2.0 * eps);
+                let analytic = match name {
+                    "w_gate" => grads.layers[0].w_gate[idx],
+                    "w_up" => grads.layers[0].w_up[idx],
+                    _ => grads.layers[0].w_down[idx],
+                };
+                let scale = analytic.abs().max(numeric.abs()).max(1.0);
+                assert!(
+                    (analytic - numeric).abs() / scale < 5e-2,
+                    "{} {name}[{idx}]: analytic={analytic} numeric={numeric}",
+                    activation.id()
+                );
+            }
         }
     }
 

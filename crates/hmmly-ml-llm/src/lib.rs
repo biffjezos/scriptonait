@@ -12,5 +12,4 @@ mod parameters;
 pub use cuda_model::CudaLlmModel;
 pub use cuda_trainer::{CudaLlmTrainer, CudaStepReport};
 
-pub use parameters::{ParameterLayout, ParameterTensor};
-
+pub use parameters::{layer_tensor_count, ParameterLayout, ParameterTensor};
