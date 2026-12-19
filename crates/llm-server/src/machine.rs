@@ -72,8 +72,9 @@ fn adapter_kind(device_type: &str) -> &'static str {
 }
 
 /// The report for a server whose actor runs `health`'s backend. Generation
-/// runs on the server's CPU whichever backend trains, so CPU inference is
-/// always there; CPU training is not implemented.
+/// runs on the server's CPU whichever backend trains: a GPU backend trains
+/// but does not generate, so only CPU is offered for inference. CPU training
+/// is not implemented.
 pub fn report(health: &HealthInfo) -> MachineReport {
     let active = health.backend.to_ascii_lowercase();
     let software = health.is_software;
@@ -91,7 +92,7 @@ pub fn report(health: &HealthInfo) -> MachineReport {
                 Role::no("software_adapter", "the adapter is a software renderer"),
             )
         } else {
-            (Role::yes(), Role::yes())
+            (Role::yes(), Role::no("not_implemented", "generation runs on the server's CPU"))
         };
         backends.push(BackendCaps {
             backend: name,
@@ -142,7 +143,7 @@ mod tests {
     #[test]
     fn a_cuda_server_trains_and_generates_on_cuda_only() {
         let r = report(&health("CUDA", false));
-        assert!(find(&r, "cuda").train.supported && find(&r, "cuda").infer.supported);
+        assert!(find(&r, "cuda").train.supported && !find(&r, "cuda").infer.supported);
         assert_eq!(find(&r, "cuda").compute_class.as_deref(), Some("pascal"));
         assert!(!find(&r, "wgpu").train.supported);
         assert!(find(&r, "cpu").infer.supported && !find(&r, "cpu").train.supported);

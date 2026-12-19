@@ -993,6 +993,9 @@ export class RemoteBackend extends Backend {
 
   async handleStopped(event, sessionId) {
     if (this.sessionId === sessionId) this.running = false;
+    this.emit('remote-phase', {
+      text: `Stopped at step ${Number(event.step).toLocaleString()}: ${event.reason}. Downloading the model from the server…`,
+    });
     try {
       await this.syncCheckpoint(sessionId, event.step, { final: true });
     } catch (error) {
