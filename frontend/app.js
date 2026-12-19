@@ -16,7 +16,7 @@ import { createBenchmarkTab } from './benchmark.js';
 import * as machine from './machine.js';
 import { FILE_TYPES, saveFileSupported, isCancelled, pickSaveFile, writeSaveFile, writeToHandle } from './save-file.js';
 import { LocalWasmBackend } from './backend/local-wasm-backend.js';
-import { RemoteBackend } from './backend/remote-backend.js';
+import { RemoteBackend, kernelBenchmarkText } from './backend/remote-backend.js';
 
 // --- Compute backend -----------------------------------------------------
 // `app.js` never touches the worker or a remote server directly — only a
@@ -474,13 +474,13 @@ attachSettingHelp();
 // for things that happened once and should be acknowledged and
 // forgotten.
 
-const notifier = createNotifier({ bar: $('notification-bar'), list: $('notification-log-list') });
+const notifier = createNotifier({ bar: $('notification-bar'), close: $('notification-close'), list: $('notification-log-list') });
 
 /// `level` is 'error' | 'info' | 'success'; `source` names the backend or
 /// tab it came from. The rules (what stays, what is only logged) are in
 /// notify.js.
-function notice(text, level = 'error', source = '') {
-  notifier.notice(text, level, source);
+function notice(text, level = 'error', source = '', key = '') {
+  notifier.notice(text, level, source, '', key);
 }
 
 /// Show a failure. The message is what goes on the bar; the first stack
@@ -492,10 +492,6 @@ function showError(error, source = '') {
     : '';
   notifier.notice(message, 'error', source, frame.trim());
   if (typeof error === 'object') console.error('scriptonait:', error);
-}
-
-function clearError() {
-  notifier.dismiss();
 }
 
 /// Run one action, posting a start notice immediately and exactly one
@@ -557,11 +553,11 @@ const SERVER_ROWS_SHOWN = 100;
 let lastServerError = '';
 function reportServerError(prefix, error) {
   const message = `${prefix}: ${(error && error.message) || error}`;
-  if (message !== lastServerError) showError(message);
+  if (message !== lastServerError) notifier.notice(message, 'error', '', '', 'server-read');
   lastServerError = message;
 }
 function serverReadOk() {
-  if (lastServerError) clearError();
+  if (lastServerError) notifier.resolve('server-read');
   lastServerError = '';
 }
 
@@ -1352,7 +1348,6 @@ $('generate-btn').addEventListener('click', async () => {
     showError('type what you want written first');
     return;
   }
-  clearError();
   notice('Generating…', 'info');
   generating = true;
   $('generate-btn').disabled = true;
@@ -1878,7 +1873,6 @@ async function syncSource(source) {
 /// nothing; storage and the model come after and are both allowed to
 /// fail. One unreadable file is reported by name and the rest continue.
 async function addSources(entries) {
-  clearError();
   const failures = [];
   const syncing = [];
   let added = 0;
@@ -2017,7 +2011,6 @@ async function startImportJob(entries, { fromLibrary = false } = {}) {
     showError('A download job is already running.');
     return;
   }
-  clearError();
   // A url already in the corpus is not fetched again; the list's own
   // metadata, if it has any, updates the source that is there.
   let skipped = 0;
@@ -2212,7 +2205,6 @@ function documentFileName(source, used) {
 }
 
 $('save-documents-btn').addEventListener('click', async () => {
-  clearError();
   // Before any await, like every other save: the picker needs the click.
   let handle = null;
   try {
@@ -2232,7 +2224,6 @@ if (typeof window.showDirectoryPicker !== 'function') {
   $('save-documents-folder-btn').hidden = true;
 }
 $('save-documents-folder-btn').addEventListener('click', async () => {
-  clearError();
   let directory;
   try {
     directory = await window.showDirectoryPicker({ mode: 'readwrite' });
@@ -3683,6 +3674,7 @@ const benchmarkRuns = () => Math.min(50, Math.max(1, Number($('bench-runs').valu
 const benchmarkTab = createBenchmarkTab({
   table: $('bench-table'),
   notice,
+  status: $('bench-status'),
   onBusy: (busy) => {
     $('bench-here-btn').disabled = busy;
     $('bench-server-btn').disabled = busy || !$('remote-server-url').value.trim();
@@ -3696,10 +3688,14 @@ const benchmarkTab = createBenchmarkTab({
     },
     server: {
       button: $('bench-server-btn'),
-      run: async () => {
+      run: async (progress) => {
         const server = await serverBackend();
         try {
-          return await server.call('kernel-benchmark', { ...benchmarkShapes(), runs: benchmarkRuns() });
+          return await server.call('kernel-benchmark', {
+            ...benchmarkShapes(),
+            runs: benchmarkRuns(),
+            onStatus: (status) => progress(kernelBenchmarkText(status)),
+          });
         } finally {
           server.close();
         }
@@ -3898,9 +3894,11 @@ async function refreshBackends() {
     const location = locationOf($(locationId).value);
     const report = await checkMachine(location);
     const chosen = machine.populate($(backendId), machine.options(report, role));
+    const key = `machine-${location}-${role}`;
+    if (chosen !== null) notifier.resolve(key);
     if (chosen === null) {
       const why = report.backends.map((b) => b[role].reason && b[role].reason.text).find(Boolean) || 'nothing is available';
-      notice(`${location === 'remote' ? 'The server' : 'This browser'} cannot ${role === 'train' ? 'train' : 'generate'}: ${why}`, 'error', location === 'remote' ? 'Remote' : 'Local');
+      notice(`${location === 'remote' ? 'The server' : 'This browser'} cannot ${role === 'train' ? 'train' : 'generate'}: ${why}`, 'error', location === 'remote' ? 'Remote' : 'Local', key);
     }
   }
   inferenceDevicePref = inferenceDeviceFromControls();
@@ -4021,7 +4019,6 @@ onStream('remote-recovered', ({ settings, history }) => {
 
 $('train-btn').addEventListener('click', async () => {
   if (training) return;
-  clearError();
   notice('Training…', 'info');
   training = true;
   latestTrainingCheckpoint = null;
@@ -4482,7 +4479,6 @@ $('import-input').addEventListener('change', async (event) => {
     event.target.value = '';
     return;
   }
-  clearError();
   notice(`Loading ${file.name}…`, 'info');
   try {
     const buffer = await file.arrayBuffer();
@@ -4552,7 +4548,6 @@ async function stopAndSnapshotProject() {
 }
 
 $('export-project-btn').addEventListener('click', async () => {
-  clearError();
   // Asked for immediately, before any await: the browser only honors
   // showSaveFilePicker while the call can still be traced back to this
   // click, and everything below (a full checkpoint export among it) is
@@ -4584,7 +4579,6 @@ $('export-project-btn').addEventListener('click', async () => {
 /// deliberately never calls establishProjectFile — a branch's file must
 /// never become the running project's own auto-save target.
 $('stage-btn').addEventListener('click', async () => {
-  clearError();
   if (!model) {
     showError('No model to continue yet.');
     return;
@@ -4609,7 +4603,6 @@ $('stage-btn').addEventListener('click', async () => {
 });
 
 $('branch-btn').addEventListener('click', async () => {
-  clearError();
   if (!model) {
     showError('No model to branch yet.');
     return;
@@ -4741,7 +4734,6 @@ $('import-project-input').addEventListener('change', async (event) => {
     event.target.value = '';
     return;
   }
-  clearError();
   // The same staged progress the page's own startup restore shows —
   // several real seconds of work (parsing the file, then the model,
   // corpus and history each round-tripping through the worker and
@@ -4848,7 +4840,6 @@ $('library-save-btn').addEventListener('click', async () => {
     return;
   }
   const name = $('library-name').value.trim() || libraryDefaultName();
-  clearError();
   $('library-save-btn').disabled = true;
   try {
     await withNotice('Saving to library', 'Saved to library', async () => {
@@ -4888,7 +4879,6 @@ $('library-list').addEventListener('click', async (event) => {
     if (!confirm(`Switch to "${entry.name}"? This replaces the current model, corpus, history and settings.`)) {
       return;
     }
-    clearError();
     notice(`Loading ${entry.name}…`, 'info');
     const buffer = await entry.blob.arrayBuffer();
     await applyProjectBuffer(buffer, entry.name);

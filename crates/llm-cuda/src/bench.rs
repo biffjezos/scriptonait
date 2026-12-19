@@ -181,20 +181,27 @@ fn bench_attention(device: &CudaLlmDevice, case: AttentionCase, runs: usize) -> 
 }
 
 /// Every matrix-multiply variant of this card's class on each GEMM case, and
-/// attention on each attention case, `runs` timed runs each.
+/// attention on each attention case, `runs` timed runs each. `progress` is
+/// told how many measurements are done of how many, and what comes next.
 pub fn bench_device(
     ordinal: u32,
     gemm: &[GemmCase],
     attention: &[AttentionCase],
     runs: usize,
+    progress: &mut dyn FnMut(usize, usize, &str),
 ) -> Result<Vec<Timing>, ComputeError> {
     let class = hmmly_compute_cuda::CudaRuntime::new(ordinal)?.class()?;
+    let variants = variants_for(class);
+    let total = variants.len() * gemm.len() + attention.len();
+    let mut done = 0;
     let mut out = Vec::new();
-    for variant in variants_for(class) {
+    for variant in variants {
         let id = variant.id();
         let device = CudaLlmDevice::with_variant(ordinal, &id)?;
         for &case in gemm {
+            progress(done, total, &format!("linear_fwd {id} {}x{}x{}", case.rows, case.input, case.output));
             out.push(bench_linear(&device, &id, case, runs)?);
+            done += 1;
         }
     }
     let device = CudaLlmDevice::new(ordinal)?;
@@ -202,8 +209,15 @@ pub fn bench_device(
         if case.head_dim > MAX_HEAD_DIM {
             return Err(ComputeError::Unsupported(format!("head dimension {} is past {MAX_HEAD_DIM}", case.head_dim)));
         }
+        progress(
+            done,
+            total,
+            &format!("attention t{} h{}/{} d{}", case.rows, case.heads, case.kv_heads, case.head_dim),
+        );
         out.extend(bench_attention(&device, case, runs)?);
+        done += 1;
     }
+    progress(total, total, "");
     Ok(out)
 }
 
@@ -229,7 +243,7 @@ mod tests {
     fn bench_runs_every_kernel_and_each_matches_the_reference() {
         let gemm = [GemmCase { rows: 256, input: 128, output: 192 }];
         let attention = [AttentionCase { rows: 64, heads: 4, kv_heads: 2, head_dim: 32, window: 32 }];
-        let timings = bench_device(0, &gemm, &attention, 3).unwrap();
+        let timings = bench_device(0, &gemm, &attention, 3, &mut |_, _, _| {}).unwrap();
         assert!(timings.iter().any(|t| t.id == "attention_bwd") && timings.iter().any(|t| t.id == "linear_fwd"));
         for t in timings {
             assert!(t.max_error < 1e-2, "{} {:?} off by {}", t.id, t.variant, t.max_error);

@@ -39,9 +39,14 @@ export function renderRows(table, rows) {
 }
 
 /// `targets` maps a name ('here', 'server') to `{button, run, load, save}`:
-/// `run()` resolves to rows, `load()` to the stored rows (or null), `save(rows)`
+/// `run(progress)` resolves to rows (`progress(text)` shows where it is), `load()` to the stored rows (or null), `save(rows)`
 /// stores them. `notice` reports starts, ends and failures.
-export function createBenchmarkTab({ table, targets, notice, onBusy = () => {} }) {
+export function createBenchmarkTab({ table, targets, notice, onBusy = () => {}, status = null }) {
+  const setStatus = (text) => {
+    if (!status) return;
+    status.textContent = text;
+    status.hidden = !text;
+  };
   let busy = false;
   const byTarget = {};
 
@@ -58,7 +63,7 @@ export function createBenchmarkTab({ table, targets, notice, onBusy = () => {} }
     onBusy(true);
     notice(`Benchmarking ${name}…`, 'info', name);
     try {
-      const rows = await target.run();
+      const rows = await target.run(setStatus);
       await target.save(rows);
       show(name, rows);
       notice(`Benchmark of ${name} done.`, 'success', name);
@@ -66,6 +71,7 @@ export function createBenchmarkTab({ table, targets, notice, onBusy = () => {} }
       notice(`Benchmark failed: ${(error && error.message) || error}`, 'error', name);
     } finally {
       busy = false;
+      setStatus('');
       onBusy(false);
     }
   }

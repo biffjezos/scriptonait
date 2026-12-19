@@ -27,6 +27,7 @@ enum Outcome {
 pub struct Job {
     started: Instant,
     phase: Mutex<&'static str>,
+    label: Mutex<String>,
     done: AtomicUsize,
     total: AtomicUsize,
     outcome: Mutex<Outcome>,
@@ -41,6 +42,8 @@ pub struct Job {
 pub struct JobStatus {
     pub state: &'static str,
     pub phase: &'static str,
+    /// What the job is working on right now, for the page to show.
+    pub label: String,
     pub done: usize,
     pub total: usize,
     pub elapsed_seconds: f64,
@@ -55,6 +58,7 @@ impl Job {
         Self {
             started: Instant::now(),
             phase: Mutex::new(""),
+            label: Mutex::new(String::new()),
             done: AtomicUsize::new(0),
             total: AtomicUsize::new(0),
             outcome: Mutex::new(Outcome::Running),
@@ -82,6 +86,11 @@ impl Job {
         *self.phase.lock().unwrap() = phase;
         self.total.store(total, Ordering::Relaxed);
         self.done.store(done, Ordering::Relaxed);
+    }
+
+    /// Names what the job is working on right now.
+    pub fn set_label(&self, label: String) {
+        *self.label.lock().unwrap() = label;
     }
 
     /// Seconds since the job was started, the one clock a job's own deadline
@@ -116,6 +125,7 @@ impl Job {
         JobStatus {
             state,
             phase: *self.phase.lock().unwrap(),
+            label: self.label.lock().unwrap().clone(),
             done: self.done.load(Ordering::Relaxed),
             total: self.total.load(Ordering::Relaxed),
             elapsed_seconds: end.duration_since(self.started).as_secs_f64(),

@@ -240,6 +240,20 @@ pub struct CudaLlmDevice {
     info: DeviceInfo,
 }
 
+/// Threads in a block of the attention kernels, which run one warp per
+/// (query row, head).
+const ATTENTION_BLOCK: u32 = 128;
+const WARP: usize = 32;
+
+/// The launch of `warps` warps for the attention kernels.
+fn attention_launch(warps: usize) -> Result<LaunchConfig, ComputeError> {
+    let threads =
+        warps.checked_mul(WARP).ok_or_else(|| ComputeError::Unsupported("attention is too large to launch".into()))?;
+    let blocks = u32::try_from(threads.div_ceil(ATTENTION_BLOCK as usize))
+        .map_err(|_| ComputeError::Unsupported("attention is too large to launch".into()))?;
+    Ok(LaunchConfig { grid_dim: (blocks, 1, 1), block_dim: (ATTENTION_BLOCK, 1, 1), shared_mem_bytes: 0 })
+}
+
 impl CudaLlmDevice {
     /// Initialize a real CUDA device and compile the LLM kernels with NVRTC.
     /// This deliberately has no CPU or wgpu fallback.
@@ -946,6 +960,11 @@ impl CudaLlmDevice {
         if heads == 0 || kv_heads == 0 || head_dim == 0 || !heads.is_multiple_of(kv_heads) || band == 0 {
             return Err(ComputeError::Unsupported("invalid grouped-query attention dimensions".into()));
         }
+        if head_dim > MAX_HEAD_DIM {
+            return Err(ComputeError::Unsupported(format!(
+                "head dimension {head_dim} is past the {MAX_HEAD_DIM} the attention kernels hold"
+            )));
+        }
         let tasks = self.checked_product(rows, heads)?;
         if tasks == 0 {
             return Ok(());
@@ -964,7 +983,7 @@ impl CudaLlmDevice {
         b.arg(&d);
         b.arg(&bw);
         unsafe {
-            b.launch(LaunchConfig::for_num_elems(tasks as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
+            b.launch(attention_launch(tasks)?).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
         Ok(())
     }
@@ -1006,7 +1025,7 @@ impl CudaLlmDevice {
         }
         if head_dim > MAX_HEAD_DIM {
             return Err(ComputeError::Unsupported(format!(
-                "head dimension {head_dim} is past the {MAX_HEAD_DIM} the attention backward kernel holds"
+                "head dimension {head_dim} is past the {MAX_HEAD_DIM} the attention kernels hold"
             )));
         }
         let tasks = self.checked_product(rows, heads)?;
@@ -1034,7 +1053,7 @@ impl CudaLlmDevice {
         b.arg(&d);
         b.arg(&bw);
         unsafe {
-            b.launch(LaunchConfig::for_num_elems(tasks as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
+            b.launch(attention_launch(tasks)?).map_err(|e| ComputeError::Launch(e.to_string()))?;
         }
         Ok(())
     }
