@@ -3,6 +3,7 @@ mod auth;
 mod generation;
 mod gpu_actor;
 mod jobs;
+mod kernel_choice;
 mod library;
 mod memory;
 mod protocol;

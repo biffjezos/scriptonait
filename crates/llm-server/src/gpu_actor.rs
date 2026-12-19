@@ -503,6 +503,8 @@ impl TrainSettings {
 }
 
 pub struct HealthInfo {
+    /// The kernel variant a CUDA device runs; `None` on other backends.
+    pub kernel_variant: Option<String>,
     pub adapter: String,
     pub backend: String,
     pub device_type: String,
@@ -677,6 +679,7 @@ fn kernel_benchmark(
     ctx: &GpuBackend,
     cases: &KernelCases,
     runs: usize,
+    data_dir: Option<&std::path::Path>,
     job: &crate::jobs::Job,
 ) -> Result<Vec<llm_core::bench::BenchResult>, String> {
     job.report("cpu", 0, 2);
@@ -704,7 +707,15 @@ fn kernel_benchmark(
             rate: t.rate,
             unit: t.unit.into(),
             max_error: Some(t.max_error),
+            selected: false,
         }));
+    }
+    llm_core::bench::mark_selected(&mut results);
+    #[cfg(feature = "cuda")]
+    if let (GpuBackend::Cuda(device), Some(dir)) = (ctx, data_dir) {
+        if let Some(variant) = llm_core::bench::chosen_variant(&results, "cuda", "linear_fwd") {
+            crate::kernel_choice::save(dir, device.class().name(), &variant)?;
+        }
     }
     job.report("done", 2, 2);
     Ok(results)
@@ -713,6 +724,7 @@ fn kernel_benchmark(
 fn health_info(ctx: &GpuBackend) -> HealthInfo {
     match ctx {
         GpuBackend::Wgpu(device) => HealthInfo {
+            kernel_variant: None,
             adapter: device.adapter_name.clone(),
             backend: device.backend.clone(),
             device_type: device.device_type.clone(),
@@ -721,6 +733,7 @@ fn health_info(ctx: &GpuBackend) -> HealthInfo {
         GpuBackend::Cuda(device) => {
             let info = device.info();
             HealthInfo {
+                kernel_variant: Some(device.variant().to_string()),
                 adapter: info.name.clone(),
                 backend: "CUDA".into(),
                 device_type: "DiscreteGpu".into(),
@@ -1014,7 +1027,13 @@ pub fn spawn(persist: Persist, backend: Backend) -> Result<GpuActorHandle, Strin
             let ctx = match backend {
                 Backend::Wgpu => pollster::block_on(GpuContext::new()).map(GpuBackend::Wgpu),
                 Backend::Cuda { ordinal } => {
-                    CudaLlmDevice::new(ordinal).map(GpuBackend::Cuda).map_err(|e| e.to_string())
+                    let stored = persist
+                        .data_dir
+                        .as_deref()
+                        .and_then(|dir| crate::kernel_choice::load(dir, llm_cuda::class_name(ordinal).ok()?));
+                    CudaLlmDevice::with_preferred_variant(ordinal, stored.as_deref())
+                        .map(GpuBackend::Cuda)
+                        .map_err(|e| e.to_string())
                 }
             };
             let ctx = match ctx {
@@ -1267,7 +1286,7 @@ fn handle(
         }
 
         Command::KernelBenchmark { cases, runs, job, reply } => {
-            let _ = reply.send(kernel_benchmark(ctx, &cases, runs, &job));
+            let _ = reply.send(kernel_benchmark(ctx, &cases, runs, persist.data_dir.as_deref(), &job));
         }
 
         Command::GetOptimizerState { session_id, reply } => {

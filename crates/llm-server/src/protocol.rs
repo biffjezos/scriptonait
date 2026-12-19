@@ -331,6 +331,9 @@ pub struct HealthResponse {
     pub device_type: String,
     #[serde(rename = "isSoftware")]
     pub is_software: bool,
+    /// The kernel variant a CUDA device runs.
+    #[serde(rename = "kernelVariant")]
+    pub kernel_variant: Option<String>,
 }
 
 #[derive(Serialize)]

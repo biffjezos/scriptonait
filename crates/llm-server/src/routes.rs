@@ -140,6 +140,7 @@ async fn health(State(state): State<AppState>) -> Response {
             backend: info.backend,
             device_type: info.device_type,
             is_software: info.is_software,
+            kernel_variant: info.kernel_variant,
         })
         .into_response(),
         Err(err) => error_response(StatusCode::SERVICE_UNAVAILABLE, err),

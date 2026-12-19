@@ -21,6 +21,11 @@ macro_rules! kernel_file {
     };
 }
 
+/// The name of the kernel class of card `ordinal`, as a stored choice records it.
+pub fn class_name(ordinal: u32) -> Result<&'static str, ComputeError> {
+    Ok(CudaRuntime::new(ordinal)?.class()?.name())
+}
+
 /// `LLM_MAX_HEAD_DIM` in attention.cuh; a test keeps the two equal.
 pub const MAX_HEAD_DIM: usize = 256;
 
@@ -165,6 +170,7 @@ pub struct CudaLlmDevice {
     adamw_kernel: CudaFunction,
     gemm_kernel: CudaFunction,
     gemm_tile: GemmTile,
+    variant: String,
     class: GpuClass,
     embedding_gather_kernel: CudaFunction,
     embedding_scatter_add_kernel: CudaFunction,
@@ -186,25 +192,36 @@ impl CudaLlmDevice {
     /// Initialize a real CUDA device and compile the LLM kernels with NVRTC.
     /// This deliberately has no CPU or wgpu fallback.
     pub fn new(ordinal: u32) -> Result<Self, ComputeError> {
-        Self::with_sources(ordinal, &KERNEL_SOURCES)
+        Self::with_preferred_variant(ordinal, None)
     }
 
-    /// The device running the kernel variant `id` (see [`variants_for`]);
-    /// [`Self::new`] runs the class's first, its default.
+    /// The device running the kernel variant `preferred`, or the class's
+    /// default when none is named or the class has no such variant (a stored
+    /// choice from another card). Which one ran is [`Self::variant`].
+    pub fn with_preferred_variant(ordinal: u32, preferred: Option<&str>) -> Result<Self, ComputeError> {
+        let runtime = CudaRuntime::new(ordinal)?;
+        let variants = variants_for(runtime.class()?);
+        let chosen = preferred.and_then(|id| variants.iter().find(|v| v.id() == id)).unwrap_or(&variants[0]);
+        Self::from_runtime(runtime, &chosen.sources, chosen.id())
+    }
+
+    /// The device running exactly the kernel variant `id` (see
+    /// [`variants_for`]); an error if the card's class has none.
     pub fn with_variant(ordinal: u32, id: &str) -> Result<Self, ComputeError> {
         let runtime = CudaRuntime::new(ordinal)?;
         let class = runtime.class()?;
         let variant = variants_for(class).into_iter().find(|v| v.id() == id).ok_or_else(|| {
             ComputeError::Unsupported(format!("the {} class has no kernel variant {id:?}", class.name()))
         })?;
-        Self::from_runtime(runtime, &variant.sources)
+        Self::from_runtime(runtime, &variant.sources, variant.id())
     }
 
-    fn with_sources(ordinal: u32, sources: &KernelSources) -> Result<Self, ComputeError> {
-        Self::from_runtime(CudaRuntime::new(ordinal)?, sources)
+    /// The id of the kernel variant this device runs.
+    pub fn variant(&self) -> &str {
+        &self.variant
     }
 
-    fn from_runtime(runtime: CudaRuntime, sources: &KernelSources) -> Result<Self, ComputeError> {
+    fn from_runtime(runtime: CudaRuntime, sources: &KernelSources, variant: String) -> Result<Self, ComputeError> {
         let ordinal = runtime.info().ordinal;
         let compiled = runtime.compile_kernels(sources)?;
         let gemm_tile = GemmTile::from_entry(sources.entry_for(compiled.class)?.1.text)?;
@@ -265,6 +282,7 @@ impl CudaLlmDevice {
             adamw_kernel,
             gemm_kernel,
             gemm_tile,
+            variant,
             class: compiled.class,
             embedding_gather_kernel,
             embedding_scatter_add_kernel,
