@@ -1,3 +1,4 @@
+pub mod bench;
 mod bf16;
 pub mod checkpoint;
 pub mod config;
