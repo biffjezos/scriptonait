@@ -58,6 +58,18 @@ is a question for the Benchmark tab, not an assumption.
 | *Incremental BPE Tokenization*, 2026 ([arXiv:2605.30813](https://arxiv.org/abs/2605.30813)), *preprint* | Reported up to about 3x over Hugging Face tokenizers. |
 | *BlockBPE: Parallel BPE Tokenization*, 2025 ([arXiv:2507.11941](https://arxiv.org/abs/2507.11941)), *preprint* | GPU-parallel BPE. Not adopted: it drops regex pre-tokenization at some quality cost. |
 
+## Options considered next (not implemented)
+
+| Source | Option it would add |
+|---|---|
+| Shazeer, *GLU Variants Improve Transformer*, 2020 ([arXiv:2002.05202](https://arxiv.org/abs/2002.05202)); Narang et al., *Do Transformer Modifications Transfer Across Implementations and Applications?*, 2021 ([arXiv:2102.11972](https://arxiv.org/abs/2102.11972)) | Feed-forward activation as a choice: SwiGLU (today), GeGLU. Replicated as better than ReLU. |
+| So et al., *Primer*, 2021 ([arXiv:2109.08668](https://arxiv.org/abs/2109.08668)) | Squared ReLU: no gate matrix, so fewer parameters. A 2026 study ([arXiv:2605.20798](https://arxiv.org/abs/2605.20798), *preprint*) finds its advantage shrinking with scale. |
+| Provilkov, Emelianenko & Voita, *BPE-Dropout*, ACL 2020 ([arXiv:1910.13267](https://arxiv.org/abs/1910.13267)) | Tokenizer option: randomly skip merges while encoding training text; plain BPE at generation. |
+| Kudo, *Subword Regularization*, ACL 2018 ([arXiv:1804.10959](https://arxiv.org/abs/1804.10959)) | Tokenizer option: a unigram-language-model vocabulary instead of BPE. |
+
+Each needs the CPU reference, the WGSL and CUDA kernels where it touches
+them, a checkpoint field and a gradient check before it can be offered.
+
 ## WebGPU and browser CPU
 
 | Source | Used for |
