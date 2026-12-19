@@ -35,6 +35,8 @@ pub struct Device {
     pub name: String,
     /// "discrete", "integrated", "virtual", "software" or "unknown".
     pub adapter: &'static str,
+    /// What the device holds, when it can say.
+    pub memory_bytes: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -99,6 +101,7 @@ pub fn report(health: &HealthInfo) -> MachineReport {
                 vec![Device {
                     name: health.adapter.clone(),
                     adapter: if software { "software" } else { adapter_kind(&health.device_type) },
+                    memory_bytes: health.memory_bytes,
                 }]
             } else {
                 Vec::new()
@@ -128,6 +131,7 @@ mod tests {
             backend: backend.into(),
             device_type: "DiscreteGpu".into(),
             is_software: software,
+            memory_bytes: Some(8 << 30),
         }
     }
 
@@ -154,5 +158,11 @@ mod tests {
         let wgpu = find(&r, "wgpu");
         assert!(!wgpu.train.supported);
         assert_eq!(wgpu.train.reason.as_ref().unwrap().code, "software_adapter");
+    }
+
+    #[test]
+    fn the_device_reports_its_memory() {
+        let r = report(&health("CUDA", false));
+        assert_eq!(find(&r, "cuda").devices[0].memory_bytes, Some(8 << 30));
     }
 }

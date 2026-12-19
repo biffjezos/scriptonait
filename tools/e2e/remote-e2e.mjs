@@ -251,6 +251,7 @@ try {
   await returning.backend.call('stop', { target: 'train' });
   await until('the stop', () => returning.events.stopped.length > 0 && longRun.events.stopped.length > 0);
   check('Stop ends the run and both pages hear it', returning.events.stopped[0].reason === 'stopped' || returning.events.stopped[0].reason === 'finished', returning.events.stopped[0].reason);
+  check('the server says what the run is doing and why it ended', run.events.phases.some((p) => /^Training on (CUDA|WebGPU)/.test(p)) && returning.events.phases.some((p) => /^Stopped at step \d+: .*Saving the model/.test(p)), returning.events.phases.slice(-3).join(' | '));
   check('the final checkpoint arrives after Stop', returning.events.checkpoints.length >= 2, returning.events.checkpoints.map((c) => c.step).join(', '));
   const gone = await api('GET', `/session/${second.sessionId}`);
   check('the server keeps the stopped model on its volume', gone.status === 200 || gone.status === 404, `HTTP ${gone.status} ${gone.json && gone.json.state}`);

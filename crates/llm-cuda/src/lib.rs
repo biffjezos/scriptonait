@@ -12,7 +12,7 @@ pub mod bench;
 use std::sync::Arc;
 
 use cudarc::driver::{CudaFunction, CudaSlice, LaunchConfig, PushKernelArg};
-use hmmly_compute::{ComputeBackend, ComputeDevice, ComputeError, DeviceInfo};
+use hmmly_compute::{ComputeDevice, ComputeError, DeviceInfo};
 use hmmly_compute_cuda::{CudaRuntime, GpuClass, KernelSources, SourceFile};
 use llm_core::config::Activation;
 
@@ -288,7 +288,7 @@ impl CudaLlmDevice {
     }
 
     fn from_runtime(runtime: CudaRuntime, sources: &KernelSources, variant: String) -> Result<Self, ComputeError> {
-        let ordinal = runtime.info().ordinal;
+        let info = runtime.info().clone();
         let compiled = runtime.compile_kernels(sources)?;
         let gemm_tile = GemmTile::from_entry(sources.entry_for(compiled.class)?.1.text)?;
         let module = compiled.module;
@@ -364,12 +364,7 @@ impl CudaLlmDevice {
             cross_entropy_kernel,
             reduce_sum_kernel,
             reduce_sumsq_kernel,
-            info: DeviceInfo {
-                backend: ComputeBackend::Cuda,
-                ordinal,
-                name: format!("NVIDIA CUDA device {ordinal}"),
-                total_memory_bytes: None,
-            },
+            info,
         })
     }
 

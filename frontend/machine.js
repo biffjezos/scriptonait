@@ -119,7 +119,11 @@ export function cleanReport(raw) {
       backend: text(b.backend, 20),
       train: cleanRole(b.train),
       infer: cleanRole(b.infer),
-      devices: (Array.isArray(b.devices) ? b.devices : []).slice(0, 16).map((d) => ({ name: text(d.name, 120), adapter: text(d.adapter, 20) })),
+      devices: (Array.isArray(b.devices) ? b.devices : []).slice(0, 16).map((d) => ({
+        name: text(d.name, 120),
+        adapter: text(d.adapter, 20),
+        memoryBytes: Number.isFinite(d.memory_bytes) && d.memory_bytes > 0 ? d.memory_bytes : null,
+      })),
       compute_class: typeof b.compute_class === 'string' ? text(b.compute_class, 20) : null,
     })),
   };

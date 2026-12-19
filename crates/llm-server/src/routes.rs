@@ -124,6 +124,7 @@ async fn list_sessions(State(state): State<AppState>) -> Response {
                     settings: None,
                     history: Vec::new(),
                     latest: None,
+                    phase: None,
                 });
             }
         }
@@ -480,8 +481,8 @@ async fn stop_training(State(state): State<AppState>, Path(id): Path<String>) ->
 /// already sends, so `remote-backend.js` can hand it straight to
 /// `app.js`'s existing `onStream` handlers.
 async fn train_events(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    let receiver = match state.gpu.subscribe_train_events(&id) {
-        Some(TrainStream::Live(receiver)) => receiver,
+    let (receiver, phase) = match state.gpu.subscribe_train_events(&id) {
+        Some(TrainStream::Live { receiver, phase }) => (receiver, phase),
         // A run that ended before this page connected: say how, once.
         Some(TrainStream::Finished(event)) => {
             let json = serde_json::to_string(&event).unwrap_or_default();
@@ -495,7 +496,10 @@ async fn train_events(State(state): State<AppState>, Path(id): Path<String>) -> 
             )
         }
     };
-    let stream = BroadcastStream::new(receiver).map(|item| {
+    // What the run is doing now comes first: a page that connects after the
+    // run began would otherwise never hear it.
+    let current = tokio_stream::iter(phase.map(Ok));
+    let stream = current.chain(BroadcastStream::new(receiver)).map(|item| {
         let event = match item {
             Ok(event) => {
                 let json = serde_json::to_string(&event).unwrap_or_default();

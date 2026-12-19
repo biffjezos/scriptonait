@@ -764,6 +764,7 @@ export class RemoteBackend extends Backend {
     const controller = new AbortController();
     this.abortController = controller;
     const following = () => !controller.signal.aborted && this.sessionId === sessionId;
+    this.streamOpens = 0;
     let attempt = 0;
     while (following()) {
       if (attempt > 0) {
@@ -820,7 +821,7 @@ export class RemoteBackend extends Backend {
         error.status = res.status;
         throw error;
       }
-      this.emit('remote-connection', { state: 'connected' });
+      this.emit('remote-connection', { state: 'connected', again: this.streamOpens++ > 0 });
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
@@ -921,6 +922,7 @@ export class RemoteBackend extends Backend {
       return null;
     }
     if (event.type === 'train-progress') this.handleProgress(event, sessionId);
+    else if (event.type === 'train-phase') this.emit('remote-phase', { text: String(event.text || '') });
     else if (event.type === 'train-stopped') await this.handleStopped(event, sessionId);
     return event.type || null;
   }
