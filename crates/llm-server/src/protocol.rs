@@ -400,3 +400,60 @@ mod tests {
         assert!(refused(|r| r.repetition_penalty = f32::INFINITY).contains("repetition_penalty"));
     }
 }
+
+/// One projection to time: `rows` inputs of `input` values to `output` values.
+#[derive(Deserialize)]
+pub struct KernelCase {
+    pub rows: usize,
+    pub input: usize,
+    pub output: usize,
+}
+
+/// Which shapes to time and how many timed runs of each. The shapes come
+/// from the model's shape in Settings, not from a list kept here.
+#[derive(Deserialize)]
+pub struct KernelBenchmarkRequest {
+    pub cases: Vec<KernelCase>,
+    pub runs: usize,
+}
+
+impl KernelBenchmarkRequest {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.cases.is_empty() || self.cases.len() > 16 {
+            return Err("cases must hold 1 to 16 shapes".into());
+        }
+        if !(1..=50).contains(&self.runs) {
+            return Err("runs must be 1 to 50".into());
+        }
+        for c in &self.cases {
+            if [c.rows, c.input, c.output].iter().any(|d| !(1..=65536).contains(d)) {
+                return Err("every dimension must be 1 to 65536".into());
+            }
+            if c.rows.saturating_mul(c.input).max(c.output.saturating_mul(c.input)).max(c.rows.saturating_mul(c.output))
+                > 1 << 28
+            {
+                return Err("a shape this large does not fit the benchmark's buffers".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod kernel_benchmark_tests {
+    use super::*;
+
+    fn request(rows: usize, runs: usize) -> KernelBenchmarkRequest {
+        KernelBenchmarkRequest { cases: vec![KernelCase { rows, input: 512, output: 512 }], runs }
+    }
+
+    #[test]
+    fn a_kernel_benchmark_request_is_bounded() {
+        assert!(request(2048, 5).validate().is_ok());
+        assert!(request(0, 5).validate().is_err());
+        assert!(request(2048, 0).validate().is_err());
+        assert!(request(2048, 51).validate().is_err());
+        assert!(request(65537, 5).validate().is_err());
+        assert!(KernelBenchmarkRequest { cases: vec![], runs: 5 }.validate().is_err());
+    }
+}

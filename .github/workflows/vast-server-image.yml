@@ -1,6 +1,9 @@
 name: Build and publish Vast.ai GPU server image
 
 on:
+  # Publishes the chosen branch as an image tagged with the branch name,
+  # never as latest or gpu, which stay what dev built.
+  workflow_dispatch:
   push:
     branches:
       - dev
@@ -68,8 +71,9 @@ jobs:
         with:
           images: ${{ env.IMAGE_NAME }}
           tags: |
-            type=raw,value=latest
-            type=raw,value=gpu
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/dev' }}
+            type=raw,value=gpu,enable=${{ github.ref == 'refs/heads/dev' }}
+            type=ref,event=branch,enable=${{ github.event_name == 'workflow_dispatch' }}
             type=sha,format=long
 
       - name: Build (publish only from dev)
@@ -79,7 +83,7 @@ jobs:
           file: Dockerfile.vast
           build-args: |
             VCS_REF=${{ github.sha }}
-          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+          push: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || github.event_name == 'workflow_dispatch' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

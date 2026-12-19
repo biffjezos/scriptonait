@@ -663,6 +663,40 @@ fn save_snapshot(dir: &Path, id: &str, session: &Session) -> Result<(), String> 
     Ok(())
 }
 
+/// The CPU cases, then each CUDA kernel variant on `cases`. One result
+/// shape for all of it; a backend with no kernel variants reports the CPU
+/// cases only.
+fn kernel_benchmark(
+    ctx: &GpuBackend,
+    cases: &[(usize, usize, usize)],
+    runs: usize,
+    job: &crate::jobs::Job,
+) -> Result<Vec<llm_core::bench::BenchResult>, String> {
+    job.report("cpu", 0, 2);
+    let start = std::time::Instant::now();
+    let mut clock = || start.elapsed().as_secs_f64() * 1000.0;
+    let mut results = llm_core::bench::run_cpu(&mut clock);
+    job.report("kernels", 1, 2);
+    #[cfg(feature = "cuda")]
+    if let GpuBackend::Cuda(device) = ctx {
+        let cases: Vec<_> =
+            cases.iter().map(|&(rows, input, output)| llm_cuda::bench::GemmCase { rows, input, output }).collect();
+        let timings = llm_cuda::bench::bench_gemm(device.info().ordinal, &cases, runs).map_err(|e| e.to_string())?;
+        results.extend(timings.into_iter().map(|t| llm_core::bench::BenchResult {
+            backend: "cuda".into(),
+            id: "linear_fwd".into(),
+            variant: Some(t.variant),
+            shape: format!("{}x{}x{}", t.case.rows, t.case.input, t.case.output),
+            median_ms: t.median_ms,
+            rate: t.gflops,
+            unit: "GFLOP/s".into(),
+            max_error: Some(t.max_error),
+        }));
+    }
+    job.report("done", 2, 2);
+    Ok(results)
+}
+
 fn health_info(ctx: &GpuBackend) -> HealthInfo {
     match ctx {
         GpuBackend::Wgpu(device) => HealthInfo {
@@ -717,6 +751,12 @@ enum Command {
         /// Told how far the timing has got, and the clock its deadline runs on.
         job: Arc<crate::jobs::Job>,
         reply: oneshot::Sender<Result<BenchmarkResult, String>>,
+    },
+    KernelBenchmark {
+        cases: Vec<(usize, usize, usize)>,
+        runs: usize,
+        job: Arc<crate::jobs::Job>,
+        reply: oneshot::Sender<Result<Vec<llm_core::bench::BenchResult>, String>>,
     },
     StartTraining {
         session_id: SessionId,
@@ -787,6 +827,9 @@ fn reject_busy(cmd: Command) {
         Command::Benchmark { reply, .. } => {
             let _ = reply.send(Err(busy));
         }
+        Command::KernelBenchmark { reply, .. } => {
+            let _ = reply.send(Err(busy));
+        }
         Command::StartTraining { reply, .. } => {
             let _ = reply.send(Err(busy));
         }
@@ -849,6 +892,17 @@ impl GpuActorHandle {
         job: Arc<crate::jobs::Job>,
     ) -> Result<(usize, f64), String> {
         self.call(|reply| Command::LearnVocabulary { session_id, vocab_size, job, reply }).await?
+    }
+
+    /// Time this device's kernel variants on `cases` (rows, input, output),
+    /// and the CPU reference cases beside them. Only when asked.
+    pub async fn kernel_benchmark(
+        &self,
+        cases: Vec<(usize, usize, usize)>,
+        runs: usize,
+        job: Arc<crate::jobs::Job>,
+    ) -> Result<Vec<llm_core::bench::BenchResult>, String> {
+        self.call(|reply| Command::KernelBenchmark { cases, runs, job, reply }).await?
     }
 
     pub async fn benchmark(
@@ -1197,6 +1251,10 @@ fn handle(
             // builds a fresh one from the session's untouched weights.
             session.trainer = None;
             let _ = reply.send(result);
+        }
+
+        Command::KernelBenchmark { cases, runs, job, reply } => {
+            let _ = reply.send(kernel_benchmark(ctx, &cases, runs, &job));
         }
 
         Command::GetOptimizerState { session_id, reply } => {
