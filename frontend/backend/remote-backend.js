@@ -323,7 +323,7 @@ export class RemoteBackend extends Backend {
       throw new Error(
         res.ok
           ? 'the remote server sent back something that was not JSON'
-          : `remote server returned HTTP ${res.status}`,
+          : `remote server returned HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`,
       );
     }
     if (!res.ok) {
@@ -430,8 +430,8 @@ export class RemoteBackend extends Backend {
   /// Time this server's kernels. A job of the device, not of a session, so
   /// it needs no model and no session. Rows come back in the shape the
   /// local CPU benchmark uses.
-  async kernelBenchmark({ cases, runs }, onStatus = () => {}) {
-    return this.pollJob('/benchmark/kernels', 'kernel benchmark', { cases, runs }, onStatus, () => false);
+  async kernelBenchmark({ cases, attention, runs }, onStatus = () => {}) {
+    return this.pollJob('/benchmark/kernels', 'kernel benchmark', { cases, attention, runs }, onStatus, () => false);
   }
 
   /// Start the job at `path` and poll it until it ends. `left` says the
