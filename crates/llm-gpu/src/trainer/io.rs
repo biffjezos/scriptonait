@@ -42,7 +42,9 @@ impl GpuTrainer {
             layer.wo = next.next().expect("wo");
             layer.mlp_norm_gain = next.next().expect("mlp_norm_gain");
             layer.w_gate = next.next().expect("w_gate");
-            layer.w_up = next.next().expect("w_up");
+            if self.config.activation.is_gated() {
+                layer.w_up = next.next().expect("w_up");
+            }
             layer.w_down = next.next().expect("w_down");
         }
         out.final_norm_gain = next.next().expect("final_norm_gain");
@@ -97,7 +99,9 @@ impl GpuTrainer {
             layer.wo = next(h * h);
             layer.mlp_norm_gain = next(h);
             layer.w_gate = next(ffn * h);
-            layer.w_up = next(ffn * h);
+            if self.config.activation.is_gated() {
+                layer.w_up = next(ffn * h);
+            }
             layer.w_down = next(h * ffn);
         }
         out.final_norm_gain = next(h);
@@ -116,9 +120,11 @@ impl GpuTrainer {
                 &layer.wo,
                 &layer.mlp_norm_gain,
                 &layer.w_gate,
-                &layer.w_up,
-                &layer.w_down,
             ]);
+            if self.config.activation.is_gated() {
+                tensors.push(&layer.w_up);
+            }
+            tensors.push(&layer.w_down);
         }
         tensors.push(&source.final_norm_gain);
         if tensors.len() != set.slots.len() {

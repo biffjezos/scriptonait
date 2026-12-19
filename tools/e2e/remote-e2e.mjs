@@ -93,7 +93,7 @@ function story(chars, seed) {
 }
 const sourceOf = (id, text, extra = {}) => ({ id, text, isHtml: false, subject: `story ${id}`, weight: 1, ...extra });
 
-const shape = { num_layers: 2, hidden_dim: 32, num_heads: 4, num_kv_heads: 2, context_len: 32, local_window: 16, seed: 1 };
+const shape = { num_layers: 2, hidden_dim: 32, num_heads: 4, num_kv_heads: 2, context_len: 32, local_window: 16, activation: 'swiglu', seed: 1 };
 
 try {
   await until('the server to listen', async () => {

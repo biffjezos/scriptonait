@@ -534,6 +534,14 @@
                 <label class="form-label" for="cfg-rope-theta">RoPE base</label>
                 <input type="number" id="cfg-rope-theta" class="form-control" value="10000" min="2" step="1000" />
               </div>
+              <div class="col-sm-6 col-md-4">
+                <label class="form-label" for="cfg-activation">Activation</label>
+                <select id="cfg-activation" class="form-select">
+                  <option value="swiglu" selected>SwiGLU</option>
+                  <option value="geglu">GeGLU</option>
+                  <option value="squared_relu">Squared ReLU</option>
+                </select>
+              </div>
               <div class="col-sm-6 col-md-4" id="cfg-vocab-mode-field">
                 <label class="form-label" for="cfg-vocab-mode">Vocabulary</label>
                 <select id="cfg-vocab-mode" class="form-select">

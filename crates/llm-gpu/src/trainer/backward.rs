@@ -4,10 +4,10 @@
 //! `llm_core::model::backward_into` kernel for kernel.
 
 use crate::context::GpuContext;
-use crate::model::{dispatch_add_inplace, dispatch_swiglu};
+use crate::model::{dispatch_activation, dispatch_add_inplace};
 
 use super::dispatch::Chunks;
-use super::layout::{T_ATTN_GAIN, T_MLP_GAIN, T_WK, T_WO, T_WQ, T_WV, T_W_DOWN, T_W_GATE, T_W_UP};
+use super::layout::{T_ATTN_GAIN, T_MLP_GAIN, T_WK, T_WO, T_WQ, T_WV, T_W_GATE, T_W_UP};
 use super::GpuTrainer;
 
 use llm_core::config::LayerLayout;
@@ -66,10 +66,10 @@ impl GpuTrainer {
             // `forward.rs`'s matching comment on the FFN sublayer being
             // the Mixture-of-Experts seam, and `layout.rs`'s note on
             // `TENSORS_PER_LAYER`)
-            dispatch_swiglu(chunks.enc(), ctx, &acts.gate, &acts.up, &s.act, t * ffn);
-            self.dispatch_linear_bwd_dw(chunks, ctx, &s.d_hidden, &s.act, self.grads.layer(g, T_W_DOWN), t, ffn, h);
-            self.dispatch_linear_bwd_dx(chunks, ctx, &s.d_hidden, self.weights.layer(g, T_W_DOWN), &s.d_act, t, ffn, h);
-            self.dispatch_swiglu_bwd(chunks, ctx, &s.d_act, &acts.gate, &acts.up, t * ffn);
+            dispatch_activation(chunks.enc(), ctx, c.activation, &acts.gate, acts.up.as_ref(), &s.act, t * ffn);
+            self.dispatch_linear_bwd_dw(chunks, ctx, &s.d_hidden, &s.act, self.grads.down(g), t, ffn, h);
+            self.dispatch_linear_bwd_dx(chunks, ctx, &s.d_hidden, self.weights.down(g), &s.d_act, t, ffn, h);
+            self.dispatch_activation_bwd(chunks, ctx, &s.d_act, &acts.gate, acts.up.as_ref(), t * ffn);
             self.dispatch_linear_bwd_dw(
                 chunks,
                 ctx,
@@ -80,10 +80,21 @@ impl GpuTrainer {
                 h,
                 ffn,
             );
-            self.dispatch_linear_bwd_dw(chunks, ctx, &s.d_up, &acts.normed2, self.grads.layer(g, T_W_UP), t, h, ffn);
             self.dispatch_linear_bwd_dx(chunks, ctx, &s.d_gate, self.weights.layer(g, T_W_GATE), &s.d_a, t, h, ffn);
-            self.dispatch_linear_bwd_dx(chunks, ctx, &s.d_up, self.weights.layer(g, T_W_UP), &s.d_b, t, h, ffn);
-            dispatch_add_inplace(chunks.enc(), ctx, &s.d_a, &s.d_b, t * h);
+            if self.config.activation.is_gated() {
+                self.dispatch_linear_bwd_dw(
+                    chunks,
+                    ctx,
+                    &s.d_up,
+                    &acts.normed2,
+                    self.grads.layer(g, T_W_UP),
+                    t,
+                    h,
+                    ffn,
+                );
+                self.dispatch_linear_bwd_dx(chunks, ctx, &s.d_up, self.weights.layer(g, T_W_UP), &s.d_b, t, h, ffn);
+                dispatch_add_inplace(chunks.enc(), ctx, &s.d_a, &s.d_b, t * h);
+            }
 
             self.dispatch_rmsnorm_bwd_dgain(
                 chunks,

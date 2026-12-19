@@ -1008,7 +1008,7 @@ function renderArchitecture() {
       ['Type', 'Decoder-only transformer'],
       ['Position encoding', `RoPE, base ${$('cfg-rope-theta').value}`],
       ['Normalization', 'RMSNorm'],
-      ['Feed-forward', 'SwiGLU'],
+      ['Feed-forward', $('cfg-activation').selectedOptions[0].textContent],
       ['Embeddings', 'Tied input and output'],
     ]],
     ['Pipeline', [
@@ -1054,6 +1054,7 @@ function renderModelShape(info) {
     ['cfg-context', info && info.contextLen],
     ['cfg-window', info && info.window],
     ['cfg-rope-theta', info && info.ropeTheta],
+    ['cfg-activation', info && info.activation],
   ];
   for (const [id, value] of fields) {
     const field = $(id);
@@ -1164,6 +1165,7 @@ async function refreshShapeEstimate() {
       contextLen: Number($('cfg-context').value) || 0,
       window: Number($('cfg-window').value) || 0,
       ropeTheta: Number($('cfg-rope-theta').value) || 0,
+      activation: $('cfg-activation').value,
       vocabSize: chosenVocabSize(),
       corpusChars: sources.reduce((sum, s) => sum + (s.rawText || '').length, 0),
     });
@@ -3935,6 +3937,7 @@ function remoteModelInfo(config, created) {
     contextLen: config.context_len,
     window: config.local_window,
     ropeTheta: config.rope_theta || 10000,
+    activation: config.activation,
     vocabSize: created.vocab_size,
     params: created.params,
     step: 0,
@@ -4053,6 +4056,7 @@ $('train-btn').addEventListener('click', async () => {
           local_window: Number($('cfg-window').value),
           layer_sharing: sharing.layerSharing,
           rope_theta: Number($('cfg-rope-theta').value) || 10000,
+          activation: $('cfg-activation').value,
           seed: Math.floor(Math.random() * 1e9),
           ...(sharing.layerSharing === 'grouped' ? { unique_layers: sharing.uniqueLayers } : {}),
           ...(sharing.layerSharing === 'recurrent' ? {
@@ -4075,6 +4079,7 @@ $('train-btn').addEventListener('click', async () => {
             contextLen: Number($('cfg-context').value),
             window: Number($('cfg-window').value),
             ropeTheta: Number($('cfg-rope-theta').value),
+            activation: $('cfg-activation').value,
             seed: Math.floor(Math.random() * 1e9),
           }),
         );
@@ -4193,7 +4198,7 @@ $('train-btn').addEventListener('click', async () => {
 $('train-batch').addEventListener('input', updateGuidance);
 // Every field that changes the price, priced as it is typed.
 for (const id of ['cfg-layers', 'cfg-hidden', 'cfg-heads', 'cfg-kv-heads', 'cfg-context',
-  'cfg-window', 'cfg-rope-theta', 'cfg-unique-layers', 'cfg-prelude-layers', 'cfg-coda-layers',
+  'cfg-window', 'cfg-rope-theta', 'cfg-activation', 'cfg-unique-layers', 'cfg-prelude-layers', 'cfg-coda-layers',
   'cfg-core-loop-min', 'cfg-core-loop-max']) {
   $(id).addEventListener('input', () => refreshShapeEstimate());
 }

@@ -39,9 +39,15 @@ pub(super) const T_WV: usize = 3;
 pub(super) const T_WO: usize = 4;
 pub(super) const T_MLP_GAIN: usize = 5;
 pub(super) const T_W_GATE: usize = 6;
+/// Only present when the activation is gated; `w_down` is always the last
+/// tensor of a layer (see `tensors_per_layer`).
 pub(super) const T_W_UP: usize = 7;
-pub(super) const T_W_DOWN: usize = 8;
-pub(super) const TENSORS_PER_LAYER: usize = 9;
+
+/// Tensors one layer holds: the six attention/norm tensors and the
+/// activation's feed-forward matrices (gate, up when gated, down).
+pub(super) fn tensors_per_layer(config: &ModelConfig) -> usize {
+    6 + config.activation.ffn_matrices()
+}
 
 pub(super) struct TensorSlot {
     pub(super) buffer: wgpu::Buffer,
@@ -55,6 +61,8 @@ pub(super) struct TensorSlot {
 /// accumulator, or an Adam moment buffer.
 pub(super) struct ParamSet {
     pub(super) slots: Vec<TensorSlot>,
+    /// Tensors per unique layer, from `tensors_per_layer`.
+    per_layer: usize,
 }
 
 impl ParamSet {
@@ -75,9 +83,11 @@ impl ParamSet {
                 ("wo", h * h, true),
                 ("mlp_norm_gain", h, false),
                 ("w_gate", ffn * h, true),
-                ("w_up", ffn * h, true),
-                ("w_down", h * ffn, true),
             ]);
+            if config.activation.is_gated() {
+                out.push(("w_up", ffn * h, true));
+            }
+            out.push(("w_down", h * ffn, true));
         }
         out.push(("final_norm_gain", h, false));
         out
@@ -92,7 +102,7 @@ impl ParamSet {
                 decay,
             })
             .collect();
-        Self { slots }
+        Self { slots, per_layer: tensors_per_layer(config) }
     }
 
     /// One float per tensor, for a trainer that only ever runs forward
@@ -108,10 +118,10 @@ impl ParamSet {
                 decay,
             })
             .collect();
-        Self { slots }
+        Self { slots, per_layer: tensors_per_layer(config) }
     }
 
-    pub(super) fn from_weights(ctx: &GpuContext, weights: &ModelWeights) -> Self {
+    pub(super) fn from_weights(ctx: &GpuContext, weights: &ModelWeights, config: &ModelConfig) -> Self {
         let mut slots = Vec::new();
         let mut push = |label: &str, data: &[f32], decay: bool| {
             slots.push(TensorSlot {
@@ -129,11 +139,13 @@ impl ParamSet {
             push("wo", &layer.wo, true);
             push("mlp_norm_gain", &layer.mlp_norm_gain, false);
             push("w_gate", &layer.w_gate, true);
-            push("w_up", &layer.w_up, true);
+            if config.activation.is_gated() {
+                push("w_up", &layer.w_up, true);
+            }
             push("w_down", &layer.w_down, true);
         }
         push("final_norm_gain", &weights.final_norm_gain, false);
-        Self { slots }
+        Self { slots, per_layer: tensors_per_layer(config) }
     }
 
     pub(super) fn embed(&self) -> &wgpu::Buffer {
@@ -146,11 +158,16 @@ impl ParamSet {
     /// `LayerLayout::group` first, the same way `ModelWeights.layers
     /// [group]` does on the CPU side.
     pub(super) fn layer(&self, group: usize, which: usize) -> &wgpu::Buffer {
-        &self.slots[1 + group * TENSORS_PER_LAYER + which].buffer
+        &self.slots[1 + group * self.per_layer + which].buffer
+    }
+
+    /// The layer's down projection, always its last tensor.
+    pub(super) fn down(&self, group: usize) -> &wgpu::Buffer {
+        self.layer(group, self.per_layer - 1)
     }
 
     pub(super) fn final_gain(&self, config: &ModelConfig) -> &wgpu::Buffer {
-        &self.slots[1 + config.unique_layer_count() * TENSORS_PER_LAYER].buffer
+        &self.slots[1 + config.unique_layer_count() * self.per_layer].buffer
     }
 }
 
@@ -171,7 +188,8 @@ pub(super) struct LayerActs {
     pub(super) normed2: wgpu::Buffer,
     pub(super) inv_rms2: wgpu::Buffer,
     pub(super) gate: wgpu::Buffer,
-    pub(super) up: wgpu::Buffer,
+    /// Absent when the activation is ungated.
+    pub(super) up: Option<wgpu::Buffer>,
 }
 
 /// Scratch reused by every layer and every sequence in the batch.
@@ -205,6 +223,9 @@ pub(super) struct Scratch {
     pub(super) act: wgpu::Buffer,
     pub(super) d_act: wgpu::Buffer,
     pub(super) d_gate: wgpu::Buffer,
+    /// `[t, ffn]` when the activation is gated. The backward shader still
+    /// has a binding for it when ungated, where it is a single float the
+    /// shader never writes.
     pub(super) d_up: wgpu::Buffer,
     /// Per-workgroup partial sums, consumed by reduce_finish.
     pub(super) partials: wgpu::Buffer,

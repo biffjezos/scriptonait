@@ -5,7 +5,7 @@
 
 use wasm_bindgen::prelude::*;
 
-use llm_core::config::{LayerSharing, ModelConfig};
+use llm_core::config::{Activation, LayerSharing, ModelConfig};
 use llm_core::generate::StopReason;
 use llm_core::instruct;
 
@@ -33,6 +33,11 @@ pub(crate) fn layer_sharing_from_raw(
     }
 }
 
+/// The activation named by `id`, or why the id is refused.
+pub(crate) fn activation_from_id(id: &str) -> Result<Activation, String> {
+    Activation::from_id(id).ok_or_else(|| format!("unknown activation {id:?}"))
+}
+
 /// A `ModelConfig` from the flat shape arguments `WasmLLM::new` and
 /// `describe_shape` both take from JS, everything else left at its default.
 /// Not validated: each caller decides what an inconsistent shape means.
@@ -52,6 +57,7 @@ pub(crate) fn shape_config(
     window: u32,
     rope_theta: f32,
     vocab_size: usize,
+    activation: Activation,
 ) -> ModelConfig {
     ModelConfig {
         num_layers: layers as usize,
@@ -70,6 +76,7 @@ pub(crate) fn shape_config(
             core_loop_min,
             core_loop_max,
         ),
+        activation,
         ..ModelConfig::default()
     }
 }
@@ -120,6 +127,16 @@ pub struct ModelInfo {
     pub params: f64,
     pub step: f64,
     pub pretrained: bool,
+    pub(crate) activation: String,
+}
+
+#[wasm_bindgen]
+impl ModelInfo {
+    /// The feed-forward activation id (`swiglu`, `geglu`, `squared_relu`).
+    #[wasm_bindgen(getter)]
+    pub fn activation(&self) -> String {
+        self.activation.clone()
+    }
 }
 
 #[wasm_bindgen]

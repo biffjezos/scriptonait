@@ -57,6 +57,8 @@ pub struct ModelConfigUpload {
     pub core_loop_max: Option<usize>,
     #[serde(default)]
     pub rope_theta: Option<f32>,
+    /// The feed-forward activation id (`swiglu`, `geglu`, `squared_relu`).
+    pub activation: String,
     pub seed: u64,
     /// Number of distinct weight sets for Uniform Groups sharing.
     /// Optional for older clients; absent means no sharing.

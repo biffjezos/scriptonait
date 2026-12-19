@@ -24,7 +24,7 @@
 //! into the key itself, so "the last `window` keys" is the same set of
 //! numbers whichever order they sit in.
 
-use llm_core::config::{LayerLayout, ModelConfig};
+use llm_core::config::{Activation, LayerLayout, ModelConfig};
 use llm_core::model::{GenCache, ModelWeights};
 
 use crate::buffers;
@@ -217,22 +217,32 @@ fn dispatch_rope(
     dispatch(encoder, ctx, &ctx.pipelines.rope, &entries, (1, ceil_div(heads, 8), 1));
 }
 
-pub(crate) fn dispatch_swiglu(
+/// The shader's id for `activation`: its position in `Activation::ALL`
+/// (`activation.wgsl` names them).
+pub(crate) fn activation_kind(activation: Activation) -> u32 {
+    Activation::ALL.iter().position(|a| *a == activation).map_or(0, |i| i as u32)
+}
+
+/// The feed-forward activation of `gate` (and `up` when gated; an ungated
+/// activation never reads it, so `gate` is bound in its place).
+pub(crate) fn dispatch_activation(
     encoder: &mut wgpu::CommandEncoder,
     ctx: &GpuContext,
+    activation: Activation,
     gate: &wgpu::Buffer,
-    up: &wgpu::Buffer,
+    up: Option<&wgpu::Buffer>,
     out: &wgpu::Buffer,
     len: usize,
 ) {
-    let params = ctx.params.alloc(&ctx.device, &ctx.queue, P4 { a: len as u32, b: 0, c: 0, d: 0 });
+    let params =
+        ctx.params.alloc(&ctx.device, &ctx.queue, P4 { a: len as u32, b: activation_kind(activation), c: 0, d: 0 });
     let entries = [
         wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
         wgpu::BindGroupEntry { binding: 1, resource: gate.as_entire_binding() },
-        wgpu::BindGroupEntry { binding: 2, resource: up.as_entire_binding() },
+        wgpu::BindGroupEntry { binding: 2, resource: up.unwrap_or(gate).as_entire_binding() },
         wgpu::BindGroupEntry { binding: 3, resource: out.as_entire_binding() },
     ];
-    dispatch(encoder, ctx, &ctx.pipelines.swiglu, &entries, (ceil_div(len, 64), 1, 1));
+    dispatch(encoder, ctx, &ctx.pipelines.activation, &entries, (ceil_div(len, 64), 1, 1));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -278,7 +288,8 @@ struct GpuLayerWeights {
     wo: wgpu::Buffer,
     mlp_norm_gain: wgpu::Buffer,
     w_gate: wgpu::Buffer,
-    w_up: wgpu::Buffer,
+    /// Absent when the activation is ungated.
+    w_up: Option<wgpu::Buffer>,
     w_down: wgpu::Buffer,
 }
 
@@ -304,7 +315,7 @@ struct Scratch {
     attn: wgpu::Buffer,
     proj: wgpu::Buffer,
     gate: wgpu::Buffer,
-    up: wgpu::Buffer,
+    up: Option<wgpu::Buffer>,
     act: wgpu::Buffer,
     logits: wgpu::Buffer,
     logits_read: wgpu::Buffer,
@@ -362,7 +373,7 @@ impl GpuModel {
                 wo: store("wo", &layer.wo),
                 mlp_norm_gain: store("mlp_norm_gain", &layer.mlp_norm_gain),
                 w_gate: store("w_gate", &layer.w_gate),
-                w_up: store("w_up", &layer.w_up),
+                w_up: config.activation.is_gated().then(|| store("w_up", &layer.w_up)),
                 w_down: store("w_down", &layer.w_down),
             })
             .collect();
@@ -391,7 +402,7 @@ impl GpuModel {
             attn: buffers::storage_f32(&ctx.device, "attn", hidden, false),
             proj: buffers::storage_f32(&ctx.device, "proj", hidden.max(ffn), false),
             gate: buffers::storage_f32(&ctx.device, "gate", ffn, false),
-            up: buffers::storage_f32(&ctx.device, "up", ffn, false),
+            up: config.activation.is_gated().then(|| buffers::storage_f32(&ctx.device, "up", ffn, false)),
             act: buffers::storage_f32(&ctx.device, "act", ffn, false),
             logits: buffers::storage_f32(&ctx.device, "logits", vocab, true),
             logits_read: ctx.device.create_buffer(&wgpu::BufferDescriptor {
@@ -536,8 +547,18 @@ impl GpuModel {
                 hidden,
             );
             dispatch_linear(&mut encoder, ctx, &self.scratch.normed, &layer.w_gate, &self.scratch.gate, 1, hidden, ffn);
-            dispatch_linear(&mut encoder, ctx, &self.scratch.normed, &layer.w_up, &self.scratch.up, 1, hidden, ffn);
-            dispatch_swiglu(&mut encoder, ctx, &self.scratch.gate, &self.scratch.up, &self.scratch.act, ffn);
+            if let (Some(w_up), Some(up)) = (&layer.w_up, &self.scratch.up) {
+                dispatch_linear(&mut encoder, ctx, &self.scratch.normed, w_up, up, 1, hidden, ffn);
+            }
+            dispatch_activation(
+                &mut encoder,
+                ctx,
+                config.activation,
+                &self.scratch.gate,
+                self.scratch.up.as_ref(),
+                &self.scratch.act,
+                ffn,
+            );
             dispatch_linear(&mut encoder, ctx, &self.scratch.act, &layer.w_down, &self.scratch.proj, 1, ffn, hidden);
             dispatch_add_inplace(&mut encoder, ctx, &self.scratch.hidden, &self.scratch.proj, hidden);
         }

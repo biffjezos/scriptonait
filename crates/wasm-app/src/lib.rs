@@ -216,12 +216,17 @@ pub fn describe_shape(
     context_len: u32,
     window: u32,
     rope_theta: f32,
+    activation: &str,
     corpus_chars: f64,
     vocab_size: u32,
 ) -> String {
     // `validate()` below is what turns an inconsistent shape (e.g.
     // `unique_layers` not dividing `layers`) into a message the estimate can
     // show, not a panic while typing.
+    let (activation, unknown_activation) = match crate::dto::activation_from_id(activation) {
+        Ok(activation) => (activation, String::new()),
+        Err(problem) => (llm_core::config::Activation::default(), problem),
+    };
     let mut config = crate::dto::shape_config(
         layers,
         layer_sharing_mode,
@@ -237,6 +242,7 @@ pub fn describe_shape(
         window,
         rope_theta,
         llm_core::config::MIN_VOCAB_SIZE,
+        activation,
     );
     // 0 asks for the computed size; anything else is the chosen one.
     let vocab = if vocab_size > 0 {
@@ -258,6 +264,7 @@ pub fn describe_shape(
     // that throws on the way to a valid number is an estimator nobody
     // can watch while they type.
     let problem = match config.validate_for_browser() {
+        _ if !unknown_activation.is_empty() => unknown_activation,
         Ok(()) => String::new(),
         Err(err) => err.to_string(),
     };

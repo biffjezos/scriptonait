@@ -361,6 +361,7 @@ function describeModel() {
     contextLen: info.context_len,
     window: info.window,
     ropeTheta: info.rope_theta,
+    activation: info.activation,
     vocabSize: info.vocab_size,
     params: info.params,
     step: info.step,
@@ -1965,7 +1966,7 @@ const handlers = {
 
   async 'create-model'({
     layers, layerSharing, uniqueLayers, preludeLayers, codaLayers, coreLoopMin, coreLoopMax,
-    hidden, heads, kvHeads, contextLen, window: attentionWindow, ropeTheta, seed,
+    hidden, heads, kvHeads, contextLen, window: attentionWindow, ropeTheta, activation, seed,
   }) {
     await ensureWasm();
     log('creating model', { layers, layerSharing, hidden, heads, kvHeads, contextLen, window: attentionWindow });
@@ -1975,6 +1976,7 @@ const handlers = {
         hidden, heads, kvHeads, contextLen, window: attentionWindow,
       }),
       ropeTheta,
+      activation,
       seed,
     );
     log('model created; asking for a GPU device');
@@ -2152,7 +2154,7 @@ const handlers = {
   /// at while they choose the numbers.
   async 'describe-shape'({
     layers, layerSharing, uniqueLayers, preludeLayers, codaLayers, coreLoopMin, coreLoopMax,
-    hidden, heads, kvHeads, contextLen, window: win, ropeTheta, corpusChars, vocabSize,
+    hidden, heads, kvHeads, contextLen, window: win, ropeTheta, activation, corpusChars, vocabSize,
   }) {
     await ensureWasm();
     return JSON.parse(
@@ -2162,6 +2164,7 @@ const handlers = {
           hidden, heads, kvHeads, contextLen, window: win,
         }),
         ropeTheta,
+        activation,
         corpusChars || 0,
         vocabSize || 0,
       ),

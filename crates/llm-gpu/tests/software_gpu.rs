@@ -7,7 +7,7 @@
 //! all the tests skip, unless `LLM_GPU_REQUIRE_ADAPTER` is set (CI sets it), in
 //! which case a missing adapter fails them.
 
-use llm_core::config::{LayerSharing, ModelConfig};
+use llm_core::config::{Activation, LayerSharing, ModelConfig};
 use llm_core::model::{forward, ModelWeights};
 use llm_core::ops::cross_entropy;
 use llm_core::rng::Rng;
@@ -63,7 +63,10 @@ fn recurrent_core() -> ModelConfig {
 
 /// Every config here, by name, for the checks that must hold for all of them.
 fn configs() -> Vec<(&'static str, ModelConfig)> {
-    vec![("plain", tiny()), ("shared layers", shared_layers()), ("recurrent core", recurrent_core())]
+    let mut out = vec![("plain", tiny()), ("shared layers", shared_layers()), ("recurrent core", recurrent_core())];
+    out.push(("geglu", ModelConfig { activation: Activation::GeGlu, ..tiny() }));
+    out.push(("squared relu", ModelConfig { activation: Activation::SquaredRelu, ..tiny() }));
+    out
 }
 
 /// `len` random byte-level token ids.

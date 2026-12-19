@@ -169,6 +169,9 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
         gpu_actor::SessionOrigin::Checkpoint { bytes }
     } else if let Some(cfg) = &req.config {
         let vocab_size = Tokenizer::byte_level().vocab_size();
+        let Some(activation) = llm_core::config::Activation::from_id(&cfg.activation) else {
+            return error_response(StatusCode::BAD_REQUEST, format!("unknown activation {:?}", cfg.activation));
+        };
         let config = ModelConfig {
             num_layers: cfg.num_layers,
             hidden_dim: cfg.hidden_dim,
@@ -177,6 +180,7 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
             context_len: cfg.context_len,
             local_window: cfg.local_window,
             rope_theta: cfg.rope_theta.unwrap_or(10_000.0),
+            activation,
             vocab_size,
             layer_sharing: match cfg.layer_sharing.as_deref() {
                 Some("recurrent") => LayerSharing::RecurrentCore {
