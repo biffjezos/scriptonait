@@ -11,10 +11,8 @@ license = "MIT"
 [lib]
 crate-type = ["rlib"]
 
-[dev-dependencies]
-llm-core = { path = "../llm-core" }
-
 [dependencies]
+llm-core = { path = "../llm-core" }
 hmmly-compute = { path = "../hmmly-compute" }
 hmmly-compute-cuda = { path = "../hmmly-compute-cuda" }
 cudarc = {

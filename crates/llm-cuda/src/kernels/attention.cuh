@@ -45,8 +45,14 @@ extern "C" __global__ void llm_attention_forward(
     }
 }
 
+// Largest head dimension the backward pass holds per thread; the host
+// refuses a model past it rather than overrun the array.
+#define LLM_MAX_HEAD_DIM 256
+
 // Attention backward. d_q is overwritten; d_k/d_v accumulate across query
 // rows and grouped-query heads, so they must be zeroed once before dispatch.
+// Each key's score gradient ds is computed once and applied across the head
+// dimension, not recomputed for every output dimension.
 extern "C" __global__ void llm_attention_backward(
     const float* grad_out, const float* q, const float* k, const float* v,
     const float* probs, float* grad_q, float* grad_k, float* grad_v,
@@ -70,20 +76,20 @@ extern "C" __global__ void llm_attention_backward(
             dp += grad_out[q_base + d] * v[key_row * kv_dim + kv_head * head_dim + d];
         weighted_dp += probs[prob_base + j] * dp;
     }
-    for (int d = 0; d < head_dim; ++d) {
-        float dq = 0.0f;
-        for (int j = 0; j < n; ++j) {
-            int key_row = lo + j;
-            float dp = 0.0f;
-            for (int x = 0; x < head_dim; ++x)
-                dp += grad_out[q_base + x] * v[key_row * kv_dim + kv_head * head_dim + x];
-            float ds = probs[prob_base + j] * (dp - weighted_dp);
-            atomicAdd(&grad_k[key_row * kv_dim + kv_head * head_dim + d],
-                      ds * q[q_base + d] * scale);
-            atomicAdd(&grad_v[key_row * kv_dim + kv_head * head_dim + d],
-                      probs[prob_base + j] * grad_out[q_base + d]);
-            dq += ds * k[key_row * kv_dim + kv_head * head_dim + d] * scale;
+    float dq[LLM_MAX_HEAD_DIM];
+    for (int d = 0; d < head_dim; ++d) dq[d] = 0.0f;
+    for (int j = 0; j < n; ++j) {
+        int key_row = lo + j;
+        int kv_base = key_row * kv_dim + kv_head * head_dim;
+        float dp = 0.0f;
+        for (int x = 0; x < head_dim; ++x) dp += grad_out[q_base + x] * v[kv_base + x];
+        float p = probs[prob_base + j];
+        float ds = p * (dp - weighted_dp);
+        for (int d = 0; d < head_dim; ++d) {
+            atomicAdd(&grad_k[kv_base + d], ds * q[q_base + d] * scale);
+            atomicAdd(&grad_v[kv_base + d], p * grad_out[q_base + d]);
+            dq[d] += ds * k[kv_base + d] * scale;
         }
-        grad_q[q_base + d] = dq;
     }
+    for (int d = 0; d < head_dim; ++d) grad_q[q_base + d] = dq[d];
 }

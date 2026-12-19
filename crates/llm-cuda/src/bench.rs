@@ -1,14 +1,17 @@
-//! Times each kernel variant a card can run, on the shapes a model uses.
+//! Times the kernels a card runs, on the shapes a model uses.
 //!
-//! Nothing here runs unless asked to. The output is one line per variant and
-//! shape; the caller stores it and later picks the variant, so the
-//! measurement is made once per card, not on every start.
+//! Nothing here runs unless asked to. The output is one line per kernel
+//! option and shape; the caller stores it and later picks the option, so the
+//! measurement is made once per card, not on every start. Every result is
+//! checked against the CPU reference in `llm-core`, the same one the parity
+//! tests use, so a fast wrong kernel is visible as such.
 
 use std::time::Instant;
 
 use hmmly_compute::ComputeError;
+use llm_core::ops::{attention_bwd, attention_fwd, band_width, linear_fwd};
 
-use crate::{variants_for, CudaLlmDevice};
+use crate::{variants_for, CudaLlmDevice, MAX_HEAD_DIM};
 
 /// One dense projection: `rows` inputs of `input` values to `output` values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,24 +21,33 @@ pub struct GemmCase {
     pub output: usize,
 }
 
-impl GemmCase {
-    fn flops(self) -> f64 {
-        2.0 * (self.rows * self.input * self.output) as f64
-    }
+/// One causal sliding-window attention over `rows` positions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttentionCase {
+    pub rows: usize,
+    pub heads: usize,
+    pub kv_heads: usize,
+    pub head_dim: usize,
+    pub window: usize,
 }
 
+/// One timed kernel on one shape. `variant` is the kernel option for kernels
+/// that have several (the matrix multiply), `None` for those that do not.
 #[derive(Debug, Clone, PartialEq)]
-pub struct GemmTiming {
-    pub variant: String,
-    pub case: GemmCase,
+pub struct Timing {
+    pub id: &'static str,
+    pub variant: Option<String>,
+    pub shape: String,
     pub median_ms: f64,
-    pub gflops: f64,
-    /// Largest difference from a double-precision reference on the first
-    /// rows. A variant that is fast and wrong must not be selectable.
+    pub rate: f64,
+    pub unit: &'static str,
+    /// Largest difference from the CPU reference. A variant that is fast and
+    /// wrong must not be selectable.
     pub max_error: f32,
 }
 
-/// Rows checked against the reference; enough to touch every tile column.
+/// Rows of a projection checked against the reference; enough to touch every
+/// tile column, cheap on the CPU.
 const CHECKED_ROWS: usize = 8;
 /// Launches per timed run, so one run is long next to the timer's own cost.
 const LAUNCHES_PER_RUN: usize = 5;
@@ -49,54 +61,146 @@ fn pattern(count: usize, salt: u32) -> Vec<f32> {
         .collect()
 }
 
-fn reference_error(case: GemmCase, x: &[f32], w: &[f32], y: &[f32]) -> f32 {
-    let mut worst = 0.0f32;
-    for row in 0..CHECKED_ROWS.min(case.rows) {
-        for col in 0..case.output {
-            let mut sum = 0.0f64;
-            for k in 0..case.input {
-                sum += f64::from(x[row * case.input + k]) * f64::from(w[col * case.input + k]);
-            }
-            worst = worst.max((y[row * case.output + col] - sum as f32).abs());
-        }
-    }
-    worst
+fn largest_difference(got: &[f32], want: &[f32]) -> f32 {
+    got.iter().zip(want).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
 }
 
-/// Every variant of this card's class, on each case, `runs` timed runs each.
-pub fn bench_gemm(ordinal: u32, cases: &[GemmCase], runs: usize) -> Result<Vec<GemmTiming>, ComputeError> {
+fn median(mut times: Vec<f64>) -> f64 {
+    times.sort_by(|a, b| a.total_cmp(b));
+    times[times.len() / 2]
+}
+
+/// Milliseconds per launch of `launch`, the median over `runs` timed runs.
+fn time_launches(
+    device: &CudaLlmDevice,
+    runs: usize,
+    mut launch: impl FnMut() -> Result<(), ComputeError>,
+) -> Result<f64, ComputeError> {
+    launch()?; // warm-up
+    let mut times = Vec::with_capacity(runs.max(1));
+    for _ in 0..runs.max(1) {
+        device.synchronize()?;
+        let start = Instant::now();
+        for _ in 0..LAUNCHES_PER_RUN {
+            launch()?;
+        }
+        device.synchronize()?;
+        times.push(start.elapsed().as_secs_f64() * 1000.0 / LAUNCHES_PER_RUN as f64);
+    }
+    Ok(median(times))
+}
+
+fn bench_linear(device: &CudaLlmDevice, variant: &str, case: GemmCase, runs: usize) -> Result<Timing, ComputeError> {
+    let x_host = pattern(case.rows * case.input, 1);
+    let w_host = pattern(case.output * case.input, 2);
+    let x = device.upload_f32(&x_host)?;
+    let w = device.upload_f32(&w_host)?;
+    let mut y = device.allocate_f32(case.rows * case.output)?;
+    device.linear_forward(&x, &w, &mut y, case.rows, case.input, case.output)?;
+    let checked = CHECKED_ROWS.min(case.rows);
+    let want = linear_fwd(&x_host[..checked * case.input], &w_host, checked, case.input, case.output);
+    let got = device.download_f32(&y)?;
+    let max_error = largest_difference(&got[..checked * case.output], &want);
+    let median_ms =
+        time_launches(device, runs, || device.linear_forward(&x, &w, &mut y, case.rows, case.input, case.output))?;
+    let flops = 2.0 * (case.rows * case.input * case.output) as f64;
+    Ok(Timing {
+        id: "linear_fwd",
+        variant: Some(variant.to_string()),
+        shape: format!("{}x{}x{}", case.rows, case.input, case.output),
+        median_ms,
+        rate: flops / 1e9 / (median_ms / 1000.0),
+        unit: "GFLOP/s",
+        max_error,
+    })
+}
+
+/// Forward and backward of one attention shape, each against the reference.
+fn bench_attention(device: &CudaLlmDevice, case: AttentionCase, runs: usize) -> Result<[Timing; 2], ComputeError> {
+    let AttentionCase { rows, heads, kv_heads, head_dim, window } = case;
+    let band = band_width(rows, window);
+    let q_host = pattern(rows * heads * head_dim, 3);
+    let k_host = pattern(rows * kv_heads * head_dim, 4);
+    let v_host = pattern(rows * kv_heads * head_dim, 5);
+    let dout_host = pattern(rows * heads * head_dim, 6);
+    let (q, k, v) = (device.upload_f32(&q_host)?, device.upload_f32(&k_host)?, device.upload_f32(&v_host)?);
+    let dout = device.upload_f32(&dout_host)?;
+    let mut out = device.allocate_f32(q_host.len())?;
+    let mut probs = device.allocate_f32(heads * rows * band)?;
+    let mut dq = device.allocate_f32(q_host.len())?;
+    let mut dk = device.allocate_f32(k_host.len())?;
+    let mut dv = device.allocate_f32(v_host.len())?;
+
+    device.attention_forward(&q, &k, &v, &mut out, &mut probs, rows, heads, kv_heads, head_dim, band)?;
+    let (want_out, want_probs) = attention_fwd(&q_host, &k_host, &v_host, rows, heads, kv_heads, head_dim, window);
+    let forward_error = largest_difference(&device.download_f32(&out)?, &want_out);
+
+    device.zero(&mut dk, k_host.len())?;
+    device.zero(&mut dv, v_host.len())?;
+    device.attention_backward(
+        &dout, &q, &k, &v, &probs, &mut dq, &mut dk, &mut dv, rows, heads, kv_heads, head_dim, band,
+    )?;
+    let (want_dq, want_dk, want_dv) =
+        attention_bwd(&dout_host, &q_host, &k_host, &v_host, &want_probs, rows, heads, kv_heads, head_dim, window);
+    let backward_error = largest_difference(&device.download_f32(&dq)?, &want_dq)
+        .max(largest_difference(&device.download_f32(&dk)?, &want_dk))
+        .max(largest_difference(&device.download_f32(&dv)?, &want_dv));
+
+    let forward_ms = time_launches(device, runs, || {
+        device.attention_forward(&q, &k, &v, &mut out, &mut probs, rows, heads, kv_heads, head_dim, band)
+    })?;
+    let backward_ms = time_launches(device, runs, || {
+        device.attention_backward(
+            &dout, &q, &k, &v, &probs, &mut dq, &mut dk, &mut dv, rows, heads, kv_heads, head_dim, band,
+        )
+    })?;
+    let shape = format!("t{rows} h{heads}/{kv_heads} d{head_dim} w{window}");
+    let per_second = |ms: f64| (rows * heads) as f64 / 1e6 / (ms / 1000.0);
+    Ok([
+        Timing {
+            id: "attention_fwd",
+            variant: None,
+            shape: shape.clone(),
+            median_ms: forward_ms,
+            rate: per_second(forward_ms),
+            unit: "Mrows/s",
+            max_error: forward_error,
+        },
+        Timing {
+            id: "attention_bwd",
+            variant: None,
+            shape,
+            median_ms: backward_ms,
+            rate: per_second(backward_ms),
+            unit: "Mrows/s",
+            max_error: backward_error,
+        },
+    ])
+}
+
+/// Every matrix-multiply variant of this card's class on each GEMM case, and
+/// attention on each attention case, `runs` timed runs each.
+pub fn bench_device(
+    ordinal: u32,
+    gemm: &[GemmCase],
+    attention: &[AttentionCase],
+    runs: usize,
+) -> Result<Vec<Timing>, ComputeError> {
     let class = hmmly_compute_cuda::CudaRuntime::new(ordinal)?.class()?;
     let mut out = Vec::new();
     for variant in variants_for(class) {
-        let device = CudaLlmDevice::with_variant(ordinal, &variant.id())?;
-        for &case in cases {
-            let x_host = pattern(case.rows * case.input, 1);
-            let w_host = pattern(case.output * case.input, 2);
-            let x = device.upload_f32(&x_host)?;
-            let w = device.upload_f32(&w_host)?;
-            let mut y = device.allocate_f32(case.rows * case.output)?;
-            device.linear_forward(&x, &w, &mut y, case.rows, case.input, case.output)?; // warm-up
-            let max_error = reference_error(case, &x_host, &w_host, &device.download_f32(&y)?);
-            let mut times = Vec::with_capacity(runs);
-            for _ in 0..runs.max(1) {
-                device.synchronize()?;
-                let start = Instant::now();
-                for _ in 0..LAUNCHES_PER_RUN {
-                    device.linear_forward(&x, &w, &mut y, case.rows, case.input, case.output)?;
-                }
-                device.synchronize()?;
-                times.push(start.elapsed().as_secs_f64() * 1000.0 / LAUNCHES_PER_RUN as f64);
-            }
-            times.sort_by(|a, b| a.total_cmp(b));
-            let median_ms = times[times.len() / 2];
-            out.push(GemmTiming {
-                variant: variant.id(),
-                case,
-                median_ms,
-                gflops: case.flops() / 1e9 / (median_ms / 1000.0),
-                max_error,
-            });
+        let id = variant.id();
+        let device = CudaLlmDevice::with_variant(ordinal, &id)?;
+        for &case in gemm {
+            out.push(bench_linear(&device, &id, case, runs)?);
         }
+    }
+    let device = CudaLlmDevice::new(ordinal)?;
+    for &case in attention {
+        if case.head_dim > MAX_HEAD_DIM {
+            return Err(ComputeError::Unsupported(format!("head dimension {} is past {MAX_HEAD_DIM}", case.head_dim)));
+        }
+        out.extend(bench_attention(&device, case, runs)?);
     }
     Ok(out)
 }
@@ -106,31 +210,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_reference_check_sees_a_wrong_result() {
-        let case = GemmCase { rows: 2, input: 3, output: 2 };
-        let x = pattern(6, 1);
-        let w = pattern(6, 2);
-        let mut y = vec![0.0f32; 4];
-        for r in 0..2 {
-            for c in 0..2 {
-                y[r * 2 + c] = (0..3).map(|k| x[r * 3 + k] * w[c * 3 + k]).sum();
-            }
-        }
-        assert!(reference_error(case, &x, &w, &y) < 1e-5);
-        y[3] += 0.5;
-        assert!(reference_error(case, &x, &w, &y) > 0.4);
+    fn the_difference_check_sees_a_wrong_result() {
+        assert_eq!(largest_difference(&[1.0, 2.0], &[1.0, 2.0]), 0.0);
+        assert!(largest_difference(&[1.0, 2.5], &[1.0, 2.0]) > 0.4);
+        assert_eq!(median(vec![3.0, 1.0, 2.0]), 2.0);
     }
 
     /// Needs a CUDA card: `cargo test -p llm-cuda -- --ignored bench_runs`.
     #[test]
     #[ignore = "requires an NVIDIA CUDA device and driver"]
-    fn bench_runs_every_variant_and_each_matches_the_reference() {
-        let cases = [GemmCase { rows: 256, input: 128, output: 192 }];
-        let timings = bench_gemm(0, &cases, 3).unwrap();
-        assert!(!timings.is_empty());
+    fn bench_runs_every_kernel_and_each_matches_the_reference() {
+        let gemm = [GemmCase { rows: 256, input: 128, output: 192 }];
+        let attention = [AttentionCase { rows: 64, heads: 4, kv_heads: 2, head_dim: 32, window: 32 }];
+        let timings = bench_device(0, &gemm, &attention, 3).unwrap();
+        assert!(timings.iter().any(|t| t.id == "attention_bwd") && timings.iter().any(|t| t.id == "linear_fwd"));
         for t in timings {
-            assert!(t.max_error < 1e-2, "{} off by {}", t.variant, t.max_error);
-            assert!(t.gflops > 0.0);
+            assert!(t.max_error < 1e-2, "{} {:?} off by {}", t.id, t.variant, t.max_error);
+            assert!(t.rate > 0.0);
         }
     }
 }

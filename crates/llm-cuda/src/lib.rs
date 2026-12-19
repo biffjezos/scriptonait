@@ -21,6 +21,9 @@ macro_rules! kernel_file {
     };
 }
 
+/// `LLM_MAX_HEAD_DIM` in attention.cuh; a test keeps the two equal.
+pub const MAX_HEAD_DIM: usize = 256;
+
 const HEADERS: &[SourceFile] = &[
     kernel_file!("common.cuh"),
     kernel_file!("elementwise.cuh"),
@@ -886,6 +889,11 @@ impl CudaLlmDevice {
         if heads == 0 || kv_heads == 0 || !heads.is_multiple_of(kv_heads) || band == 0 {
             return Err(ComputeError::Unsupported("invalid grouped-query attention dimensions".into()));
         }
+        if head_dim > MAX_HEAD_DIM {
+            return Err(ComputeError::Unsupported(format!(
+                "head dimension {head_dim} is past the {MAX_HEAD_DIM} the attention backward kernel holds"
+            )));
+        }
         let tasks = self.checked_product(rows, heads)?;
         if tasks == 0 {
             return Ok(());
@@ -1141,6 +1149,12 @@ mod tests {
         );
         assert_eq!(ids(GpuClass::Ampere), ["tile_128x64_8x4_bk8_async"]);
         assert_eq!(ids(GpuClass::Hopper), ["tile_128x128_8x8_bk16_async"]);
+    }
+
+    #[test]
+    fn the_head_dimension_limit_matches_the_kernel() {
+        let attention = include_str!("kernels/attention.cuh");
+        assert_eq!(defined(attention, "LLM_MAX_HEAD_DIM") as usize, MAX_HEAD_DIM);
     }
 
     #[test]

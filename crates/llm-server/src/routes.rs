@@ -346,7 +346,10 @@ async fn kernel_benchmark(State(state): State<AppState>, Json(req): Json<KernelB
     let gpu = state.gpu.clone();
     tokio::spawn(async move {
         let _ends = jobs::EndsJob(job.clone());
-        let cases = req.cases.iter().map(|c| (c.rows, c.input, c.output)).collect();
+        let cases = gpu_actor::KernelCases {
+            gemm: req.cases.iter().map(|c| (c.rows, c.input, c.output)).collect(),
+            attention: req.attention.iter().map(|a| (a.rows, a.heads, a.kv_heads, a.head_dim, a.window)).collect(),
+        };
         let result = gpu.kernel_benchmark(cases, req.runs, job.clone()).await.map(|results| {
             serde_json::from_str(&llm_core::bench::to_json(&results)).expect("llm-core writes valid JSON")
         });

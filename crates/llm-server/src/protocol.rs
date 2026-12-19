@@ -409,18 +409,38 @@ pub struct KernelCase {
     pub output: usize,
 }
 
+/// One attention to time over `rows` positions.
+#[derive(Deserialize)]
+pub struct AttentionKernelCase {
+    pub rows: usize,
+    pub heads: usize,
+    pub kv_heads: usize,
+    pub head_dim: usize,
+    pub window: usize,
+}
+
 /// Which shapes to time and how many timed runs of each. The shapes come
 /// from the model's shape in Settings, not from a list kept here.
 #[derive(Deserialize)]
 pub struct KernelBenchmarkRequest {
     pub cases: Vec<KernelCase>,
+    pub attention: Vec<AttentionKernelCase>,
     pub runs: usize,
 }
 
 impl KernelBenchmarkRequest {
     pub fn validate(&self) -> Result<(), String> {
-        if self.cases.is_empty() || self.cases.len() > 16 {
-            return Err("cases must hold 1 to 16 shapes".into());
+        if self.cases.is_empty() || self.cases.len() > 16 || self.attention.len() > 4 {
+            return Err("cases must hold 1 to 16 shapes and attention at most 4".into());
+        }
+        for a in &self.attention {
+            let ok = [a.rows, a.heads, a.kv_heads, a.head_dim, a.window].iter().all(|d| (1..=65536).contains(d))
+                && a.heads % a.kv_heads == 0
+                && a.head_dim <= 256
+                && a.rows.saturating_mul(a.heads).saturating_mul(a.head_dim) <= 1 << 26;
+            if !ok {
+                return Err("an attention shape is outside what the benchmark runs".into());
+            }
         }
         if !(1..=50).contains(&self.runs) {
             return Err("runs must be 1 to 50".into());
@@ -444,7 +464,7 @@ mod kernel_benchmark_tests {
     use super::*;
 
     fn request(rows: usize, runs: usize) -> KernelBenchmarkRequest {
-        KernelBenchmarkRequest { cases: vec![KernelCase { rows, input: 512, output: 512 }], runs }
+        KernelBenchmarkRequest { cases: vec![KernelCase { rows, input: 512, output: 512 }], attention: vec![], runs }
     }
 
     #[test]
@@ -454,6 +474,12 @@ mod kernel_benchmark_tests {
         assert!(request(2048, 0).validate().is_err());
         assert!(request(2048, 51).validate().is_err());
         assert!(request(65537, 5).validate().is_err());
-        assert!(KernelBenchmarkRequest { cases: vec![], runs: 5 }.validate().is_err());
+        assert!(KernelBenchmarkRequest { cases: vec![], attention: vec![], runs: 5 }.validate().is_err());
+        let mut with_attention = request(2048, 5);
+        with_attention.attention =
+            vec![AttentionKernelCase { rows: 512, heads: 8, kv_heads: 2, head_dim: 64, window: 512 }];
+        assert!(with_attention.validate().is_ok());
+        with_attention.attention[0].kv_heads = 3;
+        assert!(with_attention.validate().is_err(), "heads must be a multiple of kv_heads");
     }
 }

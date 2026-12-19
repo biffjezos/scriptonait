@@ -3636,9 +3636,9 @@ async function serverBackend() {
 // Runs only when a button is pressed. Which shapes are timed comes from the
 // model-shape controls; how many runs, from Settings.
 
-/// The dense projections one layer of the shape in Settings performs, as
-/// rows x input x output: attention in and out, the MLP both ways, and the
-/// output head.
+/// What one layer of the shape in Settings runs: the dense projections as
+/// rows x input x output (attention in and out, the MLP both ways, the output
+/// head) and the attention itself.
 function benchmarkShapes() {
   const shape = lastShapeEstimate;
   const hidden = Number($('cfg-hidden').value);
@@ -3647,12 +3647,24 @@ function benchmarkShapes() {
     throw new Error('set a valid model shape in Settings first');
   }
   const rows = context * Math.max(1, Number($('train-batch').value) || 1);
-  return [
-    { rows, input: hidden, output: hidden },
-    { rows, input: hidden, output: shape.ffnDim },
-    { rows, input: shape.ffnDim, output: hidden },
-    { rows, input: hidden, output: chosenVocabSize() },
-  ];
+  const heads = Number($('cfg-heads').value);
+  return {
+    cases: [
+      { rows, input: hidden, output: hidden },
+      { rows, input: hidden, output: shape.ffnDim },
+      { rows, input: shape.ffnDim, output: hidden },
+      { rows, input: hidden, output: chosenVocabSize() },
+    ],
+    attention: [
+      {
+        rows: context,
+        heads,
+        kv_heads: Number($('cfg-kv-heads').value),
+        head_dim: Math.floor(hidden / heads),
+        window: Number($('cfg-window').value),
+      },
+    ],
+  };
 }
 
 const benchmarkRuns = () => Math.min(50, Math.max(1, Number($('bench-runs').value) || 1));
@@ -3676,7 +3688,7 @@ const benchmarkTab = createBenchmarkTab({
       run: async () => {
         const server = await serverBackend();
         try {
-          return await server.call('kernel-benchmark', { cases: benchmarkShapes(), runs: benchmarkRuns() });
+          return await server.call('kernel-benchmark', { ...benchmarkShapes(), runs: benchmarkRuns() });
         } finally {
           server.close();
         }

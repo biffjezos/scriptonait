@@ -663,12 +663,19 @@ fn save_snapshot(dir: &Path, id: &str, session: &Session) -> Result<(), String> 
     Ok(())
 }
 
+/// What the kernel benchmark times: projections as (rows, input, output) and
+/// attentions as (rows, heads, kv_heads, head_dim, window).
+pub struct KernelCases {
+    pub gemm: Vec<(usize, usize, usize)>,
+    pub attention: Vec<(usize, usize, usize, usize, usize)>,
+}
+
 /// The CPU cases, then each CUDA kernel variant on `cases`. One result
 /// shape for all of it; a backend with no kernel variants reports the CPU
 /// cases only.
 fn kernel_benchmark(
     ctx: &GpuBackend,
-    cases: &[(usize, usize, usize)],
+    cases: &KernelCases,
     runs: usize,
     job: &crate::jobs::Job,
 ) -> Result<Vec<llm_core::bench::BenchResult>, String> {
@@ -679,17 +686,23 @@ fn kernel_benchmark(
     job.report("kernels", 1, 2);
     #[cfg(feature = "cuda")]
     if let GpuBackend::Cuda(device) = ctx {
-        let cases: Vec<_> =
-            cases.iter().map(|&(rows, input, output)| llm_cuda::bench::GemmCase { rows, input, output }).collect();
-        let timings = llm_cuda::bench::bench_gemm(device.info().ordinal, &cases, runs).map_err(|e| e.to_string())?;
+        use llm_cuda::bench::{AttentionCase, GemmCase};
+        let gemm: Vec<_> = cases.gemm.iter().map(|&(rows, input, output)| GemmCase { rows, input, output }).collect();
+        let attention: Vec<_> = cases
+            .attention
+            .iter()
+            .map(|&(rows, heads, kv_heads, head_dim, window)| AttentionCase { rows, heads, kv_heads, head_dim, window })
+            .collect();
+        let timings =
+            llm_cuda::bench::bench_device(device.info().ordinal, &gemm, &attention, runs).map_err(|e| e.to_string())?;
         results.extend(timings.into_iter().map(|t| llm_core::bench::BenchResult {
             backend: "cuda".into(),
-            id: "linear_fwd".into(),
-            variant: Some(t.variant),
-            shape: format!("{}x{}x{}", t.case.rows, t.case.input, t.case.output),
+            id: t.id.into(),
+            variant: t.variant,
+            shape: t.shape,
             median_ms: t.median_ms,
-            rate: t.gflops,
-            unit: "GFLOP/s".into(),
+            rate: t.rate,
+            unit: t.unit.into(),
             max_error: Some(t.max_error),
         }));
     }
@@ -753,7 +766,7 @@ enum Command {
         reply: oneshot::Sender<Result<BenchmarkResult, String>>,
     },
     KernelBenchmark {
-        cases: Vec<(usize, usize, usize)>,
+        cases: KernelCases,
         runs: usize,
         job: Arc<crate::jobs::Job>,
         reply: oneshot::Sender<Result<Vec<llm_core::bench::BenchResult>, String>>,
@@ -898,7 +911,7 @@ impl GpuActorHandle {
     /// and the CPU reference cases beside them. Only when asked.
     pub async fn kernel_benchmark(
         &self,
-        cases: Vec<(usize, usize, usize)>,
+        cases: KernelCases,
         runs: usize,
         job: Arc<crate::jobs::Job>,
     ) -> Result<Vec<llm_core::bench::BenchResult>, String> {
