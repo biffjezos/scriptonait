@@ -68,7 +68,7 @@ pub fn bench_gemm(ordinal: u32, cases: &[GemmCase], runs: usize) -> Result<Vec<G
     let class = hmmly_compute_cuda::CudaRuntime::new(ordinal)?.class()?;
     let mut out = Vec::new();
     for variant in variants_for(class) {
-        let device = CudaLlmDevice::with_variant(ordinal, variant.id)?;
+        let device = CudaLlmDevice::with_variant(ordinal, &variant.id())?;
         for &case in cases {
             let x_host = pattern(case.rows * case.input, 1);
             let w_host = pattern(case.output * case.input, 2);
@@ -90,7 +90,7 @@ pub fn bench_gemm(ordinal: u32, cases: &[GemmCase], runs: usize) -> Result<Vec<G
             times.sort_by(|a, b| a.total_cmp(b));
             let median_ms = times[times.len() / 2];
             out.push(GemmTiming {
-                variant: variant.id.to_string(),
+                variant: variant.id(),
                 case,
                 median_ms,
                 gflops: case.flops() / 1e9 / (median_ms / 1000.0),

@@ -50,23 +50,44 @@ pub const KERNEL_SOURCES: KernelSources = KernelSources {
     headers: HEADERS,
 };
 
-/// The id every class's own entry file goes by.
-pub const DEFAULT_VARIANT: &str = "default";
-
 /// A kernel set a class may run instead of its default: same kernels, a
 /// different matrix-multiply tile. Which one wins on a given card is a
 /// measurement (the Benchmark tab), never a guess made here.
 #[derive(Debug, Clone, Copy)]
 pub struct KernelVariant {
-    pub id: &'static str,
     pub class: GpuClass,
     pub sources: KernelSources,
 }
 
+impl KernelVariant {
+    /// The stable id, `tile_<BM>x<BN>_<TM>x<TN>_bk<BK>` with `_async` for the
+    /// asynchronous-copy kernels, read from the entry file so it cannot
+    /// disagree with what is compiled.
+    pub fn id(&self) -> String {
+        let entry = self.sources.entry_for(self.class).expect("a variant has an entry for its class").1.text;
+        let define = |name: &str| -> String {
+            entry
+                .lines()
+                .find_map(|line| line.strip_prefix(&format!("#define {name} ")))
+                .unwrap_or_else(|| panic!("{name} is not defined"))
+                .trim()
+                .to_string()
+        };
+        let suffix = if entry.contains("matmul_async") { "_async" } else { "" };
+        format!(
+            "tile_{}x{}_{}x{}_bk{}{suffix}",
+            define("LLM_BM"),
+            define("LLM_BN"),
+            define("LLM_TM"),
+            define("LLM_TN"),
+            define("LLM_BK")
+        )
+    }
+}
+
 macro_rules! variant {
-    ($id:literal, $class:expr, $file:literal) => {
+    ($class:expr, $file:literal) => {
         KernelVariant {
-            id: $id,
             class: $class,
             sources: KernelSources { entries: &[($class, kernel_file!($file))], headers: HEADERS },
         }
@@ -74,14 +95,14 @@ macro_rules! variant {
 }
 
 const ALTERNATIVES: &[KernelVariant] = &[
-    variant!("128x64", GpuClass::Pascal, "pascal_128x64.cu"),
-    variant!("128x128", GpuClass::Pascal, "pascal_128x128.cu"),
-    variant!("128x128-k16", GpuClass::Pascal, "pascal_128x128_k16.cu"),
+    variant!(GpuClass::Pascal, "pascal_128x64.cu"),
+    variant!(GpuClass::Pascal, "pascal_128x128.cu"),
+    variant!(GpuClass::Pascal, "pascal_128x128_k16.cu"),
 ];
 
 /// Everything `class` can run: its default first, then its alternatives.
 pub fn variants_for(class: GpuClass) -> Vec<KernelVariant> {
-    let default = KernelVariant { id: DEFAULT_VARIANT, class, sources: KERNEL_SOURCES };
+    let default = KernelVariant { class, sources: KERNEL_SOURCES };
     std::iter::once(default).chain(ALTERNATIVES.iter().filter(|v| v.class == class).copied()).collect()
 }
 
@@ -166,11 +187,11 @@ impl CudaLlmDevice {
     }
 
     /// The device running the kernel variant `id` (see [`variants_for`]);
-    /// [`DEFAULT_VARIANT`] is what [`Self::new`] uses.
+    /// [`Self::new`] runs the class's first, its default.
     pub fn with_variant(ordinal: u32, id: &str) -> Result<Self, ComputeError> {
         let runtime = CudaRuntime::new(ordinal)?;
         let class = runtime.class()?;
-        let variant = variants_for(class).into_iter().find(|v| v.id == id).ok_or_else(|| {
+        let variant = variants_for(class).into_iter().find(|v| v.id() == id).ok_or_else(|| {
             ComputeError::Unsupported(format!("the {} class has no kernel variant {id:?}", class.name()))
         })?;
         Self::from_runtime(runtime, &variant.sources)
@@ -1088,14 +1109,17 @@ mod tests {
     fn every_variant_is_a_launchable_tile() {
         for class in GpuClass::ALL {
             let variants = variants_for(class);
-            assert_eq!(variants[0].id, DEFAULT_VARIANT);
-            let ids: Vec<_> = variants.iter().map(|v| v.id).collect();
+            let ids: Vec<_> = variants.iter().map(|v| v.id()).collect();
             assert_eq!(ids.len(), ids.iter().collect::<std::collections::HashSet<_>>().len(), "{ids:?}");
+            assert_eq!(
+                variants[0].sources.entry_for(class).unwrap().1.name,
+                KERNEL_SOURCES.entry_for(class).unwrap().1.name
+            );
             for variant in variants {
                 let (entry_class, entry) = variant.sources.entry_for(class).unwrap();
-                assert_eq!(entry_class, class, "{} has its own entry file", variant.id);
+                assert_eq!(entry_class, class, "{} has its own entry file", variant.id());
                 let tile = GemmTile::from_entry(entry.text).unwrap();
-                let label = format!("{} {}", class.name(), variant.id);
+                let label = format!("{} {}", class.name(), variant.id());
                 assert!(
                     tile.threads() <= 1024 && tile.bm.is_multiple_of(tile.tm) && tile.bn.is_multiple_of(tile.tn),
                     "{label}"
@@ -1106,6 +1130,17 @@ mod tests {
                 assert!(shared_bytes <= 48 * 1024, "{label} needs {shared_bytes} bytes of static shared memory");
             }
         }
+    }
+
+    #[test]
+    fn variant_ids_are_the_published_ones() {
+        let ids = |class| variants_for(class).iter().map(KernelVariant::id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(GpuClass::Pascal),
+            ["tile_64x64_4x4_bk8", "tile_128x64_8x4_bk8", "tile_128x128_8x8_bk8", "tile_128x128_8x8_bk16"]
+        );
+        assert_eq!(ids(GpuClass::Ampere), ["tile_128x64_8x4_bk8_async"]);
+        assert_eq!(ids(GpuClass::Hopper), ["tile_128x128_8x8_bk16_async"]);
     }
 
     #[test]
@@ -1146,7 +1181,7 @@ mod tests {
                         1,
                         "{kernel} for {} {}",
                         class.name(),
-                        variant.id
+                        variant.id()
                     );
                 }
             }
@@ -1168,8 +1203,8 @@ mod tests {
         for (class, capability) in targets.into_iter().chain(exact) {
             for variant in variants_for(class) {
                 let (ptx, _) = hmmly_compute_cuda::compile_ptx_for(&variant.sources, class, capability)
-                    .unwrap_or_else(|error| panic!("{} {} at {capability:?}: {error}", class.name(), variant.id));
-                assert!(ptx.to_src().contains(".entry llm_gemm"), "{} {}", class.name(), variant.id);
+                    .unwrap_or_else(|error| panic!("{} {} at {capability:?}: {error}", class.name(), variant.id()));
+                assert!(ptx.to_src().contains(".entry llm_gemm"), "{} {}", class.name(), variant.id());
             }
             let (ptx, _) = hmmly_compute_cuda::compile_ptx_for(&KERNEL_SOURCES, class, capability)
                 .unwrap_or_else(|error| panic!("{} at {capability:?}: {error}", class.name()));
