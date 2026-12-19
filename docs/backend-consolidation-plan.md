@@ -62,16 +62,48 @@ A trait or crate counts as done only when a real caller uses it. Today
 nothing implements them, and scriptonait's GPU actor dispatches with enums
 instead. Each phase ends with the old path deleted, not kept beside the new one.
 
-### 6. Status in scriptonait (2026-12-17)
+### 6. Status in scriptonait (2026-12-19)
 
 | Draft phase | Status |
 |---|---|
-| 1. ML contract | Crate exists (`hmmly-ml-core`); traits not implemented by anything. |
-| 2. Compute | `hmmly-compute` and `hmmly-compute-cuda` exist; wgpu not extracted (`llm-gpu` still app-local); executor still inside `llm-server`. |
-| 3. Session/job | Not started. Event replay exists but without sequence ids. |
-| 4. Model plugins | `hmmly-ml-llm` holds the CUDA trainer and model; tokenizer, corpus and training loop still in `llm-core`. |
+| 1. ML contract | `hmmly-ml-core` traits are implemented by nothing and used by nothing; to be deleted, not adopted (see the remnants below). |
+| 2. Compute | Ops (rope, loss, rmsnorm, linear, attention), `Rng` and `Activation` come from `hmmly-ml-llm-ops` at rev `003fe8bc…`; the in-tree copies are deleted. `hmmly-compute` and `hmmly-compute-cuda` are still path crates used by `llm-cuda`. `llm-gpu` (wgpu) is still app-local; the executor is still inside `llm-server`. |
+| 3. Session/job | Not started. Training events replay with a phase text, without sequence ids. |
+| 4. Model plugins | `hmmly-ml-llm` (in-tree) holds the CUDA trainer and model; tokenizer, corpus and training loop are still in `llm-core`. |
 | 5. Security and API | Not started; static bearer token remains. |
-| 6. Deployment | CUDA image for vast.ai builds from `dev`; not yet run on real hardware. |
+| 6. Deployment | The CUDA image builds from `dev` and has run on a GTX 1080 and a Titan Xp (Pascal): training, benchmark and CPU generation work. GPU generation does not exist: the server generates on its CPU, so the machine check offers only CPU for remote inference. |
+
+#### Remnants to remove (hmmly-* path crates in this repository)
+
+Each row is one change that deletes the crate in the same commit as the
+adoption (rule D-01).
+
+| In-tree crate | Used by | Replaced by | Blocked on |
+|---|---|---|---|
+| `hmmly-ml-core` (102 lines) | `hmmly-ml-llm` only | Nothing: no trait has an implementer or a caller | Nothing; delete once `hmmly-ml-llm` stops importing it |
+| `hmmly-compute` (213 lines) | `llm-cuda`, `llm-server` | `hmmly-compute` from `hmmly-ml` | hmmly-ml publishing the device, buffer and capability contracts |
+| `hmmly-compute-cuda` (391 lines) | `llm-cuda` | `hmmly-compute-cuda` from `hmmly-ml`: detection, include resolution, NVRTC compile cache, GPU class | hmmly-ml; also `select()` replacing `llm_core::bench::mark_selected` |
+| `hmmly-ml-llm` (1368 lines: CUDA trainer, model, parameters) | `llm-server` | `hmmly-ml-llm` from `hmmly-media`, with the CUDA kernels in `llm-cuda` moving beside it | Tokenizer and corpus (`hmmly-text`) and `select()` |
+| `llm-cuda` (kernels, benchmark) | `hmmly-ml-llm`, `llm-server` | Kernel sources and variant table move to the model plugin; GEMM providers (tiles, cuBLAS) behind one selection | The three rows above |
+
+Order: delete `hmmly-ml-core`; adopt the tokenizer API (`hmmly-text`); adopt
+`select()` and delete `bench::mark_selected`; adopt `linear_fwd_decode` for
+single-row decoding; move the compute contracts and CUDA runtime; move the
+trainer and kernels. After the last step no `crates/hmmly-*` directory remains.
+
+#### Planned: cuBLAS as a GEMM provider
+
+cuBLAS is one more provider of the matrix multiply inside the CUDA backend,
+not a second backend: the model, trainer, attention and element-wise kernels
+are the same code, and only the GEMM call differs. It is loaded at runtime
+(the CUDA image carries it) and chosen per GPU class by the same rule as the
+tile variants (at least 2% faster, error within tolerance). Settings >
+Training lists it beside the CUDA entry; the Benchmark tab always runs it as a
+reference row when it is present, so the gap to our tiles is measured on every
+card. It covers the forward and the transposed backward shapes. Attention has
+no off-the-shelf Pascal option (FlashAttention 2 needs sm_80, Triton needs
+sm_75): that stays our own kernel. Inference on the GPU needs a decode path
+(KV cache, one-row attention) first; until then remote inference is CPU only.
 
 ---
 
