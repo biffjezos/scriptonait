@@ -112,7 +112,7 @@ pub fn generate_response(
     max_tokens_override: Option<usize>,
     core_loops: Option<usize>,
     on_progress: &mut dyn FnMut(&str, usize) -> bool,
-) -> Response {
+) -> Result<Response, String> {
     let prompt_tokens = request.to_prompt_tokens(tokenizer);
     let mut guard = LengthGuard::new(request.target_words);
     let max_new_tokens = max_tokens_override.unwrap_or_else(|| guard.token_budget());
@@ -132,9 +132,9 @@ pub fn generate_response(
             }
             keep_going
         },
-    );
+    )?;
 
-    Response {
+    Ok(Response {
         word_count: text.split_whitespace().count(),
         tokens_generated: tokenizer.encode(&text).len(),
         // generate_stream only knows "the callback returned false," not
@@ -147,7 +147,7 @@ pub fn generate_response(
         // reading identically to a manual Stop.
         stop_reason: if guard.stopped_by_length() { StopReason::Budget } else { reason },
         text,
-    }
+    })
 }
 
 /// `generate_response`, driven one token at a time instead of in a
@@ -185,12 +185,12 @@ impl<'a> ResponseSession<'a> {
         sampling: SamplingConfig,
         max_tokens_override: Option<usize>,
         core_loops: Option<usize>,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let prompt_tokens = request.to_prompt_tokens(tokenizer);
         let guard = LengthGuard::new(request.target_words);
         let max_new_tokens = max_tokens_override.unwrap_or_else(|| guard.token_budget());
-        let generator = generate::Generator::new(weights, config, &prompt_tokens, sampling.seed, core_loops);
-        Self {
+        let generator = generate::Generator::new(weights, config, &prompt_tokens, sampling.seed, core_loops)?;
+        Ok(Self {
             generator,
             tokenizer,
             sampling,
@@ -201,7 +201,7 @@ impl<'a> ResponseSession<'a> {
             tokens_this_far: 0,
             reason: StopReason::Budget,
             done: false,
-        }
+        })
     }
 
     /// Bytes left over from the last token that don't yet complete a
@@ -220,23 +220,23 @@ impl<'a> ResponseSession<'a> {
     /// the generation has finished (length target, EOS, or `cancel()`),
     /// the reason why — after which further calls keep returning that
     /// same reason with no new text.
-    pub fn step(&mut self) -> (String, Option<StopReason>) {
+    pub fn step(&mut self) -> Result<(String, Option<StopReason>), String> {
         if self.done {
-            return (String::new(), Some(self.reason));
+            return Ok((String::new(), Some(self.reason)));
         }
         if self.tokens_this_far >= self.max_new_tokens {
             self.done = true;
             self.reason = StopReason::Budget;
             let flushed = self.flush_pending();
             self.guard.observe(&flushed);
-            return (flushed, Some(self.reason));
+            return Ok((flushed, Some(self.reason)));
         }
-        let Some(token) = self.generator.step(&self.sampling) else {
+        let Some(token) = self.generator.step(&self.sampling)? else {
             self.done = true;
             self.reason = StopReason::EndOfText;
             let flushed = self.flush_pending();
             self.guard.observe(&flushed);
-            return (flushed, Some(self.reason));
+            return Ok((flushed, Some(self.reason)));
         };
         self.out.push(token);
         self.pending.extend_from_slice(self.tokenizer.piece(token));
@@ -254,9 +254,9 @@ impl<'a> ResponseSession<'a> {
             self.guard.observe(&flushed);
             let mut combined = piece;
             combined.push_str(&flushed);
-            return (combined, Some(self.reason));
+            return Ok((combined, Some(self.reason)));
         }
-        (piece, None)
+        Ok((piece, None))
     }
 
     /// Stop early — the CPU-side equivalent of `generate_response`'s
@@ -361,7 +361,8 @@ mod tests {
             None,
             None,
             &mut |_, _| true,
-        );
+        )
+        .unwrap();
         assert!(response.word_count <= 20 * 7 / 5 + 2, "overshot the hard ceiling: {} words", response.word_count);
     }
 
@@ -393,7 +394,8 @@ mod tests {
                 pieces += 1;
                 true
             },
-        );
+        )
+        .unwrap();
         // <= 6, not 5: generate_stream's loop is bounded to exactly 5
         // iterations, but a final callback flushing any incomplete
         // trailing UTF-8 bytes can fire once more after it.
@@ -418,7 +420,8 @@ mod tests {
                 pieces += 1;
                 pieces < 3
             },
-        );
+        )
+        .unwrap();
         assert!(pieces <= 3);
         assert!(response.tokens_generated < 100);
     }
@@ -440,12 +443,13 @@ mod tests {
         let expected = generate_response(&weights, &config, &t, &request, &sampling, None, None, &mut |piece, _| {
             expected_pieces.push(piece.to_string());
             true
-        });
+        })
+        .unwrap();
 
-        let mut session = ResponseSession::new(&weights, &config, &t, &request, sampling, None, None);
+        let mut session = ResponseSession::new(&weights, &config, &t, &request, sampling, None, None).unwrap();
         let mut actual_pieces = Vec::new();
         loop {
-            let (piece, reason) = session.step();
+            let (piece, reason) = session.step().unwrap();
             actual_pieces.push(piece);
             if reason.is_some() {
                 break;
@@ -471,10 +475,11 @@ mod tests {
         let weights = ModelWeights::init(&config, 2);
         let request = Request { form: Form::Novel, target_words: Some(500), subject: "rain".into(), reference: None };
         let t = Tokenizer::byte_level();
-        let mut session = ResponseSession::new(&weights, &config, &t, &request, SamplingConfig::default(), None, None);
+        let mut session =
+            ResponseSession::new(&weights, &config, &t, &request, SamplingConfig::default(), None, None).unwrap();
         let mut pieces = 0;
         loop {
-            let (_, reason) = session.step();
+            let (_, reason) = session.step().unwrap();
             pieces += 1;
             if reason.is_some() {
                 break;

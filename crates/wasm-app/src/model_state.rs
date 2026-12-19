@@ -89,6 +89,7 @@ impl WasmLLM {
         context_len: u32,
         local_window: u32,
         rope_theta: f32,
+        activation: &str,
         seed: f64,
     ) -> Result<WasmLLM, JsValue> {
         let tokenizer = Tokenizer::byte_level();
@@ -107,6 +108,7 @@ impl WasmLLM {
             local_window,
             rope_theta,
             tokenizer.vocab_size(),
+            crate::dto::activation_from_id(activation).map_err(js_err)?,
         );
 
         config.validate_for_browser().map_err(js_err)?;
@@ -152,6 +154,7 @@ impl WasmLLM {
             params: config.param_count() as f64,
             step: inner.step as f64,
             pretrained: inner.pretrained,
+            activation: config.activation.id().to_string(),
         }
     }
 

@@ -42,7 +42,9 @@ impl GpuTrainer {
             layer.wo = next.next().expect("wo");
             layer.mlp_norm_gain = next.next().expect("mlp_norm_gain");
             layer.w_gate = next.next().expect("w_gate");
-            layer.w_up = next.next().expect("w_up");
+            if self.config.activation.is_gated() {
+                layer.w_up = next.next().expect("w_up");
+            }
             layer.w_down = next.next().expect("w_down");
         }
         out.final_norm_gain = next.next().expect("final_norm_gain");
@@ -97,7 +99,9 @@ impl GpuTrainer {
             layer.wo = next(h * h);
             layer.mlp_norm_gain = next(h);
             layer.w_gate = next(ffn * h);
-            layer.w_up = next(ffn * h);
+            if self.config.activation.is_gated() {
+                layer.w_up = next(ffn * h);
+            }
             layer.w_down = next(h * ffn);
         }
         out.final_norm_gain = next(h);
@@ -116,9 +120,11 @@ impl GpuTrainer {
                 &layer.wo,
                 &layer.mlp_norm_gain,
                 &layer.w_gate,
-                &layer.w_up,
-                &layer.w_down,
             ]);
+            if self.config.activation.is_gated() {
+                tensors.push(&layer.w_up);
+            }
+            tensors.push(&layer.w_down);
         }
         tensors.push(&source.final_norm_gain);
         if tensors.len() != set.slots.len() {
@@ -158,7 +164,7 @@ impl GpuTrainer {
             crate::buffers::read_f32(&ctx.device, &ctx.queue, &self.scratch.logits, self.t_len * vocab).await?;
 
         let weights = self.download_weights(ctx).await?;
-        let (cpu_logits, _) = llm_core::model::forward(&weights, &self.config, tokens, &layout);
+        let (cpu_logits, _) = llm_core::model::forward(&weights, &self.config, tokens, &layout)?;
         Ok(cpu_logits.iter().zip(&gpu_logits).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max))
     }
 
@@ -203,7 +209,8 @@ impl GpuTrainer {
         let gpu_rows = crate::buffers::read_f32(&ctx.device, &ctx.queue, &self.scratch.loss_rows, t).await?;
 
         let (cpu_loss, cpu_grad) =
-            llm_core::ops::distill_loss(&student_logits, &teacher_logits, targets, t, vocab, alpha, temperature);
+            llm_core::ops::distill_loss(&student_logits, &teacher_logits, targets, t, vocab, alpha, temperature)
+                .map_err(|error| error.to_string())?;
         let gpu_loss = gpu_rows.iter().sum::<f32>() / t as f32;
         let grad_diff = cpu_grad.iter().zip(&gpu_grad).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
         Ok((grad_diff, (cpu_loss - gpu_loss).abs()))

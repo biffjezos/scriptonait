@@ -503,6 +503,10 @@ impl TrainSettings {
 }
 
 pub struct HealthInfo {
+    /// The kernel variant a CUDA device runs; `None` on other backends.
+    pub kernel_variant: Option<String>,
+    /// The CUDA kernel class of the card; `None` on other backends.
+    pub compute_class: Option<String>,
     pub adapter: String,
     pub backend: String,
     pub device_type: String,
@@ -663,9 +667,67 @@ fn save_snapshot(dir: &Path, id: &str, session: &Session) -> Result<(), String> 
     Ok(())
 }
 
+/// What the kernel benchmark times: projections as (rows, input, output) and
+/// attentions as (rows, heads, kv_heads, head_dim, window).
+pub struct KernelCases {
+    pub gemm: Vec<(usize, usize, usize)>,
+    pub attention: Vec<(usize, usize, usize, usize, usize)>,
+}
+
+/// The CPU cases, then each CUDA kernel variant on `cases`. One result
+/// shape for all of it; a backend with no kernel variants reports the CPU
+/// cases only.
+fn kernel_benchmark(
+    ctx: &GpuBackend,
+    cases: &KernelCases,
+    runs: usize,
+    data_dir: Option<&std::path::Path>,
+    job: &crate::jobs::Job,
+) -> Result<Vec<llm_core::bench::BenchResult>, String> {
+    job.report("cpu", 0, 2);
+    let start = std::time::Instant::now();
+    let mut clock = || start.elapsed().as_secs_f64() * 1000.0;
+    let mut results = llm_core::bench::run_cpu(&mut clock);
+    job.report("kernels", 1, 2);
+    #[cfg(feature = "cuda")]
+    if let GpuBackend::Cuda(device) = ctx {
+        use llm_cuda::bench::{AttentionCase, GemmCase};
+        let gemm: Vec<_> = cases.gemm.iter().map(|&(rows, input, output)| GemmCase { rows, input, output }).collect();
+        let attention: Vec<_> = cases
+            .attention
+            .iter()
+            .map(|&(rows, heads, kv_heads, head_dim, window)| AttentionCase { rows, heads, kv_heads, head_dim, window })
+            .collect();
+        let timings =
+            llm_cuda::bench::bench_device(device.info().ordinal, &gemm, &attention, runs).map_err(|e| e.to_string())?;
+        results.extend(timings.into_iter().map(|t| llm_core::bench::BenchResult {
+            backend: "cuda".into(),
+            id: t.id.into(),
+            variant: t.variant,
+            shape: t.shape,
+            median_ms: t.median_ms,
+            rate: t.rate,
+            unit: t.unit.into(),
+            max_error: Some(t.max_error),
+            selected: false,
+        }));
+    }
+    llm_core::bench::mark_selected(&mut results);
+    #[cfg(feature = "cuda")]
+    if let (GpuBackend::Cuda(device), Some(dir)) = (ctx, data_dir) {
+        if let Some(variant) = llm_core::bench::chosen_variant(&results, "cuda", "linear_fwd") {
+            crate::kernel_choice::save(dir, device.class().name(), &variant)?;
+        }
+    }
+    job.report("done", 2, 2);
+    Ok(results)
+}
+
 fn health_info(ctx: &GpuBackend) -> HealthInfo {
     match ctx {
         GpuBackend::Wgpu(device) => HealthInfo {
+            kernel_variant: None,
+            compute_class: None,
             adapter: device.adapter_name.clone(),
             backend: device.backend.clone(),
             device_type: device.device_type.clone(),
@@ -674,6 +736,8 @@ fn health_info(ctx: &GpuBackend) -> HealthInfo {
         GpuBackend::Cuda(device) => {
             let info = device.info();
             HealthInfo {
+                kernel_variant: Some(device.variant().to_string()),
+                compute_class: Some(device.class().name().to_string()),
                 adapter: info.name.clone(),
                 backend: "CUDA".into(),
                 device_type: "DiscreteGpu".into(),
@@ -717,6 +781,12 @@ enum Command {
         /// Told how far the timing has got, and the clock its deadline runs on.
         job: Arc<crate::jobs::Job>,
         reply: oneshot::Sender<Result<BenchmarkResult, String>>,
+    },
+    KernelBenchmark {
+        cases: KernelCases,
+        runs: usize,
+        job: Arc<crate::jobs::Job>,
+        reply: oneshot::Sender<Result<Vec<llm_core::bench::BenchResult>, String>>,
     },
     StartTraining {
         session_id: SessionId,
@@ -787,6 +857,9 @@ fn reject_busy(cmd: Command) {
         Command::Benchmark { reply, .. } => {
             let _ = reply.send(Err(busy));
         }
+        Command::KernelBenchmark { reply, .. } => {
+            let _ = reply.send(Err(busy));
+        }
         Command::StartTraining { reply, .. } => {
             let _ = reply.send(Err(busy));
         }
@@ -849,6 +922,17 @@ impl GpuActorHandle {
         job: Arc<crate::jobs::Job>,
     ) -> Result<(usize, f64), String> {
         self.call(|reply| Command::LearnVocabulary { session_id, vocab_size, job, reply }).await?
+    }
+
+    /// Time this device's kernel variants on `cases` (rows, input, output),
+    /// and the CPU reference cases beside them. Only when asked.
+    pub async fn kernel_benchmark(
+        &self,
+        cases: KernelCases,
+        runs: usize,
+        job: Arc<crate::jobs::Job>,
+    ) -> Result<Vec<llm_core::bench::BenchResult>, String> {
+        self.call(|reply| Command::KernelBenchmark { cases, runs, job, reply }).await?
     }
 
     pub async fn benchmark(
@@ -947,7 +1031,13 @@ pub fn spawn(persist: Persist, backend: Backend) -> Result<GpuActorHandle, Strin
             let ctx = match backend {
                 Backend::Wgpu => pollster::block_on(GpuContext::new()).map(GpuBackend::Wgpu),
                 Backend::Cuda { ordinal } => {
-                    CudaLlmDevice::new(ordinal).map(GpuBackend::Cuda).map_err(|e| e.to_string())
+                    let stored = persist
+                        .data_dir
+                        .as_deref()
+                        .and_then(|dir| crate::kernel_choice::load(dir, llm_cuda::class_name(ordinal).ok()?));
+                    CudaLlmDevice::with_preferred_variant(ordinal, stored.as_deref())
+                        .map(GpuBackend::Cuda)
+                        .map_err(|e| e.to_string())
                 }
             };
             let ctx = match ctx {
@@ -1197,6 +1287,10 @@ fn handle(
             // builds a fresh one from the session's untouched weights.
             session.trainer = None;
             let _ = reply.send(result);
+        }
+
+        Command::KernelBenchmark { cases, runs, job, reply } => {
+            let _ = reply.send(kernel_benchmark(ctx, &cases, runs, persist.data_dir.as_deref(), &job));
         }
 
         Command::GetOptimizerState { session_id, reply } => {

@@ -213,6 +213,10 @@ export class RemoteBackend extends Backend {
         return this.generate(payload);
       case 'health':
         return this.health();
+      case 'machine':
+        return this.getJson('/machine');
+      case 'kernel-benchmark':
+        return this.kernelBenchmark(payload, payload.onStatus);
       case 'reattach':
         return this.reattach(payload.sessionId);
       case 'recover':
@@ -319,7 +323,7 @@ export class RemoteBackend extends Backend {
       throw new Error(
         res.ok
           ? 'the remote server sent back something that was not JSON'
-          : `remote server returned HTTP ${res.status}`,
+          : `remote server returned HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`,
       );
     }
     if (!res.ok) {
@@ -420,19 +424,31 @@ export class RemoteBackend extends Backend {
   /// status that is not the end. Returns the job's result.
   async runJob(kind, body, onStatus, sessionId = this.sessionId) {
     const followed = sessionId === this.sessionId;
-    const path = sessionPath(sessionId, `/${kind}`);
+    return this.pollJob(sessionPath(sessionId, `/${kind}`), kind, body, onStatus, () => followed && this.sessionId !== sessionId);
+  }
+
+  /// Time this server's kernels. A job of the device, not of a session, so
+  /// it needs no model and no session. Rows come back in the shape the
+  /// local CPU benchmark uses.
+  async kernelBenchmark({ cases, attention, runs }, onStatus = () => {}) {
+    return this.pollJob('/benchmark/kernels', 'kernel benchmark', { cases, attention, runs }, onStatus, () => false);
+  }
+
+  /// Start the job at `path` and poll it until it ends. `left` says the
+  /// page no longer follows what the job is for.
+  async pollJob(path, kind, body, onStatus, left) {
     await this.postJson(path, body);
     let failures = 0;
     for (;;) {
       await new Promise((resolve) => setTimeout(resolve, JOB_POLL_MS));
-      if (this.closed || (followed && this.sessionId !== sessionId)) throw new Error(`${kind} was left`);
+      if (this.closed || left()) throw new Error(`${kind} was left`);
       let status;
       try {
         status = await this.getJson(path);
         failures = 0;
       } catch (error) {
         if (++failures >= JOB_POLL_FAILURES) {
-          throw new Error(`could not read the ${kind} status (GET /session/…/${kind}): ${(error && error.message) || error}`);
+          throw new Error(`could not read the ${kind} status (GET ${path}): ${(error && error.message) || error}`);
         }
         continue;
       }

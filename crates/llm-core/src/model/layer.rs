@@ -11,8 +11,10 @@
 use crate::config::ModelConfig;
 use crate::ops;
 use crate::rng::Rng;
+use hmmly_ml_llm_ops::Activation;
 
 use super::{gather_rows, scatter_add_rows, RMS_EPS};
+use crate::ops::{AttentionShape, HeadLayout, OrText};
 
 #[derive(Clone)]
 pub struct LayerWeights {
@@ -23,9 +25,28 @@ pub struct LayerWeights {
     pub wv: Vec<f32>,             // [hidden, hidden]
     pub wo: Vec<f32>,             // [hidden, hidden]
     pub mlp_norm_gain: Vec<f32>,  // [hidden]
-    pub w_gate: Vec<f32>,         // [ffn, hidden]
-    pub w_up: Vec<f32>,           // [ffn, hidden]
+    pub w_gate: Vec<f32>,         // [ffn, hidden] (the only projection when ungated)
+    pub w_up: Vec<f32>,           // [ffn, hidden], empty when the activation is ungated
     pub w_down: Vec<f32>,         // [hidden, ffn]
+}
+
+/// The feed-forward input projections of `normed`: the gate projection and,
+/// for a gated activation, the `up` projection (empty otherwise). The one
+/// place both the training forward and the decode step read them from.
+pub(super) fn ffn_projections(
+    layer: &LayerWeights,
+    normed: &[f32],
+    config: &ModelConfig,
+    rows: usize,
+) -> Result<(Vec<f32>, Vec<f32>), String> {
+    let (h, f) = (config.hidden_dim, config.ffn_dim());
+    let gate = ops::linear_fwd(normed, &layer.w_gate, rows, h, f).or_text()?;
+    let up = if config.activation.is_gated() {
+        ops::linear_fwd(normed, &layer.w_up, rows, h, f).or_text()?
+    } else {
+        Vec::new()
+    };
+    Ok((gate, up))
 }
 
 /// One layer's cached activations, for its own `backward`.
@@ -59,8 +80,8 @@ impl FfnCache {
     /// isn't stored directly (only its `gate`/`up` inputs are) — recompute
     /// it, which is exact (not an approximation) since SwiGLU is a pure
     /// function of the cached `gate`/`up`.
-    fn up_act_input(&self) -> Vec<f32> {
-        ops::swiglu_fwd(&self.gate, &self.up)
+    fn up_act_input(&self, activation: Activation) -> Result<Vec<f32>, String> {
+        activation.forward(&self.gate, &self.up).or_text()
     }
 }
 
@@ -77,7 +98,7 @@ impl LayerWeights {
             wo: vec![0.0; hidden * hidden],
             mlp_norm_gain: vec![0.0; hidden],
             w_gate: vec![0.0; ffn * hidden],
-            w_up: vec![0.0; ffn * hidden],
+            w_up: vec![0.0; if config.activation.is_gated() { ffn * hidden } else { 0 }],
             w_down: vec![0.0; hidden * ffn],
         }
     }
@@ -109,7 +130,7 @@ impl LayerWeights {
             wo: scaled(hidden, hidden, rng),
             mlp_norm_gain: vec![1.0; hidden],
             w_gate: linear(ffn, hidden, rng),
-            w_up: linear(ffn, hidden, rng),
+            w_up: if config.activation.is_gated() { linear(ffn, hidden, rng) } else { Vec::new() },
             w_down: scaled(hidden, ffn, rng),
         }
     }
@@ -150,7 +171,13 @@ impl LayerWeights {
     /// Runs this layer's forward pass: PLE add, attention block, MLP
     /// block, each added into `hidden` (the residual stream) in place.
     /// Returns the activation cache `backward` needs to retrace it.
-    pub(super) fn forward(&self, hidden: &mut [f32], tokens: &[u32], config: &ModelConfig, t_len: usize) -> LayerCache {
+    pub(super) fn forward(
+        &self,
+        hidden: &mut [f32],
+        tokens: &[u32],
+        config: &ModelConfig,
+        t_len: usize,
+    ) -> Result<LayerCache, String> {
         let h = config.hidden_dim;
         let heads = config.num_heads;
         let kv_heads = config.num_kv_heads;
@@ -166,23 +193,24 @@ impl LayerWeights {
         }
         let h_after_ple = hidden.to_vec();
 
-        let (normed1, inv_rms1) = ops::rmsnorm_fwd(hidden, &self.attn_norm_gain, t_len, h, RMS_EPS);
-        let mut q = ops::linear_fwd(&normed1, &self.wq, t_len, h, h);
-        let mut k = ops::linear_fwd(&normed1, &self.wk, t_len, h, kv);
-        let v = ops::linear_fwd(&normed1, &self.wv, t_len, h, kv);
-        ops::rope_apply(&mut q, t_len, heads, head_dim, config.rope_theta, false);
-        ops::rope_apply(&mut k, t_len, kv_heads, head_dim, config.rope_theta, false);
-        let (concat, probs) = ops::attention_fwd(&q, &k, &v, t_len, heads, kv_heads, head_dim, window);
-        let attn_out = ops::linear_fwd(&concat, &self.wo, t_len, h, h);
+        let (normed1, inv_rms1) = ops::rmsnorm_fwd(hidden, &self.attn_norm_gain, t_len, h, RMS_EPS).or_text()?;
+        let mut q = ops::linear_fwd(&normed1, &self.wq, t_len, h, h).or_text()?;
+        let mut k = ops::linear_fwd(&normed1, &self.wk, t_len, h, kv).or_text()?;
+        let v = ops::linear_fwd(&normed1, &self.wv, t_len, h, kv).or_text()?;
+        ops::rope_apply(&mut q, t_len, heads, head_dim, config.rope_theta, false).or_text()?;
+        ops::rope_apply(&mut k, t_len, kv_heads, head_dim, config.rope_theta, false).or_text()?;
+        let shape = AttentionShape { t_len, window, layout: HeadLayout { heads, kv_heads, head_dim } };
+        let (concat, probs) = ops::attention_fwd(&q, &k, &v, shape).or_text()?;
+        let attn_out = ops::linear_fwd(&concat, &self.wo, t_len, h, h).or_text()?;
 
         for i in 0..hidden.len() {
             hidden[i] += attn_out[i];
         }
         let h_after_attn = hidden.to_vec();
 
-        let ffn = self.ffn_forward(hidden, config, t_len);
+        let ffn = self.ffn_forward(hidden, config, t_len)?;
 
-        LayerCache { h_after_ple, normed1, inv_rms1, q, k, v, probs, concat, h_after_attn, ffn }
+        Ok(LayerCache { h_after_ple, normed1, inv_rms1, q, k, v, probs, concat, h_after_attn, ffn })
     }
 
     /// The FFN sublayer's forward pass: RMSNorm, SwiGLU MLP, added into
@@ -195,19 +223,18 @@ impl LayerWeights {
     /// crate's `PLAN.md`. Everything else in this file (PLE, attention,
     /// both RMSNorms) is untouched by every MoE variant that's been
     /// discussed, since MoE only ever replaces the FFN.
-    fn ffn_forward(&self, hidden: &mut [f32], config: &ModelConfig, t_len: usize) -> FfnCache {
+    fn ffn_forward(&self, hidden: &mut [f32], config: &ModelConfig, t_len: usize) -> Result<FfnCache, String> {
         let h = config.hidden_dim;
-        let (normed2, inv_rms2) = ops::rmsnorm_fwd(hidden, &self.mlp_norm_gain, t_len, h, RMS_EPS);
-        let gate = ops::linear_fwd(&normed2, &self.w_gate, t_len, h, config.ffn_dim());
-        let up = ops::linear_fwd(&normed2, &self.w_up, t_len, h, config.ffn_dim());
-        let act = ops::swiglu_fwd(&gate, &up);
-        let mlp_out = ops::linear_fwd(&act, &self.w_down, t_len, config.ffn_dim(), h);
+        let (normed2, inv_rms2) = ops::rmsnorm_fwd(hidden, &self.mlp_norm_gain, t_len, h, RMS_EPS).or_text()?;
+        let (gate, up) = ffn_projections(self, &normed2, config, t_len)?;
+        let act = config.activation.forward(&gate, &up).or_text()?;
+        let mlp_out = ops::linear_fwd(&act, &self.w_down, t_len, config.ffn_dim(), h).or_text()?;
 
         for i in 0..hidden.len() {
             hidden[i] += mlp_out[i];
         }
 
-        FfnCache { normed2, inv_rms2, gate, up }
+        Ok(FfnCache { normed2, inv_rms2, gate, up })
     }
 
     /// The FFN sublayer's backward pass given the gradient at its output
@@ -226,28 +253,35 @@ impl LayerWeights {
         t_len: usize,
         d_hidden: &[f32],
         grad_out: &mut LayerWeights,
-    ) -> Vec<f32> {
+    ) -> Result<Vec<f32>, String> {
         let h = config.hidden_dim;
         let lg = grad_out;
 
         // Residual: h_after_attn + mlp_out.
         let d_mlp_out = d_hidden.to_vec(); // gradient splits equally into both residual branches
-        let (d_act, d_w_down) =
-            ops::linear_bwd(&d_mlp_out, &ffn.up_act_input(), &self.w_down, t_len, config.ffn_dim(), h);
+        let (d_act, d_w_down) = ops::linear_bwd(
+            &d_mlp_out,
+            &ffn.up_act_input(config.activation)?,
+            &self.w_down,
+            t_len,
+            config.ffn_dim(),
+            h,
+        )
+        .or_text()?;
         lg.w_down.iter_mut().zip(&d_w_down).for_each(|(g, d)| *g += d);
-        let (d_gate, d_up) = ops::swiglu_bwd(&d_act, &ffn.gate, &ffn.up);
-        let (d_normed2_from_gate, d_w_gate) =
-            ops::linear_bwd(&d_gate, &ffn.normed2, &self.w_gate, t_len, h, config.ffn_dim());
-        let (d_normed2_from_up, d_w_up) = ops::linear_bwd(&d_up, &ffn.normed2, &self.w_up, t_len, h, config.ffn_dim());
+        let grad = config.activation.backward(&d_act, &ffn.gate, &ffn.up).or_text()?;
+        let (mut d_normed2, d_w_gate) =
+            ops::linear_bwd(&grad.d_gate, &ffn.normed2, &self.w_gate, t_len, h, config.ffn_dim()).or_text()?;
         lg.w_gate.iter_mut().zip(&d_w_gate).for_each(|(g, d)| *g += d);
-        lg.w_up.iter_mut().zip(&d_w_up).for_each(|(g, d)| *g += d);
-        let mut d_normed2 = vec![0.0f32; t_len * h];
-        for i in 0..d_normed2.len() {
-            d_normed2[i] = d_normed2_from_gate[i] + d_normed2_from_up[i];
+        if config.activation.is_gated() {
+            let (d_normed2_from_up, d_w_up) =
+                ops::linear_bwd(&grad.d_up, &ffn.normed2, &self.w_up, t_len, h, config.ffn_dim()).or_text()?;
+            lg.w_up.iter_mut().zip(&d_w_up).for_each(|(g, d)| *g += d);
+            d_normed2.iter_mut().zip(&d_normed2_from_up).for_each(|(a, b)| *a += b);
         }
 
         let (d_h_after_attn_from_norm, d_mlp_gain) =
-            ops::rmsnorm_bwd(&d_normed2, h_after_attn, &self.mlp_norm_gain, &ffn.inv_rms2, t_len, h);
+            ops::rmsnorm_bwd(&d_normed2, h_after_attn, &self.mlp_norm_gain, &ffn.inv_rms2, t_len, h).or_text()?;
         lg.mlp_norm_gain.iter_mut().zip(&d_mlp_gain).for_each(|(g, d)| *g += d);
 
         // d_hidden at "h_after_attn" = contribution from residual pass-through (d_hidden itself) + from norm branch.
@@ -255,7 +289,7 @@ impl LayerWeights {
         for i in 0..d_h_after_attn.len() {
             d_h_after_attn[i] += d_h_after_attn_from_norm[i];
         }
-        d_h_after_attn
+        Ok(d_h_after_attn)
     }
 
     /// Runs this layer's backward pass given the downstream gradient
@@ -271,7 +305,7 @@ impl LayerWeights {
         t_len: usize,
         d_hidden: Vec<f32>,
         grad_out: &mut LayerWeights,
-    ) -> Vec<f32> {
+    ) -> Result<Vec<f32>, String> {
         let h = config.hidden_dim;
         let heads = config.num_heads;
         let kv_heads = config.num_kv_heads;
@@ -281,21 +315,22 @@ impl LayerWeights {
         let lc = cache;
         let lg = grad_out;
 
-        let d_h_after_attn = self.ffn_backward(&lc.ffn, &lc.h_after_attn, config, t_len, &d_hidden, lg);
+        let d_h_after_attn = self.ffn_backward(&lc.ffn, &lc.h_after_attn, config, t_len, &d_hidden, lg)?;
 
         // --- Attention branch (residual: h_after_ple + attn_out) ---
         let d_attn_out = d_h_after_attn.clone();
-        let (d_concat, d_wo) = ops::linear_bwd(&d_attn_out, &lc.concat, &self.wo, t_len, h, h);
+        let (d_concat, d_wo) = ops::linear_bwd(&d_attn_out, &lc.concat, &self.wo, t_len, h, h).or_text()?;
         lg.wo.iter_mut().zip(&d_wo).for_each(|(g, d)| *g += d);
 
-        let (mut d_q, mut d_k, d_v) =
-            ops::attention_bwd(&d_concat, &lc.q, &lc.k, &lc.v, &lc.probs, t_len, heads, kv_heads, head_dim, window);
-        ops::rope_apply(&mut d_q, t_len, heads, head_dim, config.rope_theta, true);
-        ops::rope_apply(&mut d_k, t_len, kv_heads, head_dim, config.rope_theta, true);
+        let shape = AttentionShape { t_len, window, layout: HeadLayout { heads, kv_heads, head_dim } };
+        let ops::AttentionGrad { dq: mut d_q, dk: mut d_k, dv: d_v } =
+            ops::attention_bwd(&d_concat, &lc.q, &lc.k, &lc.v, &lc.probs, shape).or_text()?;
+        ops::rope_apply(&mut d_q, t_len, heads, head_dim, config.rope_theta, true).or_text()?;
+        ops::rope_apply(&mut d_k, t_len, kv_heads, head_dim, config.rope_theta, true).or_text()?;
 
-        let (d_normed1_q, d_wq) = ops::linear_bwd(&d_q, &lc.normed1, &self.wq, t_len, h, h);
-        let (d_normed1_k, d_wk) = ops::linear_bwd(&d_k, &lc.normed1, &self.wk, t_len, h, kv);
-        let (d_normed1_v, d_wv) = ops::linear_bwd(&d_v, &lc.normed1, &self.wv, t_len, h, kv);
+        let (d_normed1_q, d_wq) = ops::linear_bwd(&d_q, &lc.normed1, &self.wq, t_len, h, h).or_text()?;
+        let (d_normed1_k, d_wk) = ops::linear_bwd(&d_k, &lc.normed1, &self.wk, t_len, h, kv).or_text()?;
+        let (d_normed1_v, d_wv) = ops::linear_bwd(&d_v, &lc.normed1, &self.wv, t_len, h, kv).or_text()?;
         lg.wq.iter_mut().zip(&d_wq).for_each(|(g, d)| *g += d);
         lg.wk.iter_mut().zip(&d_wk).for_each(|(g, d)| *g += d);
         lg.wv.iter_mut().zip(&d_wv).for_each(|(g, d)| *g += d);
@@ -305,7 +340,7 @@ impl LayerWeights {
         }
 
         let (d_h_after_ple_from_norm, d_attn_gain) =
-            ops::rmsnorm_bwd(&d_normed1, &lc.h_after_ple, &self.attn_norm_gain, &lc.inv_rms1, t_len, h);
+            ops::rmsnorm_bwd(&d_normed1, &lc.h_after_ple, &self.attn_norm_gain, &lc.inv_rms1, t_len, h).or_text()?;
         lg.attn_norm_gain.iter_mut().zip(&d_attn_gain).for_each(|(g, d)| *g += d);
 
         let mut d_h_after_ple = d_h_after_attn;
@@ -318,6 +353,6 @@ impl LayerWeights {
         if config.use_ple {
             scatter_add_rows(&mut lg.ple, tokens, &d_h_after_ple, h);
         }
-        d_h_after_ple
+        Ok(d_h_after_ple)
     }
 }

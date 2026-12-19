@@ -116,6 +116,15 @@ jobs:
       - name: Follow a remote run through dropped connections
         run: node tools/e2e/reconnect-test.mjs
 
+      - name: Check the notification rules
+        run: node tools/e2e/notify-test.mjs
+
+      - name: Check the benchmark tab
+        run: node tools/e2e/benchmark-test.mjs
+
+      - name: Check the machine check
+        run: node tools/e2e/machine-test.mjs
+
       - name: Test the engine
         run: cargo test
 

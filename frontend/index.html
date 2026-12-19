@@ -13,6 +13,10 @@
        section-relevant data (the plan, the machine profile) stays
        inline in its own tab instead of passing through here. -->
   <div id="notification-bar" class="notification-bar alert" hidden></div>
+  <details id="notification-log" class="notification-log">
+    <summary>Log</summary>
+    <ul id="notification-log-list"></ul>
+  </details>
 
   <div class="container py-4">
     <header class="mb-3">
@@ -25,6 +29,7 @@
       <button class="tab-button nav-link" type="button" data-tab="server">Server</button>
       <button class="tab-button nav-link" type="button" data-tab="training">Training</button>
       <button class="tab-button nav-link" type="button" data-tab="inference">Inference</button>
+      <button class="tab-button nav-link" type="button" data-tab="benchmark">Benchmark</button>
       <button class="tab-button nav-link" type="button" data-tab="settings">Settings</button>
     </nav>
 
@@ -302,6 +307,18 @@
         <div id="qa-notes" class="qa-notes" hidden></div>
       </section>
 
+      <section class="tab-panel" id="tab-benchmark" hidden>
+        <div class="row g-2 mb-2">
+          <div class="col-auto">
+            <button id="bench-here-btn" type="button" class="btn btn-primary">Run here</button>
+          </div>
+          <div class="col-auto">
+            <button id="bench-server-btn" type="button" class="btn btn-primary" disabled>Run on server</button>
+          </div>
+        </div>
+        <table id="bench-table" class="bench-table"></table>
+      </section>
+
       <section class="tab-panel" id="tab-settings" hidden>
         <details class="advanced card mb-3" id="training-settings-panel" open>
           <summary class="card-header">Training Settings</summary>
@@ -517,6 +534,14 @@
                 <label class="form-label" for="cfg-rope-theta">RoPE base</label>
                 <input type="number" id="cfg-rope-theta" class="form-control" value="10000" min="2" step="1000" />
               </div>
+              <div class="col-sm-6 col-md-4">
+                <label class="form-label" for="cfg-activation">Activation</label>
+                <select id="cfg-activation" class="form-select">
+                  <option value="swiglu" selected>SwiGLU</option>
+                  <option value="geglu">GeGLU</option>
+                  <option value="squared_relu">Squared ReLU</option>
+                </select>
+              </div>
               <div class="col-sm-6 col-md-4" id="cfg-vocab-mode-field">
                 <label class="form-label" for="cfg-vocab-mode">Vocabulary</label>
                 <select id="cfg-vocab-mode" class="form-select">
@@ -600,6 +625,10 @@
                   <option value="remote">Remote</option>
                 </select>
               </div>
+              <div class="col-sm-6 col-md-4">
+                <label class="form-label" for="training-backend">Backend</label>
+                <select id="training-backend" class="form-select" data-dynamic></select>
+              </div>
             </div>
             <div class="row g-2 align-items-center" id="remote-server-settings" hidden>
               <div class="col-auto">
@@ -632,12 +661,15 @@
           <div class="card-body">
             <div class="settings-grid row g-3">
               <div class="col-sm-6 col-md-4">
-                <label class="form-label" for="inference-device">Device</label>
+                <label class="form-label" for="inference-device">Location</label>
                 <select id="inference-device" class="form-select">
-                  <option value="gpu" selected>GPU</option>
-                  <option value="cpu">CPU</option>
-                  <option value="remote">Remote server</option>
+                  <option value="local" selected>Local</option>
+                  <option value="remote">Remote</option>
                 </select>
+              </div>
+              <div class="col-sm-6 col-md-4">
+                <label class="form-label" for="inference-backend">Backend</label>
+                <select id="inference-backend" class="form-select" data-dynamic></select>
               </div>
               <div class="col-sm-6 col-md-4">
                 <label class="form-label" for="opt-temperature">Temperature</label>
@@ -761,6 +793,10 @@
                 <option value="on" selected>On</option>
                 <option value="off">Off</option>
               </select>
+            </div>
+            <div class="mb-2">
+              <label class="form-label" for="bench-runs">Benchmark runs</label>
+              <input type="number" id="bench-runs" class="form-control" value="5" min="1" max="50" step="1" />
             </div>
             <p id="machine-profile-text" class="hint">Machine profile: not measured yet.</p>
           </div>

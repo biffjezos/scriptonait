@@ -23,8 +23,8 @@ use crate::gpu_actor::{self, TrainSettings, TrainStream};
 use crate::jobs;
 use crate::protocol::{
     AddSourcesRequest, AddSourcesResponse, BenchmarkResponse, BenchmarkRowOut, CreateSessionRequest,
-    CreateSessionResponse, ErrorResponse, GenerateRequest, HealthResponse, LearnVocabularyRequest, SettingsRequest,
-    StatusResponse, TrainSettingsPatch, TrainStartRequest,
+    CreateSessionResponse, ErrorResponse, GenerateRequest, HealthResponse, KernelBenchmarkRequest,
+    LearnVocabularyRequest, SettingsRequest, StatusResponse, TrainSettingsPatch, TrainStartRequest,
 };
 use crate::state::AppState;
 
@@ -40,6 +40,8 @@ pub fn router(state: AppState) -> Router {
         .route("/session/:id", get(session_status).delete(delete_session))
         .route("/session/:id/sources", post(add_sources))
         .route("/session/:id/vocabulary", post(learn_vocabulary).get(vocabulary_status))
+        .route("/machine", get(machine))
+        .route("/benchmark/kernels", post(kernel_benchmark).get(kernel_benchmark_status))
         .route("/session/:id/benchmark", post(benchmark).get(benchmark_status))
         .route("/session/:id/generate", post(generate).get(generate_status))
         .route("/session/:id/generate/stop", post(stop_generating))
@@ -130,6 +132,13 @@ async fn list_sessions(State(state): State<AppState>) -> Response {
     Json(runs).into_response()
 }
 
+async fn machine(State(state): State<AppState>) -> Response {
+    match state.gpu.health().await {
+        Ok(info) => Json(crate::machine::report(&info)).into_response(),
+        Err(err) => error_response(StatusCode::SERVICE_UNAVAILABLE, err),
+    }
+}
+
 async fn health(State(state): State<AppState>) -> Response {
     state.activity.touch();
     match state.gpu.health().await {
@@ -139,6 +148,7 @@ async fn health(State(state): State<AppState>) -> Response {
             backend: info.backend,
             device_type: info.device_type,
             is_software: info.is_software,
+            kernel_variant: info.kernel_variant,
         })
         .into_response(),
         Err(err) => error_response(StatusCode::SERVICE_UNAVAILABLE, err),
@@ -159,6 +169,9 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
         gpu_actor::SessionOrigin::Checkpoint { bytes }
     } else if let Some(cfg) = &req.config {
         let vocab_size = Tokenizer::byte_level().vocab_size();
+        let Some(activation) = llm_core::config::Activation::from_id(&cfg.activation) else {
+            return error_response(StatusCode::BAD_REQUEST, format!("unknown activation {:?}", cfg.activation));
+        };
         let config = ModelConfig {
             num_layers: cfg.num_layers,
             hidden_dim: cfg.hidden_dim,
@@ -167,6 +180,7 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
             context_len: cfg.context_len,
             local_window: cfg.local_window,
             rope_theta: cfg.rope_theta.unwrap_or(10_000.0),
+            activation,
             vocab_size,
             layer_sharing: match cfg.layer_sharing.as_deref() {
                 Some("recurrent") => LayerSharing::RecurrentCore {
@@ -330,6 +344,35 @@ async fn benchmark(State(state): State<AppState>, Path(id): Path<String>) -> Res
         job.finish(result);
     });
     StatusCode::ACCEPTED.into_response()
+}
+
+/// The job key for work that belongs to the device, not to any session.
+const DEVICE: &str = "device";
+
+async fn kernel_benchmark(State(state): State<AppState>, Json(req): Json<KernelBenchmarkRequest>) -> Response {
+    if let Err(reason) = req.validate() {
+        return error_response(StatusCode::BAD_REQUEST, reason);
+    }
+    let Some(job) = state.jobs.start(DEVICE, jobs::KERNELS) else {
+        return error_response(StatusCode::CONFLICT, "the kernels are already being measured".to_string());
+    };
+    let gpu = state.gpu.clone();
+    tokio::spawn(async move {
+        let _ends = jobs::EndsJob(job.clone());
+        let cases = gpu_actor::KernelCases {
+            gemm: req.cases.iter().map(|c| (c.rows, c.input, c.output)).collect(),
+            attention: req.attention.iter().map(|a| (a.rows, a.heads, a.kv_heads, a.head_dim, a.window)).collect(),
+        };
+        let result = gpu.kernel_benchmark(cases, req.runs, job.clone()).await.map(|results| {
+            serde_json::from_str(&llm_core::bench::to_json(&results)).expect("llm-core writes valid JSON")
+        });
+        job.finish(result);
+    });
+    StatusCode::ACCEPTED.into_response()
+}
+
+async fn kernel_benchmark_status(State(state): State<AppState>) -> Response {
+    job_status(&state, DEVICE, jobs::KERNELS)
 }
 
 /// How far a job of a session has got, or its outcome. Read from shared

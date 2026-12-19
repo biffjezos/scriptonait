@@ -57,6 +57,8 @@ pub struct ModelConfigUpload {
     pub core_loop_max: Option<usize>,
     #[serde(default)]
     pub rope_theta: Option<f32>,
+    /// The feed-forward activation id (`swiglu`, `geglu`, `squared_relu`).
+    pub activation: String,
     pub seed: u64,
     /// Number of distinct weight sets for Uniform Groups sharing.
     /// Optional for older clients; absent means no sharing.
@@ -331,6 +333,9 @@ pub struct HealthResponse {
     pub device_type: String,
     #[serde(rename = "isSoftware")]
     pub is_software: bool,
+    /// The kernel variant a CUDA device runs.
+    #[serde(rename = "kernelVariant")]
+    pub kernel_variant: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -398,5 +403,88 @@ mod tests {
         assert!(refused(|r| r.min_p = 1.0).contains("min_p"));
         assert!(refused(|r| r.repetition_penalty = 0.0).contains("repetition_penalty"));
         assert!(refused(|r| r.repetition_penalty = f32::INFINITY).contains("repetition_penalty"));
+    }
+}
+
+/// One projection to time: `rows` inputs of `input` values to `output` values.
+#[derive(Deserialize)]
+pub struct KernelCase {
+    pub rows: usize,
+    pub input: usize,
+    pub output: usize,
+}
+
+/// One attention to time over `rows` positions.
+#[derive(Deserialize)]
+pub struct AttentionKernelCase {
+    pub rows: usize,
+    pub heads: usize,
+    pub kv_heads: usize,
+    pub head_dim: usize,
+    pub window: usize,
+}
+
+/// Which shapes to time and how many timed runs of each. The shapes come
+/// from the model's shape in Settings, not from a list kept here.
+#[derive(Deserialize)]
+pub struct KernelBenchmarkRequest {
+    pub cases: Vec<KernelCase>,
+    pub attention: Vec<AttentionKernelCase>,
+    pub runs: usize,
+}
+
+impl KernelBenchmarkRequest {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.cases.is_empty() || self.cases.len() > 16 || self.attention.len() > 4 {
+            return Err("cases must hold 1 to 16 shapes and attention at most 4".into());
+        }
+        for a in &self.attention {
+            let ok = [a.rows, a.heads, a.kv_heads, a.head_dim, a.window].iter().all(|d| (1..=65536).contains(d))
+                && a.heads % a.kv_heads == 0
+                && a.head_dim <= 256
+                && a.rows.saturating_mul(a.heads).saturating_mul(a.head_dim) <= 1 << 26;
+            if !ok {
+                return Err("an attention shape is outside what the benchmark runs".into());
+            }
+        }
+        if !(1..=50).contains(&self.runs) {
+            return Err("runs must be 1 to 50".into());
+        }
+        for c in &self.cases {
+            if [c.rows, c.input, c.output].iter().any(|d| !(1..=65536).contains(d)) {
+                return Err("every dimension must be 1 to 65536".into());
+            }
+            if c.rows.saturating_mul(c.input).max(c.output.saturating_mul(c.input)).max(c.rows.saturating_mul(c.output))
+                > 1 << 28
+            {
+                return Err("a shape this large does not fit the benchmark's buffers".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod kernel_benchmark_tests {
+    use super::*;
+
+    fn request(rows: usize, runs: usize) -> KernelBenchmarkRequest {
+        KernelBenchmarkRequest { cases: vec![KernelCase { rows, input: 512, output: 512 }], attention: vec![], runs }
+    }
+
+    #[test]
+    fn a_kernel_benchmark_request_is_bounded() {
+        assert!(request(2048, 5).validate().is_ok());
+        assert!(request(0, 5).validate().is_err());
+        assert!(request(2048, 0).validate().is_err());
+        assert!(request(2048, 51).validate().is_err());
+        assert!(request(65537, 5).validate().is_err());
+        assert!(KernelBenchmarkRequest { cases: vec![], attention: vec![], runs: 5 }.validate().is_err());
+        let mut with_attention = request(2048, 5);
+        with_attention.attention =
+            vec![AttentionKernelCase { rows: 512, heads: 8, kv_heads: 2, head_dim: 64, window: 512 }];
+        assert!(with_attention.validate().is_ok());
+        with_attention.attention[0].kv_heads = 3;
+        assert!(with_attention.validate().is_err(), "heads must be a multiple of kv_heads");
     }
 }

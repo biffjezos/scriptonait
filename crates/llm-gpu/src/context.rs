@@ -25,7 +25,7 @@ pub struct Pipelines {
     pub rope: Kernel,
     pub attention_decode: Kernel,
     pub attention_fwd: Kernel,
-    pub swiglu: Kernel,
+    pub activation: Kernel,
     // Training. Generation never dispatches any of these, but they are
     // compiled with everything else: pipeline creation is where a WGSL
     // error surfaces, and finding out that the backward pass does not
@@ -35,7 +35,7 @@ pub struct Pipelines {
     pub linear_bwd_dx: Kernel,
     pub rmsnorm_bwd_dx: Kernel,
     pub rmsnorm_bwd_dgain: Kernel,
-    pub swiglu_bwd: Kernel,
+    pub activation_bwd: Kernel,
     pub attention_bwd_dscore: Kernel,
     pub attention_bwd_dq: Kernel,
     pub attention_bwd_dkdv: Kernel,
@@ -228,7 +228,7 @@ impl GpuContext {
             rope: make_pipeline(&device, "rope", include_str!("shaders/rope.wgsl")),
             attention_decode: make_pipeline(&device, "attention_decode", include_str!("shaders/attention_decode.wgsl")),
             attention_fwd: make_pipeline(&device, "attention_fwd", include_str!("shaders/attention_fwd.wgsl")),
-            swiglu: make_pipeline(&device, "swiglu", include_str!("shaders/swiglu.wgsl")),
+            activation: make_pipeline(&device, "activation", include_str!("shaders/activation.wgsl")),
             linear_bwd_dw: make_pipeline(&device, "linear_bwd_dw", include_str!("shaders/linear_bwd_dw.wgsl")),
             linear_bwd_dx: make_pipeline(&device, "linear_bwd_dx", include_str!("shaders/linear_bwd_dx.wgsl")),
             rmsnorm_bwd_dx: make_pipeline(&device, "rmsnorm_bwd_dx", include_str!("shaders/rmsnorm_bwd_dx.wgsl")),
@@ -237,7 +237,7 @@ impl GpuContext {
                 "rmsnorm_bwd_dgain",
                 include_str!("shaders/rmsnorm_bwd_dgain.wgsl"),
             ),
-            swiglu_bwd: make_pipeline(&device, "swiglu_bwd", include_str!("shaders/swiglu_bwd.wgsl")),
+            activation_bwd: make_pipeline(&device, "activation_bwd", include_str!("shaders/activation_bwd.wgsl")),
             attention_bwd_dscore: make_pipeline(
                 &device,
                 "attention_bwd_dscore",

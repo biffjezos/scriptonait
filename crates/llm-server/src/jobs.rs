@@ -14,6 +14,7 @@ use serde::Serialize;
 
 pub const VOCABULARY: &str = "vocabulary";
 pub const BENCHMARK: &str = "benchmark";
+pub const KERNELS: &str = "kernels";
 pub const GENERATE: &str = "generate";
 
 #[derive(Clone, PartialEq, Debug)]

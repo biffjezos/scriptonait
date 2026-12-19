@@ -93,7 +93,7 @@ function story(chars, seed) {
 }
 const sourceOf = (id, text, extra = {}) => ({ id, text, isHtml: false, subject: `story ${id}`, weight: 1, ...extra });
 
-const shape = { num_layers: 2, hidden_dim: 32, num_heads: 4, num_kv_heads: 2, context_len: 32, local_window: 16, seed: 1 };
+const shape = { num_layers: 2, hidden_dim: 32, num_heads: 4, num_kv_heads: 2, context_len: 32, local_window: 16, activation: 'swiglu', seed: 1 };
 
 try {
   await until('the server to listen', async () => {
@@ -157,7 +157,7 @@ try {
     autosaveFrequencySteps: 40, learnVocabulary: true, vocabSize: 0, idleTimeoutSeconds: 0,
   });
   check('the page starts a run on the server', started.started === true, started.sessionId);
-  check('the corpus goes up in the page\'s own steps', run.events.phases.some((p) => /Uploading|already on the server/.test(p)) && run.events.phases.some((p) => /vocabulary/.test(p)), run.events.phases.join(' | '));
+  check('the corpus goes up in the page\'s own steps', run.events.phases.some((p) => /Corpus batch \d+ of \d+/.test(p)) && run.events.phases.some((p) => /vocabulary/.test(p)), run.events.phases.join(' | '));
   if (book && book.id) check("the server builds the kept document itself, to the page's own length", !infoLines.some((l) => /differ from the server/.test(l)), infoLines.find((l) => /differ/.test(l)) || 'no fallback upload');
   const vocabCheckpoint = run.events.checkpoints[0];
   check('the vocabulary the server learned comes back to the page', Boolean(vocabCheckpoint) && vocabCheckpoint.bytes.byteLength !== seedCheckpoint.length, `${vocabCheckpoint && vocabCheckpoint.bytes.byteLength} bytes vs ${seedCheckpoint.length} for the byte vocabulary`);
@@ -248,12 +248,27 @@ try {
   await until('progress after recovering', () => fresh.events.progress.length >= 2);
   fresh.backend.abortController && fresh.backend.abortController.abort();
 
-  await returning.backend.call('stop');
+  await returning.backend.call('stop', { target: 'train' });
   await until('the stop', () => returning.events.stopped.length > 0 && longRun.events.stopped.length > 0);
   check('Stop ends the run and both pages hear it', returning.events.stopped[0].reason === 'stopped' || returning.events.stopped[0].reason === 'finished', returning.events.stopped[0].reason);
   check('the final checkpoint arrives after Stop', returning.events.checkpoints.length >= 2, returning.events.checkpoints.map((c) => c.step).join(', '));
   const gone = await api('GET', `/session/${second.sessionId}`);
   check('the server keeps the stopped model on its volume', gone.status === 200 || gone.status === 404, `HTTP ${gone.status} ${gone.json && gone.json.state}`);
+
+  // --- the machine, the kernels and generation --------------------------------
+  const machine = await api('GET', '/machine');
+  check('the machine report names a device and its backends', machine.status === 200 && Array.isArray(machine.json.backends) && machine.json.backends.length > 0, machine.json && JSON.stringify(machine.json.backends).slice(0, 120));
+  const bench = pageBackend();
+  const benchRows = await bench.backend.call('kernel-benchmark', { cases: [{ rows: 64, input: 32, output: 32 }], attention: [{ rows: 32, heads: 4, kv_heads: 2, head_dim: 8, window: 16 }], runs: 1 });
+  check('the kernel benchmark job finishes with rows', benchRows && Array.isArray(benchRows.rows || benchRows) && (benchRows.rows || benchRows).length > 0, JSON.stringify(benchRows).slice(0, 160));
+  const genSession = await api('POST', '/session', { config: shape, sources: [{ id: 'g', text: story(20000, 3), isHtml: false, subject: 'g', weight: 1 }] });
+  const text = [];
+  const gen = pageBackend();
+  gen.backend.onStream('generate-piece', (e) => text.push(e.piece));
+  const answer = await gen.backend.call('generate', {
+    sessionId: genSession.json.sessionId, prompt: 'the old house', temperature: 0.8, topK: 20, topP: 0.95, repetitionPenalty: 1.1, seed: 1, maxTokens: 20,
+  });
+  check('the server generates text from the trained model', answer && answer.tokensGenerated > 0 && text.join('').length > 0, answer && `${answer.tokensGenerated} tokens, stop ${answer.stopReason}`);
 } catch (error) {
   if (/refusing software\/CPU adapter|no compatible GPU adapter|no suitable GPU adapter/i.test(serverLog)) {
     // This runner has only a software Vulkan adapter. The server correctly

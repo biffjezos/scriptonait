@@ -24,6 +24,7 @@ GPU/browser, the page says so and does not train.
   settings, length control, decoding, the QA pass.
 - [Project persistence](docs/project.md) — Save/Load, Export/Import
   Project, Branch, the model Library, Auto-save.
+- [Performance sources](docs/performance.md) — the papers behind the kernel, tokenizer and backend choices.
 - [Backend architecture](docs/architecture.md) — crate layout,
   correctness (CPU reference vs. GPU kernels), concurrency, the
   checkpoint format, build and CI.

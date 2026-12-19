@@ -172,7 +172,7 @@ impl GpuTrainer {
                 normed2: s("normed2", t_len * h),
                 inv_rms2: s("inv_rms2", t_len),
                 gate: s("gate", t_len * ffn),
-                up: s("up", t_len * ffn),
+                up: config.activation.is_gated().then(|| s("up", t_len * ffn)),
             })
             .collect();
 
@@ -208,14 +208,14 @@ impl GpuTrainer {
             act: s("act", t_len * ffn),
             d_act: s("d_act", t_len * ffn),
             d_gate: s("d_gate", t_len * ffn),
-            d_up: s("d_up", t_len * ffn),
+            d_up: s("d_up", if config.activation.is_gated() { t_len * ffn } else { 1 }),
             partials: buffers::storage_f32(dev, "partials", dispatch::REDUCE_GROUPS, false),
             stats: buffers::storage_f32(dev, "stats", stats_len, true),
         };
 
         Ok(Self {
             config: *config,
-            weights: ParamSet::from_weights(ctx, weights),
+            weights: ParamSet::from_weights(ctx, weights, config),
             grads: if forward_only { ParamSet::placeholder(ctx, config) } else { ParamSet::zeros(ctx, config, false) },
             // `download_optimizer` reads these back (for the checkpoint's
             // saved momentum) via `read_f32_concat`, which needs COPY_SRC

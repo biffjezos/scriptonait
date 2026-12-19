@@ -406,25 +406,30 @@ impl GpuTrainer {
         );
     }
 
-    pub(super) fn dispatch_swiglu_bwd(
+    pub(super) fn dispatch_activation_bwd(
         &self,
         chunks: &mut Chunks,
         ctx: &GpuContext,
         d_act: &wgpu::Buffer,
         gate: &wgpu::Buffer,
-        up: &wgpu::Buffer,
+        up: Option<&wgpu::Buffer>,
         len: usize,
     ) {
-        let params = ctx.params.alloc(&ctx.device, &ctx.queue, P4 { a: len as u32, b: 0, c: 0, d: 0 });
+        let activation = self.config.activation;
+        let params = ctx.params.alloc(
+            &ctx.device,
+            &ctx.queue,
+            P4 { a: len as u32, b: crate::model::activation_kind(activation), c: 0, d: 0 },
+        );
         let entries = [
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: d_act.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 2, resource: gate.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 3, resource: up.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 3, resource: up.unwrap_or(gate).as_entire_binding() },
             wgpu::BindGroupEntry { binding: 4, resource: self.scratch.d_gate.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 5, resource: self.scratch.d_up.as_entire_binding() },
         ];
-        dispatch(chunks.enc(), ctx, &ctx.pipelines.swiglu_bwd, &entries, (ceil_div(len, 64), 1, 1));
+        dispatch(chunks.enc(), ctx, &ctx.pipelines.activation_bwd, &entries, (ceil_div(len, 64), 1, 1));
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -24,7 +24,7 @@ use crate::corpus::{Batch, Corpus};
 #[cfg(feature = "native-trainer")]
 use crate::model::{self, AdamState, Gradients, ModelWeights};
 #[cfg(feature = "native-trainer")]
-use crate::ops;
+use crate::ops::{self, OrText};
 #[cfg(feature = "native-trainer")]
 use crate::rng::Rng;
 
@@ -389,9 +389,9 @@ impl Trainer {
     /// cross-entropy, backward, optimizer update). Returns the batch's
     /// mean loss, or `None` if the corpus doesn't have enough tokens yet
     /// to fill even one `context_len` window (e.g. no sources added yet).
-    pub fn train_step(&mut self, corpus: &mut Corpus, batch_size: usize, lr: f32) -> Option<f32> {
+    pub fn train_step(&mut self, corpus: &mut Corpus, batch_size: usize, lr: f32) -> Result<Option<f32>, String> {
         let train = TrainConfig { lr, warmup_steps: 0, ..TrainConfig::default() };
-        self.train_step_with(corpus, batch_size, &train).map(|r| r.loss)
+        Ok(self.train_step_with(corpus, batch_size, &train)?.map(|r| r.loss))
     }
 
     /// A full step under an explicit `TrainConfig`: schedule the learning
@@ -401,8 +401,10 @@ impl Trainer {
         corpus: &mut Corpus,
         batch_size: usize,
         train: &TrainConfig,
-    ) -> Option<StepReport> {
-        let batch = corpus.sample_batch(batch_size, self.config.context_len, &mut self.rng)?;
+    ) -> Result<Option<StepReport>, String> {
+        let Some(batch) = corpus.sample_batch(batch_size, self.config.context_len, &mut self.rng) else {
+            return Ok(None);
+        };
         // Sampled once per step, not per sequence: every sequence in this
         // batch decodes at the same depth. `RecurrentCore` needs the
         // model to see a variety of depths across steps to learn to
@@ -413,24 +415,24 @@ impl Trainer {
         // need to pay for — see PLAN.md.
         let core_loops = self.config.sample_core_loops(&mut self.rng);
         let layout = self.config.layer_layout(core_loops);
-        let total_loss = self.accumulate_gradients(&batch, &layout);
+        let total_loss = self.accumulate_gradients(&batch, &layout)?;
         self.grad_accum.scale_(1.0 / batch.batch_size as f32);
         let grad_norm = model::clip_global_norm(&mut self.grad_accum, train.grad_clip);
         let lr = train.lr_at(self.step);
         self.adam.step(&mut self.weights, &self.grad_accum, lr, train.weight_decay);
         self.step += 1;
-        Some(StepReport {
+        Ok(Some(StepReport {
             loss: total_loss / batch.batch_size as f32,
             lr,
             grad_norm,
             tokens: batch.batch_size * batch.context_len,
-        })
+        }))
     }
 
     /// Forward + backward over every sequence in `batch`, leaving the
     /// summed (not yet averaged) gradient in `self.grad_accum` and
     /// returning the summed loss.
-    fn accumulate_gradients(&mut self, batch: &Batch, layout: &LayerLayout) -> f32 {
+    fn accumulate_gradients(&mut self, batch: &Batch, layout: &LayerLayout) -> Result<f32, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let workers = self.threads.min(batch.batch_size);
@@ -449,13 +451,18 @@ impl Trainer {
                 &mut self.grad_accum,
                 layout,
                 self.teacher.as_ref(),
-            );
+            )?;
         }
-        total
+        Ok(total)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn accumulate_gradients_threaded(&mut self, batch: &Batch, workers: usize, layout: &LayerLayout) -> f32 {
+    fn accumulate_gradients_threaded(
+        &mut self,
+        batch: &Batch,
+        workers: usize,
+        layout: &LayerLayout,
+    ) -> Result<f32, String> {
         while self.worker_grads.len() < workers {
             self.worker_grads.push(Gradients::zeros(&self.config));
         }
@@ -464,7 +471,7 @@ impl Trainer {
         let teacher = self.teacher.as_ref();
         let bs = batch.batch_size;
 
-        let losses: Vec<f32> = std::thread::scope(|scope| {
+        let losses: Vec<Result<f32, String>> = std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(workers);
             // Each worker owns a contiguous slice of the batch and its
             // own gradient buffer, so no two threads ever touch the same
@@ -477,9 +484,9 @@ impl Trainer {
                     grad.zero_();
                     let mut total = 0.0f32;
                     for b in lo..hi {
-                        total += Self::sequence_backward(weights, config, batch, b, grad, layout, teacher);
+                        total += Self::sequence_backward(weights, config, batch, b, grad, layout, teacher)?;
                     }
-                    total
+                    Ok(total)
                 }));
             }
             handles.into_iter().map(|h| h.join().expect("training worker panicked")).collect()
@@ -489,7 +496,11 @@ impl Trainer {
         for grad in &self.worker_grads[..workers] {
             self.grad_accum.add_assign(grad);
         }
-        losses.iter().sum()
+        let mut total = 0.0f32;
+        for loss in losses {
+            total += loss?;
+        }
+        Ok(total)
     }
 
     /// One sequence's forward, loss, and backward, accumulated into
@@ -505,18 +516,18 @@ impl Trainer {
         grads: &mut Gradients,
         layout: &LayerLayout,
         teacher: Option<&DistillTeacher>,
-    ) -> f32 {
+    ) -> Result<f32, String> {
         let start = b * batch.context_len;
         let input = &batch.inputs[start..start + batch.context_len];
         let target = &batch.targets[start..start + batch.context_len];
 
-        let (logits, cache) = model::forward(weights, config, input, layout);
+        let (logits, cache) = model::forward(weights, config, input, layout)?;
         let (loss, d_logits) = match teacher {
-            None => ops::cross_entropy(&logits, target, batch.context_len, config.vocab_size()),
+            None => ops::cross_entropy(&logits, target, batch.context_len, config.vocab_size()).or_text()?,
             Some(t) => {
                 // The teacher runs at its own full depth; nothing flows
                 // back into it, so its activations are dropped at once.
-                let (teacher_logits, _) = model::forward(&t.weights, &t.config, input, &t.config.layer_layout(None));
+                let (teacher_logits, _) = model::forward(&t.weights, &t.config, input, &t.config.layer_layout(None))?;
                 ops::distill_loss(
                     &logits,
                     &teacher_logits,
@@ -526,10 +537,11 @@ impl Trainer {
                     t.alpha,
                     t.temperature,
                 )
+                .or_text()?
             }
         };
-        model::backward_into(weights, config, &cache, &d_logits, grads);
-        loss
+        model::backward_into(weights, config, &cache, &d_logits, grads)?;
+        Ok(loss)
     }
 }
 
@@ -555,7 +567,7 @@ mod tests {
     fn train_step_returns_none_on_empty_corpus() {
         let mut trainer = Trainer::new(tiny_config(), 1);
         let mut corpus = Corpus::new();
-        assert!(trainer.train_step(&mut corpus, 2, 0.01).is_none());
+        assert!(trainer.train_step(&mut corpus, 2, 0.01).unwrap().is_none());
     }
 
     #[cfg(feature = "native-trainer")]
@@ -567,10 +579,10 @@ mod tests {
         let text = "the quick brown fox jumps over the lazy dog. ".repeat(30);
         corpus.upsert("a", &text, false);
 
-        let first = trainer.train_step(&mut corpus, 2, 0.02).unwrap();
+        let first = trainer.train_step(&mut corpus, 2, 0.02).unwrap().unwrap();
         let mut last = first;
         for _ in 0..60 {
-            last = trainer.train_step(&mut corpus, 2, 0.02).unwrap();
+            last = trainer.train_step(&mut corpus, 2, 0.02).unwrap().unwrap();
         }
         assert!(last < first, "expected loss to decrease: first={first} last={last}");
     }
@@ -593,10 +605,10 @@ mod tests {
         student
             .set_teacher(DistillTeacher { weights: teacher.weights.clone(), config, alpha: 1.0, temperature: 2.0 })
             .unwrap();
-        let first = student.train_step(&mut corpus, 2, 0.02).unwrap();
+        let first = student.train_step(&mut corpus, 2, 0.02).unwrap().unwrap();
         let mut last = first;
         for _ in 0..60 {
-            last = student.train_step(&mut corpus, 2, 0.02).unwrap();
+            last = student.train_step(&mut corpus, 2, 0.02).unwrap().unwrap();
         }
         assert!(last < first, "expected the distillation loss to fall: first={first} last={last}");
     }
@@ -633,7 +645,7 @@ mod tests {
             corpus.upsert("a", &text, false);
             let mut losses = Vec::new();
             for _ in 0..4 {
-                losses.push(trainer.train_step(&mut corpus, 6, 0.01).unwrap());
+                losses.push(trainer.train_step(&mut corpus, 6, 0.01).unwrap().unwrap());
             }
             (losses, trainer.weights.to_bytes())
         };
@@ -718,7 +730,7 @@ mod tests {
         let mut trainer = Trainer::new(config, 3);
         let mut corpus = Corpus::new();
         corpus.upsert("a", &"shadows on the wall of the cave. ".repeat(40), false);
-        trainer.train_step(&mut corpus, 2, 0.01);
+        trainer.train_step(&mut corpus, 2, 0.01).unwrap();
         let bytes = trainer.optimizer_bytes();
 
         let mut restored = Trainer::resume(config, trainer.weights.clone(), trainer.step, 3);
@@ -750,7 +762,7 @@ mod tests {
         let mut corpus = Corpus::new();
         corpus.upsert("a", &"the quick brown fox. ".repeat(40), false);
         let train = TrainConfig { grad_clip: 1e-6, warmup_steps: 0, ..Default::default() };
-        let report = trainer.train_step_with(&mut corpus, 2, &train).unwrap();
+        let report = trainer.train_step_with(&mut corpus, 2, &train).unwrap().unwrap();
         // The reported norm is the pre-clip one, so a tiny threshold
         // must not change it.
         assert!(report.grad_norm > 1e-6, "expected a real gradient norm, got {}", report.grad_norm);
@@ -763,8 +775,8 @@ mod tests {
         let mut trainer = Trainer::new(tiny_config(), 1);
         let mut corpus = Corpus::new();
         corpus.upsert("a", &"hello world, this is a test corpus. ".repeat(10), false);
-        trainer.train_step(&mut corpus, 2, 0.01);
-        trainer.train_step(&mut corpus, 2, 0.01);
+        trainer.train_step(&mut corpus, 2, 0.01).unwrap();
+        trainer.train_step(&mut corpus, 2, 0.01).unwrap();
         assert_eq!(trainer.step, 2);
     }
 

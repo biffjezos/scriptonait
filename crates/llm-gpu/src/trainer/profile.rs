@@ -6,10 +6,10 @@
 use web_time::Instant;
 
 use crate::context::GpuContext;
-use crate::model::{dispatch_linear, dispatch_swiglu};
+use crate::model::{dispatch_activation, dispatch_linear};
 
 use super::dispatch::Chunks;
-use super::layout::{T_ATTN_GAIN, T_WK, T_WQ, T_W_DOWN, T_W_GATE};
+use super::layout::{T_ATTN_GAIN, T_WK, T_WQ, T_W_GATE};
 use super::{GpuStepReport, GpuTrainer, PhaseTimings};
 
 use llm_core::ops;
@@ -52,7 +52,7 @@ impl GpuTrainer {
             ("rmsnorm", 2 * layers),
             ("rmsnorm_bwd (dx + dgain)", 4 * layers),
             ("rope", 2 * layers),
-            ("swiglu", 2 * layers),
+            ("activation", 2 * layers),
             ("adam (all tensors)", 1),
         ];
 
@@ -108,7 +108,7 @@ impl GpuTrainer {
                 h,
                 ffn,
             ),
-            3 => dispatch_linear(chunks.enc(), ctx, &s.act, self.weights.layer(0, T_W_DOWN), &s.tmp_h, t, ffn, h),
+            3 => dispatch_linear(chunks.enc(), ctx, &s.act, self.weights.down(0), &s.tmp_h, t, ffn, h),
             4 => dispatch_linear(chunks.enc(), ctx, &s.final_normed, self.weights.embed(), &s.logits, t, h, vocab),
             5 => self.dispatch_linear_bwd_dw(
                 chunks,
@@ -156,7 +156,7 @@ impl GpuTrainer {
                 );
             }
             11 => self.dispatch_rope(chunks, ctx, &acts.q, c.num_heads, false),
-            12 => dispatch_swiglu(chunks.enc(), ctx, &acts.gate, &acts.up, &s.act, t * ffn),
+            12 => dispatch_activation(chunks.enc(), ctx, c.activation, &acts.gate, acts.up.as_ref(), &s.act, t * ffn),
             _ => self.encode_adam(chunks, ctx, 0.0, 0.0, 0.0),
         }
     }

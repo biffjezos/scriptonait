@@ -3,10 +3,10 @@
 //! targets. Mirrors `llm_core::model::forward` kernel for kernel.
 
 use crate::context::GpuContext;
-use crate::model::{dispatch, dispatch_add_inplace, dispatch_linear, dispatch_swiglu, P4};
+use crate::model::{dispatch, dispatch_activation, dispatch_add_inplace, dispatch_linear, P4};
 
 use super::dispatch::Chunks;
-use super::layout::{T_ATTN_GAIN, T_MLP_GAIN, T_WK, T_WO, T_WQ, T_WV, T_W_DOWN, T_W_GATE, T_W_UP};
+use super::layout::{T_ATTN_GAIN, T_MLP_GAIN, T_WK, T_WO, T_WQ, T_WV, T_W_GATE, T_W_UP};
 use super::GpuTrainer;
 
 use llm_core::config::LayerLayout;
@@ -73,18 +73,19 @@ impl GpuTrainer {
                 h,
             );
             dispatch_linear(chunks.enc(), ctx, &acts.normed2, self.weights.layer(g, T_W_GATE), &acts.gate, t, h, ffn);
-            dispatch_linear(chunks.enc(), ctx, &acts.normed2, self.weights.layer(g, T_W_UP), &acts.up, t, h, ffn);
-            dispatch_swiglu(chunks.enc(), ctx, &acts.gate, &acts.up, &self.scratch.act, t * ffn);
-            dispatch_linear(
+            if let Some(up) = &acts.up {
+                dispatch_linear(chunks.enc(), ctx, &acts.normed2, self.weights.layer(g, T_W_UP), up, t, h, ffn);
+            }
+            dispatch_activation(
                 chunks.enc(),
                 ctx,
+                c.activation,
+                &acts.gate,
+                acts.up.as_ref(),
                 &self.scratch.act,
-                self.weights.layer(g, T_W_DOWN),
-                &self.scratch.tmp_h,
-                t,
-                ffn,
-                h,
+                t * ffn,
             );
+            dispatch_linear(chunks.enc(), ctx, &self.scratch.act, self.weights.down(g), &self.scratch.tmp_h, t, ffn, h);
             dispatch_add_inplace(chunks.enc(), ctx, &self.scratch.hidden, &self.scratch.tmp_h, t * h);
         }
 

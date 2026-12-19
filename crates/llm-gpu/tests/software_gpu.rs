@@ -7,7 +7,7 @@
 //! all the tests skip, unless `LLM_GPU_REQUIRE_ADAPTER` is set (CI sets it), in
 //! which case a missing adapter fails them.
 
-use llm_core::config::{LayerSharing, ModelConfig};
+use llm_core::config::{Activation, LayerSharing, ModelConfig};
 use llm_core::model::{forward, ModelWeights};
 use llm_core::ops::cross_entropy;
 use llm_core::rng::Rng;
@@ -63,13 +63,16 @@ fn recurrent_core() -> ModelConfig {
 
 /// Every config here, by name, for the checks that must hold for all of them.
 fn configs() -> Vec<(&'static str, ModelConfig)> {
-    vec![("plain", tiny()), ("shared layers", shared_layers()), ("recurrent core", recurrent_core())]
+    let mut out = vec![("plain", tiny()), ("shared layers", shared_layers()), ("recurrent core", recurrent_core())];
+    out.push(("geglu", ModelConfig { activation: Activation::GeGlu, ..tiny() }));
+    out.push(("squared relu", ModelConfig { activation: Activation::SquaredRelu, ..tiny() }));
+    out
 }
 
 /// `len` random byte-level token ids.
 fn tokens(seed: u64, len: usize) -> Vec<u32> {
     let mut rng = Rng::seed_from_u64(seed);
-    (0..len).map(|_| rng.gen_range(256) as u32).collect()
+    (0..len).map(|_| rng.gen_range(256).expect("256 is positive") as u32).collect()
 }
 
 /// A sequence and its next-token targets, one step ahead.
@@ -80,8 +83,8 @@ fn sequence(seed: u64, t_len: usize) -> (Vec<u32>, Vec<u32>) {
 
 fn cpu_loss(weights: &ModelWeights, config: &ModelConfig, inputs: &[u32], targets: &[u32]) -> f32 {
     let layout = config.layer_layout(None);
-    let (logits, _) = forward(weights, config, inputs, &layout);
-    cross_entropy(&logits, targets, inputs.len(), config.vocab_size()).0
+    let (logits, _) = forward(weights, config, inputs, &layout).unwrap();
+    cross_entropy(&logits, targets, inputs.len(), config.vocab_size()).unwrap().0
 }
 
 #[test]

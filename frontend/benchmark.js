@@ -1,0 +1,84 @@
+/// The Benchmark tab: runs on request, shows the rows, keeps the last
+/// result per target. Nothing here knows about workers, servers or
+/// storage; the page hands in functions for those.
+///
+/// A row is `{backend, id, variant, shape, medianMs, rate, unit, maxError,
+/// selected}`, the one shape every backend reports (see llm_core::bench).
+/// Which option wins is decided there, once; this only shows it.
+
+const COLUMNS = [
+  ['backend', (r) => r.backend],
+  ['case', (r) => r.id],
+  ['variant', (r) => r.variant || ''],
+  ['shape', (r) => r.shape],
+  ['ms', (r) => r.medianMs.toFixed(2)],
+  ['rate', (r) => `${r.rate.toFixed(r.rate >= 100 ? 0 : 2)} ${r.unit}`],
+  ['error', (r) => (r.maxError == null ? '' : r.maxError.toExponential(1))],
+];
+
+export function renderRows(table, rows) {
+  const doc = table.ownerDocument;
+  table.textContent = '';
+  const head = doc.createElement('tr');
+  for (const [name] of COLUMNS) {
+    const th = doc.createElement('th');
+    th.textContent = name;
+    head.appendChild(th);
+  }
+  table.appendChild(head);
+  for (const row of rows) {
+    const tr = doc.createElement('tr');
+    if (row.selected) tr.className = 'bench-fastest';
+    for (const [, cell] of COLUMNS) {
+      const td = doc.createElement('td');
+      td.textContent = cell(row);
+      tr.appendChild(td);
+    }
+    table.appendChild(tr);
+  }
+}
+
+/// `targets` maps a name ('here', 'server') to `{button, run, load, save}`:
+/// `run()` resolves to rows, `load()` to the stored rows (or null), `save(rows)`
+/// stores them. `notice` reports starts, ends and failures.
+export function createBenchmarkTab({ table, targets, notice, onBusy = () => {} }) {
+  let busy = false;
+  const byTarget = {};
+
+  /// Every target's last rows, together, so here and the server sit side by side.
+  function show(name, rows) {
+    byTarget[name] = rows;
+    renderRows(table, Object.values(byTarget).flat());
+  }
+
+  async function run(name) {
+    if (busy) return;
+    const target = targets[name];
+    busy = true;
+    onBusy(true);
+    notice(`Benchmarking ${name}…`, 'info', name);
+    try {
+      const rows = await target.run();
+      await target.save(rows);
+      show(name, rows);
+      notice(`Benchmark of ${name} done.`, 'success', name);
+    } catch (error) {
+      notice(`Benchmark failed: ${(error && error.message) || error}`, 'error', name);
+    } finally {
+      busy = false;
+      onBusy(false);
+    }
+  }
+
+  for (const [name, target] of Object.entries(targets)) {
+    target.button.addEventListener('click', () => run(name));
+  }
+
+  /// Show what a target stored last, without measuring.
+  async function restore(name) {
+    const rows = await targets[name].load();
+    if (rows) show(name, rows);
+  }
+
+  return { run, restore, rows: () => Object.values(byTarget).flat() };
+}

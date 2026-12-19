@@ -11,6 +11,9 @@
 import * as db from './db.js';
 import * as project from './project.js';
 import * as ingest from './ingest.js';
+import { createNotifier } from './notify.js';
+import { createBenchmarkTab } from './benchmark.js';
+import * as machine from './machine.js';
 import { FILE_TYPES, saveFileSupported, isCancelled, pickSaveFile, writeSaveFile, writeToHandle } from './save-file.js';
 import { LocalWasmBackend } from './backend/local-wasm-backend.js';
 import { RemoteBackend } from './backend/remote-backend.js';
@@ -314,6 +317,11 @@ function applyControls(controls) {
     if (el.type === 'checkbox' || el.type === 'radio') el.checked = Boolean(value);
     else if (el.tagName !== 'SELECT' || [...el.options].some((o) => o.value === String(value))) {
       el.value = String(value);
+    } else if (el.dataset.dynamic !== undefined) {
+      // Options that come from a machine check, not yet run: keep the stored
+      // choice until it is.
+      el.appendChild(new Option(String(value), String(value)));
+      el.value = String(value);
     }
   }
 }
@@ -419,7 +427,7 @@ const SETTING_HELP = {
   'remote-server-token': { url: HELP_TRAIN_REMOTE, text: 'Bearer token llm-server was started with.' },
 
   // Inference — docs/generation.md
-  'inference-device': { url: HELP_GEN_SAMPLING, text: 'GPU (default) or CPU in this browser, or the remote server, for this generation.' },
+  'inference-device': { url: HELP_GEN_SAMPLING, text: 'This browser, or the remote server.' },
   'opt-temperature': { url: HELP_GEN_SAMPLING, text: 'Logit scaling before sampling; 0 forces greedy decoding (always the top token).' },
   'opt-top-k': { url: HELP_GEN_SAMPLING, text: 'Keep only the k most likely tokens. Fan et al., Hierarchical Neural Story Generation, 2018 (arXiv:1805.04833).' },
   'opt-top-p': { url: HELP_GEN_SAMPLING, text: 'Nucleus sampling — smallest token set whose probability reaches p. Holtzman et al., 2020 (arXiv:1904.09751).' },
@@ -466,39 +474,28 @@ attachSettingHelp();
 // for things that happened once and should be acknowledged and
 // forgotten.
 
-let noticeTimeout = null;
+const notifier = createNotifier({ bar: $('notification-bar'), list: $('notification-log-list') });
 
-/// `level` is 'error' | 'info' | 'success'. Errors stay until replaced or
-/// dismissed; info/success clear themselves after a few seconds.
-const NOTICE_ALERT_CLASS = { error: 'alert-danger', info: 'alert-info', success: 'alert-success' };
-function notice(text, level = 'error') {
-  const bar = $('notification-bar');
-  bar.textContent = text;
-  bar.className = `notification-bar alert ${NOTICE_ALERT_CLASS[level] || NOTICE_ALERT_CLASS.error}`;
-  bar.hidden = false;
-  if (noticeTimeout) clearTimeout(noticeTimeout);
-  if (level !== 'error') {
-    noticeTimeout = setTimeout(() => { bar.hidden = true; }, 5000);
-  }
+/// `level` is 'error' | 'info' | 'success'; `source` names the backend or
+/// tab it came from. The rules (what stays, what is only logged) are in
+/// notify.js.
+function notice(text, level = 'error', source = '') {
+  notifier.notice(text, level, source);
 }
 
-/// Show a failure, with enough of the stack to act on.
-///
-/// An error message on its own is often useless — "Cannot read
-/// properties of undefined (reading 'length')" says nothing about which
-/// call produced it. The first frame does, so it goes on screen, and the
-/// whole thing goes to the console.
-function showError(error) {
+/// Show a failure. The message is what goes on the bar; the first stack
+/// frame, which says which call produced it, goes to the log and the console.
+function showError(error, source = '') {
   const message = typeof error === 'string' ? error : error.message;
   const frame = typeof error === 'object' && error && error.stack
     ? String(error.stack).split('\n').slice(1).find((line) => line.trim()) || ''
     : '';
-  notice(frame ? `${message}  (${frame.trim()})` : message, 'error');
+  notifier.notice(message, 'error', source, frame.trim());
   if (typeof error === 'object') console.error('scriptonait:', error);
 }
 
 function clearError() {
-  $('notification-bar').hidden = true;
+  notifier.dismiss();
 }
 
 /// Run one action, posting a start notice immediately and exactly one
@@ -531,6 +528,10 @@ function switchTab(name) {
   }
   for (const panel of document.querySelectorAll('.tab-panel')) {
     panel.hidden = panel.id !== `tab-${name}`;
+  }
+  if (name === 'benchmark') {
+    refreshBenchmarkButtons();
+    for (const name of ['here', 'server']) benchmarkTab.restore(name);
   }
   if (name === 'server') {
     refreshServerJobs();
@@ -1007,7 +1008,7 @@ function renderArchitecture() {
       ['Type', 'Decoder-only transformer'],
       ['Position encoding', `RoPE, base ${$('cfg-rope-theta').value}`],
       ['Normalization', 'RMSNorm'],
-      ['Feed-forward', 'SwiGLU'],
+      ['Feed-forward', $('cfg-activation').selectedOptions[0].textContent],
       ['Embeddings', 'Tied input and output'],
     ]],
     ['Pipeline', [
@@ -1053,6 +1054,7 @@ function renderModelShape(info) {
     ['cfg-context', info && info.contextLen],
     ['cfg-window', info && info.window],
     ['cfg-rope-theta', info && info.ropeTheta],
+    ['cfg-activation', info && info.activation],
   ];
   for (const [id, value] of fields) {
     const field = $(id);
@@ -1163,6 +1165,7 @@ async function refreshShapeEstimate() {
       contextLen: Number($('cfg-context').value) || 0,
       window: Number($('cfg-window').value) || 0,
       ropeTheta: Number($('cfg-rope-theta').value) || 0,
+      activation: $('cfg-activation').value,
       vocabSize: chosenVocabSize(),
       corpusChars: sources.reduce((sum, s) => sum + (s.rawText || '').length, 0),
     });
@@ -2339,7 +2342,7 @@ onStream('train-progress', (progress) => {
       probeHistory.push({ at: progress.step, loss: progress.trainingProbe });
     }
   }
-  drawLossChart();
+  scheduleLossChart();
 });
 
 // Samples from the model as it trains. Exactly one card, rewritten in
@@ -3497,8 +3500,11 @@ $('benchmark-enabled').addEventListener('change', async (event) => {
 /// Loaded from Settings at startup, and kept live from there.
 let inferenceDevicePref = 'gpu';
 /// 'gpu' | 'cpu' | 'remote' from the Inference device control.
-function inferenceDeviceOf(value) {
-  return ['cpu', 'remote'].includes(value) ? value : 'gpu';
+/// 'remote', or this browser's 'cpu' or 'gpu', from the Location and
+/// Backend controls: the one place the two are read together.
+function inferenceDeviceFromControls() {
+  if ($('inference-device').value === 'remote') return 'remote';
+  return $('inference-backend').value === 'cpu' ? 'cpu' : 'gpu';
 }
 
 /// The newest checkpoint a local run handed over, and the one the inference
@@ -3636,6 +3642,79 @@ async function serverBackend() {
   return newRemoteBackend({ url, token });
 }
 
+// --- Benchmark tab ---------------------------------------------------------
+//
+// Runs only when a button is pressed. Which shapes are timed comes from the
+// model-shape controls; how many runs, from Settings.
+
+/// What one layer of the shape in Settings runs: the dense projections as
+/// rows x input x output (attention in and out, the MLP both ways, the output
+/// head) and the attention itself.
+function benchmarkShapes() {
+  const shape = lastShapeEstimate;
+  const hidden = Number($('cfg-hidden').value);
+  const context = Number($('cfg-context').value);
+  if (!shape || !shape.ffnDim || !(hidden > 0) || !(context > 0)) {
+    throw new Error('set a valid model shape in Settings first');
+  }
+  const rows = context * Math.max(1, Number($('train-batch').value) || 1);
+  const heads = Number($('cfg-heads').value);
+  return {
+    cases: [
+      { rows, input: hidden, output: hidden },
+      { rows, input: hidden, output: shape.ffnDim },
+      { rows, input: shape.ffnDim, output: hidden },
+      { rows, input: hidden, output: chosenVocabSize() },
+    ],
+    attention: [
+      {
+        rows: context,
+        heads,
+        kv_heads: Number($('cfg-kv-heads').value),
+        head_dim: Math.floor(hidden / heads),
+        window: Number($('cfg-window').value),
+      },
+    ],
+  };
+}
+
+const benchmarkRuns = () => Math.min(50, Math.max(1, Number($('bench-runs').value) || 1));
+
+const benchmarkTab = createBenchmarkTab({
+  table: $('bench-table'),
+  notice,
+  onBusy: (busy) => {
+    $('bench-here-btn').disabled = busy;
+    $('bench-server-btn').disabled = busy || !$('remote-server-url').value.trim();
+  },
+  targets: {
+    here: {
+      button: $('bench-here-btn'),
+      run: async () => (await call('bench-cpu')).results,
+      load: () => db.getBenchmark('here'),
+      save: (rows) => db.putBenchmark('here', rows),
+    },
+    server: {
+      button: $('bench-server-btn'),
+      run: async () => {
+        const server = await serverBackend();
+        try {
+          return await server.call('kernel-benchmark', { ...benchmarkShapes(), runs: benchmarkRuns() });
+        } finally {
+          server.close();
+        }
+      },
+      load: () => db.getBenchmark('server'),
+      save: (rows) => db.putBenchmark('server', rows),
+    },
+  },
+});
+
+function refreshBenchmarkButtons() {
+  $('bench-server-btn').disabled = !$('remote-server-url').value.trim();
+}
+$('remote-server-url').addEventListener('input', refreshBenchmarkButtons);
+
 /// The server's URL and token are shown while Training or Inference uses it.
 function refreshRemoteSettings() {
   $('remote-server-settings').hidden = trainingBackendPref !== 'remote' && inferenceDevicePref !== 'remote';
@@ -3762,14 +3841,81 @@ $('remote-test-btn').addEventListener('click', async () => {
   }
 });
 
-$('inference-device').addEventListener('change', async (event) => {
-  inferenceDevicePref = inferenceDeviceOf(event.target.value);
+/// Applies the Location and Backend controls to the page.
+async function applyInferenceChoice() {
+  inferenceDevicePref = inferenceDeviceFromControls();
   await withNotice('Saving inference device', 'Inference device saved', async () => {
     refreshRemoteSettings();
     refreshGenerateButton();
     pushLiveTrainingSettings();
   });
+}
+
+// --- The machine check ------------------------------------------------------
+//
+// Choosing a Location asks that machine what it can run, and only what it
+// can run is selectable in Backend. Local asks this browser, Remote asks the
+// server.
+
+/// The report of each location, from its last check.
+const machineReports = { local: null, remote: null };
+
+async function checkMachine(location) {
+  if (location === 'remote') {
+    const { url } = await currentRemoteServerConfig();
+    if (!url) {
+      machineReports.remote = machine.unreachableReport('no server address is set');
+    } else {
+      const server = await serverBackend();
+      try {
+        machineReports.remote = machine.cleanReport(await server.call('machine'));
+      } catch (error) {
+        machineReports.remote = machine.unreachableReport((error && error.message) || String(error));
+      } finally {
+        server.close();
+      }
+    }
+  } else {
+    let adapter = null;
+    try {
+      adapter = (navigator.gpu && (await navigator.gpu.requestAdapter())) || null;
+    } catch (error) {
+      console.warn('[scriptonait] WebGPU adapter request failed', error);
+    }
+    machineReports.local = machine.browserReport(adapter, navigator.userAgent);
+  }
+  return machineReports[location];
+}
+
+/// Checks the machine each role's Location points at and fills its Backend
+/// from the answer. A role with nothing allowed says so on the notice bar.
+async function refreshBackends() {
+  const roles = [
+    ['train', 'training-device', 'training-backend', (v) => (v === 'remote' ? 'remote' : 'local')],
+    ['infer', 'inference-device', 'inference-backend', (v) => (v === 'remote' ? 'remote' : 'local')],
+  ];
+  for (const [role, locationId, backendId, locationOf] of roles) {
+    const location = locationOf($(locationId).value);
+    const report = await checkMachine(location);
+    const chosen = machine.populate($(backendId), machine.options(report, role));
+    if (chosen === null) {
+      const why = report.backends.map((b) => b[role].reason && b[role].reason.text).find(Boolean) || 'nothing is available';
+      notice(`${location === 'remote' ? 'The server' : 'This browser'} cannot ${role === 'train' ? 'train' : 'generate'}: ${why}`, 'error', location === 'remote' ? 'Remote' : 'Local');
+    }
+  }
+  inferenceDevicePref = inferenceDeviceFromControls();
+  refreshGenerateButton();
+}
+
+$('inference-device').addEventListener('change', async () => {
+  await refreshBackends();
+  await applyInferenceChoice();
 });
+$('inference-backend').addEventListener('change', applyInferenceChoice);
+$('training-device').addEventListener('change', () => refreshBackends());
+for (const id of ['remote-server-url', 'remote-server-token']) {
+  $(id).addEventListener('change', () => refreshBackends());
+}
 
 /// A lightweight UI descriptor for a model whose weights stay on the
 /// remote server. It is enough to show the architecture and continue
@@ -3791,6 +3937,7 @@ function remoteModelInfo(config, created) {
     contextLen: config.context_len,
     window: config.local_window,
     ropeTheta: config.rope_theta || 10000,
+    activation: config.activation,
     vocabSize: created.vocab_size,
     params: created.params,
     step: 0,
@@ -3909,6 +4056,7 @@ $('train-btn').addEventListener('click', async () => {
           local_window: Number($('cfg-window').value),
           layer_sharing: sharing.layerSharing,
           rope_theta: Number($('cfg-rope-theta').value) || 10000,
+          activation: $('cfg-activation').value,
           seed: Math.floor(Math.random() * 1e9),
           ...(sharing.layerSharing === 'grouped' ? { unique_layers: sharing.uniqueLayers } : {}),
           ...(sharing.layerSharing === 'recurrent' ? {
@@ -3931,6 +4079,7 @@ $('train-btn').addEventListener('click', async () => {
             contextLen: Number($('cfg-context').value),
             window: Number($('cfg-window').value),
             ropeTheta: Number($('cfg-rope-theta').value),
+            activation: $('cfg-activation').value,
             seed: Math.floor(Math.random() * 1e9),
           }),
         );
@@ -4049,7 +4198,7 @@ $('train-btn').addEventListener('click', async () => {
 $('train-batch').addEventListener('input', updateGuidance);
 // Every field that changes the price, priced as it is typed.
 for (const id of ['cfg-layers', 'cfg-hidden', 'cfg-heads', 'cfg-kv-heads', 'cfg-context',
-  'cfg-window', 'cfg-rope-theta', 'cfg-unique-layers', 'cfg-prelude-layers', 'cfg-coda-layers',
+  'cfg-window', 'cfg-rope-theta', 'cfg-activation', 'cfg-unique-layers', 'cfg-prelude-layers', 'cfg-coda-layers',
   'cfg-core-loop-min', 'cfg-core-loop-max']) {
   $(id).addEventListener('input', () => refreshShapeEstimate());
 }
@@ -4132,6 +4281,38 @@ $('train-stop-btn').addEventListener('click', () => {
 /// always falls; what tells you whether the model is learning the
 /// language rather than memorizing your text is the two curves drifting
 /// apart, and that is only visible if they share an axis.
+/// Smallest and largest of `values`. A loop, not `Math.min(...values)`:
+/// spreading a long run's history into arguments throws a RangeError.
+function extent(values) {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const v of values) {
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  return [lo, hi];
+}
+
+/// Every `stride`th element, always keeping the last so the curve ends
+/// at the newest point.
+function thinned(points, stride) {
+  if (stride <= 1) return points;
+  const out = points.filter((_, i) => i % stride === 0);
+  if ((points.length - 1) % stride !== 0) out.push(points[points.length - 1]);
+  return out;
+}
+
+let chartFrame = 0;
+/// Draw the loss chart at most once per animation frame, however many
+/// progress events arrived since the last one.
+function scheduleLossChart() {
+  if (chartFrame) return;
+  chartFrame = requestAnimationFrame(() => {
+    chartFrame = 0;
+    drawLossChart();
+  });
+}
+
 function drawLossChart() {
   const canvas = $('loss-chart');
   const ctx = canvas.getContext('2d');
@@ -4171,8 +4352,7 @@ function drawLossChart() {
     .map((p) => p.loss)
     .concat(validationHistory.map((p) => p.loss))
     .concat(probeHistory.map((p) => p.loss));
-  const min = Math.min(...points);
-  const max = Math.max(...points);
+  const [min, max] = extent(points);
   const span = max - min || 1;
   const plotSpan = height - plotTop - 12;
   const yFor = (loss) => height - ((loss - min) / span) * plotSpan - 6;
@@ -4183,16 +4363,15 @@ function drawLossChart() {
   // and index-based x-positions stretched whichever portion was denser
   // across most of the chart's width regardless of how many actual
   // steps it covered.
-  const steps = lossHistory.map((p) => p.step);
-  const minStep = Math.min(...steps);
-  const maxStep = Math.max(...steps);
+  const [minStep, maxStep] = extent(lossHistory.map((p) => p.step));
   const stepSpan = maxStep - minStep || 1;
   const xFor = (step) => ((step - minStep) / stepSpan) * width;
 
   ctx.strokeStyle = '#7aa2f7';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  lossHistory.forEach((point, i) => {
+  const stride = Math.max(1, Math.floor(lossHistory.length / (2 * width)));
+  thinned(lossHistory, stride).forEach((point, i) => {
     const x = xFor(point.step);
     const y = yFor(point.loss);
     if (i === 0) ctx.moveTo(x, y);
@@ -5331,7 +5510,7 @@ async function restoreModel() {
 async function applyLoadedSettings() {
   const { controls, state } = await db.getSettings();
   await renderDistillTeachers();
-  applyControls(controls);
+  applyControls(machine.migrateControls(controls));
   // The view list is built with its first render, after this runs, so the
   // choice goes in through the variable it is built from.
   if (SOURCE_VIEWS.some(([value]) => value === controls['sources-view'])) sourceView = controls['sources-view'];
@@ -5339,7 +5518,8 @@ async function applyLoadedSettings() {
   autosaveFrequencySteps = Math.max(1, Number($('autosave-frequency').value) || 1000);
   autosaveMode = $('autosave-mode').value === 'add' ? 'add' : 'overwrite';
   benchmarkAutoEnabled = $('benchmark-enabled').value !== 'off';
-  inferenceDevicePref = inferenceDeviceOf($('inference-device').value);
+  await refreshBackends();
+  inferenceDevicePref = inferenceDeviceFromControls();
   stageStartStep = state.stageStartStep > 0 ? state.stageStartStep : 0;
   // The name travels with the project even where the handle can't — shown
   // provisionally here so it's never blank after an import; the handle

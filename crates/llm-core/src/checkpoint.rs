@@ -15,13 +15,14 @@
 //!           context_len, local_window, vocab_size
 //!   f32     rope_theta
 //!   u32     use_ple (0/1)
-//!   u32     layer sharing: a single `unique_layers` scalar (v5), or a
-//!           tagged `LayerSharing` (v6+, see `write_layer_sharing`);
-//!           absent entirely before v5, which reads as no sharing
-//!   u64     training step the weights are from
-//!   u64     tokens this model has been trained on, cumulative (v3+)
-//!   u32     planned total steps for the schedule, 0 = none set (v4+)
-//!   f32     plateau-cut multiplier on the learning rate, 1.0 = none (v4+)
+//!   u32     layer sharing: a tag, then that variant's own numbers
+//!           (see `write_layer_sharing`)
+//!   u32     activation id length, then that many bytes of id
+//!           (`swiglu`, `geglu`, `squared_relu`)
+//!   u64     training step
+//!   u64     tokens this model has been trained on, cumulative
+//!   u32     planned total steps for the schedule, 0 = none set
+//!   f32     plateau-cut multiplier on the learning rate, 1.0 = none
 //!   u32     weight dtype: 0 = f32, 1 = bf16
 //!   u32     tokenizer length, then that many bytes (see tokenizer.rs)
 //!   u32     weight length in bytes, then the weights
@@ -48,42 +49,13 @@ use crate::bf16::from_bf16;
 use crate::config::{LayerSharing, ModelConfig};
 use crate::model::ModelWeights;
 use crate::tokenizer::Tokenizer;
+use hmmly_ml_llm_ops::Activation;
 
 const MAGIC: &[u8; 4] = b"SCCK";
-/// Version 6 widened `layer_sharing` from v5's plain `unique_layers`
-/// scalar (ALBERT-style static grouping only) to a tagged `LayerSharing`
-/// that can also describe `RecurrentCore` (Geiping et al. 2025 — see
-/// `ModelConfig`'s own docs), which needs more than one number
-/// (`prelude_layers`, `coda_layers`, `core_loop_min`, `core_loop_max`).
-/// See `write_layer_sharing`/`read_layer_sharing`. A v5 file's single
-/// scalar still loads: equal to `num_layers` reads as `Off`, anything
-/// smaller as `UniformGroups`.
-///
-/// Version 5 added that scalar in the first place: how many *distinct*
-/// sets of layer weights back `num_layers` depth positions, which is
-/// also what `ModelWeights.layers.len()` now is instead of always
-/// equaling `num_layers`. Absent on older files, which predate sharing
-/// entirely — they read as no sharing, today's behavior exactly. Version
-/// 4 added the schedule's planned-step target and the plateau-cut
-/// multiplier, so a resumed run continues the same absolute schedule
-/// instead of starting a fresh one anchored to whatever step it happened
-/// to resume at. Version 3 added the cumulative token count. Files as old
-/// as version 2 still load; fields newer than the file's version read as
-/// their "not set" default rather than a wrong number.
-///
-/// Every version so far has only ever added *scalar* fields (or, as of
-/// v6, one small tagged group of them), read conditionally by version
-/// (see `Checkpoint::from_bytes` below) — layer sharing, even at its
-/// largest (`RecurrentCore`'s four numbers), is still a fixed, bounded
-/// shape in the header, not a variable number of tensor groups. A future
-/// architecture needing that (Mixture-of-Experts: N sets of FFN weights
-/// per layer instead of one — see `llm_core::model::layer`'s
-/// `ffn_forward` and this crate's `PLAN.md`) would extend this the same
-/// way: bump `VERSION`, add a conditionally-read field (an expert count),
-/// and teach `ModelWeights::from_bytes` to size itself from it. Not done
-/// here — there is no expert count to store yet.
-const VERSION: u32 = 6;
-const MIN_READABLE_VERSION: u32 = 2;
+/// The one format this build reads and writes. A checkpoint records its
+/// activation by id, so a file from before that field existed is refused
+/// rather than guessed at: there is no legacy reader.
+const VERSION: u32 = 7;
 
 /// How the weights are stored in a checkpoint file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,6 +158,9 @@ pub fn write_checkpoint(
     out.extend_from_slice(&config.rope_theta.to_le_bytes());
     out.extend_from_slice(&u32::from(config.use_ple).to_le_bytes());
     write_layer_sharing(&mut out, config.layer_sharing);
+    let activation = config.activation.id().as_bytes();
+    out.extend_from_slice(&(activation.len() as u32).to_le_bytes());
+    out.extend_from_slice(activation);
     out.extend_from_slice(&step.to_le_bytes());
     out.extend_from_slice(&tokens_seen.to_le_bytes());
     out.extend_from_slice(&planned_steps.to_le_bytes());
@@ -260,8 +235,8 @@ impl Checkpoint {
             return Err("not a scriptonait checkpoint".to_string());
         }
         let version = r.u32()?;
-        if !(MIN_READABLE_VERSION..=VERSION).contains(&version) {
-            return Err(format!("checkpoint format version {version}, expected {MIN_READABLE_VERSION} to {VERSION}"));
+        if version != VERSION {
+            return Err(format!("checkpoint format version {version}, expected {VERSION}"));
         }
         let num_layers = r.u32()? as usize;
         let hidden_dim = r.u32()? as usize;
@@ -272,22 +247,12 @@ impl Checkpoint {
         let vocab_size = r.u32()? as usize;
         let rope_theta = r.f32()?;
         let use_ple = r.u32()? != 0;
-        // Absent before version 5: no layer sharing existed at all. v5
-        // stored a bare `unique_layers` scalar (ALBERT-style grouping
-        // only); v6 widened it to a tagged `LayerSharing` that can also
-        // describe `RecurrentCore`.
-        let layer_sharing = if version >= 6 {
-            read_layer_sharing(&mut r)?
-        } else if version == 5 {
-            let unique_layers = r.u32()? as usize;
-            if unique_layers == num_layers {
-                LayerSharing::Off
-            } else {
-                LayerSharing::UniformGroups { unique_layers }
-            }
-        } else {
-            LayerSharing::Off
-        };
+        let layer_sharing = read_layer_sharing(&mut r)?;
+        let activation_len = r.u32()? as usize;
+        let activation_id = std::str::from_utf8(r.take(activation_len)?)
+            .map_err(|_| "checkpoint activation id is not text".to_string())?;
+        let activation = Activation::from_id(activation_id)
+            .ok_or_else(|| format!("checkpoint names an unknown activation {activation_id:?}"))?;
         let config = ModelConfig {
             num_layers,
             hidden_dim,
@@ -299,16 +264,13 @@ impl Checkpoint {
             rope_theta,
             use_ple,
             layer_sharing,
+            activation,
         };
         config.validate().map_err(|e| format!("checkpoint config is invalid: {e}"))?;
         let step = r.u64()?;
-        // Absent before version 3. Zero reads as "not recorded" rather
-        // than as "trained on nothing", and the page distinguishes them.
-        let tokens_seen = if version >= 3 { r.u64()? } else { 0 };
-        // Absent before version 4. 0 planned_steps and a 1.0 plateau_scale
-        // are both "not set" — the schedule falls back to whatever the
-        // caller's own default is, same as if nothing had ever set them.
-        let (planned_steps, plateau_scale) = if version >= 4 { (r.u32()?, r.f32()?) } else { (0, 1.0) };
+        let tokens_seen = r.u64()?;
+        let planned_steps = r.u32()?;
+        let plateau_scale = r.f32()?;
         let dtype = WeightDtype::from_tag(r.u32()?)?;
 
         let tokenizer_len = r.u32()? as usize;
@@ -396,6 +358,7 @@ mod tests {
             rope_theta: 50000.0,
             use_ple: false,
             layer_sharing: LayerSharing::Off,
+            activation: Activation::SwiGlu,
         };
         let weights = ModelWeights::init(&config, 5);
         Checkpoint {
@@ -422,98 +385,31 @@ mod tests {
         assert_eq!(restored.tokenizer.to_bytes(), original.tokenizer.to_bytes());
     }
 
-    /// A file written before the token count existed still loads, and
-    /// reads as "not recorded" rather than as a wrong number.
     #[test]
-    fn a_version_2_checkpoint_still_loads() {
+    fn every_activation_round_trips() {
+        for activation in Activation::ALL {
+            let mut original = sample();
+            original.config.activation = activation;
+            original.weights = ModelWeights::init(&original.config, 5);
+            let restored = Checkpoint::from_bytes(&original.to_bytes()).unwrap();
+            assert_eq!(restored.config.activation, activation);
+            assert_eq!(restored.weights.to_bytes(), original.weights.to_bytes());
+        }
+    }
+
+    #[test]
+    fn an_older_format_version_is_refused() {
         let mut bytes = sample().to_bytes();
-        bytes[4..8].copy_from_slice(&2u32.to_le_bytes());
-        // v2 predates both the layer-sharing field (v5) and tokens_seen/
-        // planned_steps/plateau_scale (v3/v4) — cut the later range first
-        // so the earlier one's offset stays valid.
-        let layer_sharing_at = 8 + 7 * 4 + 4 + 4;
-        let step_at = layer_sharing_at + 4;
-        bytes.drain(step_at + 8..step_at + 8 + 8 + 4 + 4);
-        bytes.drain(layer_sharing_at..layer_sharing_at + 4);
-        let restored = Checkpoint::from_bytes(&bytes).expect("version 2 should still load");
-        assert_eq!(restored.config.layer_sharing, LayerSharing::Off);
-        assert_eq!(restored.step, 4242);
-        assert_eq!(restored.tokens_seen, 0);
-        assert_eq!(restored.planned_steps, 0);
-        assert_eq!(restored.plateau_scale, 1.0);
+        bytes[4..8].copy_from_slice(&6u32.to_le_bytes());
+        assert!(Checkpoint::from_bytes(&bytes).is_err());
     }
 
-    /// A file written before the schedule fields existed still loads, with
-    /// its token count intact and the schedule fields at their defaults.
     #[test]
-    fn a_version_3_checkpoint_still_loads() {
+    fn an_unknown_activation_id_is_an_error() {
         let mut bytes = sample().to_bytes();
-        bytes[4..8].copy_from_slice(&3u32.to_le_bytes());
-        // v3 predates both the layer-sharing field (v5) and planned_steps/
-        // plateau_scale (v4), but does have tokens_seen (v3).
-        let layer_sharing_at = 8 + 7 * 4 + 4 + 4;
-        let tokens_seen_at = layer_sharing_at + 4 + 8;
-        bytes.drain(tokens_seen_at + 8..tokens_seen_at + 8 + 4 + 4);
-        bytes.drain(layer_sharing_at..layer_sharing_at + 4);
-        let restored = Checkpoint::from_bytes(&bytes).expect("version 3 should still load");
-        assert_eq!(restored.config.layer_sharing, LayerSharing::Off);
-        assert_eq!(restored.step, 4242);
-        assert_eq!(restored.tokens_seen, 9_000_000);
-        assert_eq!(restored.planned_steps, 0);
-        assert_eq!(restored.plateau_scale, 1.0);
-    }
-
-    /// A file written before the layer-sharing field existed (but with the
-    /// schedule fields already present) still loads, falling back to
-    /// "every depth position is its own unique layer" — today's behavior
-    /// before sharing existed at all.
-    #[test]
-    fn a_version_4_checkpoint_still_loads() {
-        let mut bytes = sample().to_bytes();
-        bytes[4..8].copy_from_slice(&4u32.to_le_bytes());
-        let layer_sharing_at = 8 + 7 * 4 + 4 + 4;
-        bytes.drain(layer_sharing_at..layer_sharing_at + 4);
-        let restored = Checkpoint::from_bytes(&bytes).expect("version 4 should still load");
-        assert_eq!(restored.config.layer_sharing, LayerSharing::Off);
-        assert_eq!(restored.step, 4242);
-        assert_eq!(restored.tokens_seen, 9_000_000);
-        assert_eq!(restored.planned_steps, 23_000);
-        assert_eq!(restored.plateau_scale, 0.5);
-    }
-
-    /// A version 5 file's plain `unique_layers` scalar (the only shape of
-    /// sharing that existed before v6's tagged `LayerSharing`) still
-    /// loads, translated into the equivalent `UniformGroups` — or `Off`
-    /// when the stored value just equals `num_layers`, the "no sharing"
-    /// case v5 had no dedicated tag for.
-    #[test]
-    fn a_version_5_checkpoint_with_sharing_still_loads() {
-        // The weights have to actually be sized for the sharing this
-        // simulated v5 header claims (1 unique layer, not num_layers'
-        // 2) — unlike the `without_sharing` sibling below, this can't
-        // reuse `sample()`'s Off-shaped weights unchanged.
-        let mut original = sample();
-        original.config.layer_sharing = LayerSharing::UniformGroups { unique_layers: 1 };
-        original.weights = ModelWeights::init(&original.config, 5);
-        let mut bytes = original.to_bytes();
-        bytes[4..8].copy_from_slice(&5u32.to_le_bytes());
-        // v6 wrote this as `[tag=1][unique_layers=1]`; v5 has no tag, just
-        // the bare scalar — drop the tag word and keep the value.
-        let layer_sharing_at = 8 + 7 * 4 + 4 + 4;
-        bytes.drain(layer_sharing_at..layer_sharing_at + 4);
-        let restored = Checkpoint::from_bytes(&bytes).expect("version 5 should still load");
-        assert_eq!(restored.config.layer_sharing, LayerSharing::UniformGroups { unique_layers: 1 });
-        assert_eq!(restored.weights.layers.len(), 1);
-    }
-
-    #[test]
-    fn a_version_5_checkpoint_without_sharing_still_loads() {
-        let mut bytes = sample().to_bytes(); // num_layers: 2
-        bytes[4..8].copy_from_slice(&5u32.to_le_bytes());
-        let layer_sharing_at = 8 + 7 * 4 + 4 + 4;
-        bytes[layer_sharing_at..layer_sharing_at + 4].copy_from_slice(&2u32.to_le_bytes());
-        let restored = Checkpoint::from_bytes(&bytes).expect("version 5 should still load");
-        assert_eq!(restored.config.layer_sharing, LayerSharing::Off);
+        let at = 8 + 7 * 4 + 4 + 4 + 4 + 4; // after layer sharing (Off) and the id length
+        bytes[at] = b'x'; // "swiglu" -> "xwiglu"
+        assert!(Checkpoint::from_bytes(&bytes).err().expect("must fail").contains("unknown activation"));
     }
 
     #[test]
