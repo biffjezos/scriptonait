@@ -684,11 +684,12 @@ fn kernel_benchmark(
     data_dir: Option<&std::path::Path>,
     job: &crate::jobs::Job,
 ) -> Result<Vec<llm_core::bench::BenchResult>, String> {
-    job.report("cpu", 0, 2);
+    job.report("cpu", 0, 0);
+    job.set_label("cpu cases".to_string());
     let start = std::time::Instant::now();
     let mut clock = || start.elapsed().as_secs_f64() * 1000.0;
     let mut results = llm_core::bench::run_cpu(&mut clock);
-    job.report("kernels", 1, 2);
+    job.report("kernels", 0, 0);
     #[cfg(feature = "cuda")]
     if let GpuBackend::Cuda(device) = ctx {
         use llm_cuda::bench::{AttentionCase, GemmCase};
@@ -698,8 +699,12 @@ fn kernel_benchmark(
             .iter()
             .map(|&(rows, heads, kv_heads, head_dim, window)| AttentionCase { rows, heads, kv_heads, head_dim, window })
             .collect();
-        let timings =
-            llm_cuda::bench::bench_device(device.info().ordinal, &gemm, &attention, runs).map_err(|e| e.to_string())?;
+        let mut progress = |done: usize, total: usize, label: &str| {
+            job.report("kernels", done, total);
+            job.set_label(label.to_string());
+        };
+        let timings = llm_cuda::bench::bench_device(device.info().ordinal, &gemm, &attention, runs, &mut progress)
+            .map_err(|e| e.to_string())?;
         results.extend(timings.into_iter().map(|t| llm_core::bench::BenchResult {
             backend: "cuda".into(),
             id: t.id.into(),
@@ -719,7 +724,8 @@ fn kernel_benchmark(
             crate::kernel_choice::save(dir, device.class().name(), &variant)?;
         }
     }
-    job.report("done", 2, 2);
+    job.report("done", 0, 0);
+    job.set_label(String::new());
     Ok(results)
 }
 

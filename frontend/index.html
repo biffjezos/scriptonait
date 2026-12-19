@@ -12,7 +12,10 @@
        training events (a phase change, a rate cut). Persistent,
        section-relevant data (the plan, the machine profile) stays
        inline in its own tab instead of passing through here. -->
-  <div id="notification-bar" class="notification-bar alert" hidden></div>
+  <div class="notification-wrap">
+    <div id="notification-bar" class="notification-bar alert" hidden></div>
+    <button id="notification-close" class="notification-close" type="button" aria-label="Close" hidden>×</button>
+  </div>
   <details id="notification-log" class="notification-log">
     <summary>Log</summary>
     <ul id="notification-log-list"></ul>
@@ -316,6 +319,7 @@
             <button id="bench-server-btn" type="button" class="btn btn-primary" disabled>Run on server</button>
           </div>
         </div>
+        <div id="bench-status" class="bench-status" hidden></div>
         <table id="bench-table" class="bench-table"></table>
       </section>
 

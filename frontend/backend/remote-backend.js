@@ -34,6 +34,14 @@ function elapsedText(elapsed) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
+/// Where a kernel benchmark on the server is: what it times, how many of the
+/// measurements are done, and how long it has run.
+export function kernelBenchmarkText({ phase, label, done, total, elapsed_seconds: elapsed }) {
+  const what = label || phase;
+  const count = total > 0 ? ` · ${Math.min(done + 1, total)} of ${total}` : '';
+  return `${what}${count} · ${elapsedText(elapsed)}`;
+}
+
 function benchmarkPhaseText({ done, total, elapsed_seconds: elapsed }) {
   return `Measuring the server: batch size ${done + 1} of ${total} · ${elapsedText(elapsed)}`;
 }
@@ -327,7 +335,10 @@ export class RemoteBackend extends Backend {
       );
     }
     if (!res.ok) {
-      const error = new Error(json.error || `remote server returned HTTP ${res.status}`);
+      const refused = res.status === 401 || res.status === 403;
+      const error = new Error(refused
+        ? `the server refused the token (HTTP ${res.status}): check the Remote server token`
+        : json.error || `remote server returned HTTP ${res.status}`);
       error.status = res.status;
       throw error;
     }

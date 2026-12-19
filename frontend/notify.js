@@ -5,7 +5,8 @@
 /// timer are injected, so the rules below run under plain Node.
 ///
 /// Rules:
-///  - An error stays on the bar until dismissed.
+///  - An error stays on the bar until dismissed, by the close button or by
+///    `resolve(key)` once what it reported is no longer true.
 ///  - info and success never replace an error that is still showing;
 ///    they go to the log only, so a failure is not erased by whatever
 ///    happened next.
@@ -15,6 +16,7 @@ const LEVELS = { error: 'alert-danger', info: 'alert-info', success: 'alert-succ
 
 export function createNotifier({
   bar,
+  close = null,
   list = null,
   now = () => new Date(),
   setTimer = setTimeout,
@@ -25,6 +27,8 @@ export function createNotifier({
   const entries = [];
   let timer = null;
   let errorShowing = false;
+  let errorKey = '';
+  if (close) close.addEventListener('click', () => dismiss());
 
   function render() {
     if (!list) return;
@@ -42,11 +46,13 @@ export function createNotifier({
     bar.textContent = text;
     bar.className = `notification-bar alert ${LEVELS[level]}`;
     bar.hidden = false;
+    if (close) close.hidden = false;
   }
 
   /// `source` names where it happened (a backend, a tab); `detail` is
-  /// for the log only (a stack frame, a server body).
-  function notice(text, level = 'error', source = '', detail = '') {
+  /// for the log only (a stack frame, a server body); `key` names what an
+  /// error is about, so `resolve(key)` can take it down.
+  function notice(text, level = 'error', source = '', detail = '', key = '') {
     if (!LEVELS[level]) level = 'error';
     entries.push({ at: now(), level, source, text, detail });
     if (entries.length > limit) entries.splice(0, entries.length - limit);
@@ -55,9 +61,10 @@ export function createNotifier({
     if (timer) clearTimer(timer);
     timer = null;
     errorShowing = level === 'error';
+    errorKey = errorShowing ? key : '';
     show(source ? `${source}: ${text}` : text, level);
     if (!errorShowing) {
-      timer = setTimer(() => { bar.hidden = true; }, autoHideMs);
+      timer = setTimer(() => { bar.hidden = true; if (close) close.hidden = true; }, autoHideMs);
     }
   }
 
@@ -65,8 +72,15 @@ export function createNotifier({
     if (timer) clearTimer(timer);
     timer = null;
     errorShowing = false;
+    errorKey = '';
     bar.hidden = true;
+    if (close) close.hidden = true;
   }
 
-  return { notice, dismiss, history: () => entries.slice() };
+  /// Takes the bar down if it shows the error posted under `key`.
+  function resolve(key) {
+    if (key && errorShowing && errorKey === key) dismiss();
+  }
+
+  return { notice, dismiss, resolve, history: () => entries.slice() };
 }
