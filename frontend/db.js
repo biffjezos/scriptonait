@@ -227,27 +227,35 @@ export async function putModel({ bytes, step, params, optimizer = null, serverMo
   // has, a visit does not load them, so a model too large for the browser
   // cannot crash every page load.
   if (!bytes || !(bytes.byteLength > 0)) throw new Error('the checkpoint is empty — nothing was saved');
-  const record = { id: CURRENT_MODEL, bytes, step, params, optimizer, serverModel, savedAt: Date.now() };
+  // Stored as Blobs: IndexedDB keeps a Blob by reference, while a single
+  // ArrayBuffer value is capped (about 128 MB in Chrome).
+  const record = {
+    id: CURRENT_MODEL, bytes: new Blob([bytes]), step, params,
+    optimizer: optimizer ? new Blob([optimizer]) : null, serverModel, savedAt: Date.now(),
+  };
   try {
     await withStore(MODELS_STORE, 'readwrite', (store) => store.put(record));
   } catch (error) {
     const megabytes = Math.round((bytes.byteLength + ((optimizer && optimizer.byteLength) || 0)) / 1048576);
     throw new Error(`saving the ${megabytes.toLocaleString()} MB model failed — ${error.message}`);
   }
-  return record;
+  return { ...record, bytes, optimizer };
 }
 
 /// Updates the stored server-built model's load record: `tried` before a
 /// load is attempted, `loadsHere` once it succeeded.
 export async function markServerModel(change) {
-  const record = await getModel();
+  const record = await withStore(MODELS_STORE, 'readonly', (store) => store.get(CURRENT_MODEL));
   if (!record || !record.serverModel) return;
   record.serverModel = { ...record.serverModel, ...change };
   await withStore(MODELS_STORE, 'readwrite', (store) => store.put(record));
 }
 
 export async function getModel() {
-  return withStore(MODELS_STORE, 'readonly', (store) => store.get(CURRENT_MODEL));
+  const record = await withStore(MODELS_STORE, 'readonly', (store) => store.get(CURRENT_MODEL));
+  if (!record) return record;
+  const read = async (blob) => (blob instanceof Blob ? new Uint8Array(await blob.arrayBuffer()) : blob);
+  return { ...record, bytes: await read(record.bytes), optimizer: await read(record.optimizer) };
 }
 
 /// The stored model record. A New Project's job: leaving it behind means

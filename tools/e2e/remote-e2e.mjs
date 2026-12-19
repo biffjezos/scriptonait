@@ -68,10 +68,11 @@ const api = async (method, route, body) => {
 /// A backend as the page builds one, with every stream event recorded.
 function pageBackend() {
   const backend = new RemoteBackend({ baseUrl, token, onFatalError: (m) => events.fatal.push(m) });
-  const events = { progress: [], checkpoints: [], phases: [], sessions: [], stopped: [], fatal: [], recovered: [] };
+  const events = { progress: [], checkpoints: [], phases: [], sessions: [], metrics: [], stopped: [], fatal: [], recovered: [] };
   backend.onStream('train-progress', (e) => events.progress.push(e));
   backend.onStream('remote-checkpoint', (e) => events.checkpoints.push(e));
   backend.onStream('remote-phase', (e) => events.phases.push(e.text));
+  backend.onStream('remote-metrics', (e) => events.metrics.push(e));
   backend.onStream('remote-session', (e) => events.sessions.push(e));
   backend.onStream('train-stopped', (e) => events.stopped.push(e));
   backend.onStream('remote-recovered', (e) => events.recovered.push(e));
@@ -158,7 +159,7 @@ try {
   const run = pageBackend();
   const started = await run.backend.call('train', {
     checkpointBase64, sources, batchSize: 4, peakLearningRate: 3e-3, maxSteps: 120,
-    autosaveFrequencySteps: 40, learnVocabulary: true, vocabSize: 0, tokenizer: 'unigram', idleTimeoutSeconds: 0,
+    autosaveFrequencySteps: 40, metricsEvery: 20, learnVocabulary: true, vocabSize: 0, tokenizer: 'unigram', idleTimeoutSeconds: 0,
   });
   check('the page starts a run on the server', started.started === true, started.sessionId);
   check('the corpus goes up in the page\'s own steps', run.events.phases.some((p) => /Corpus batch \d+ of \d+/.test(p)) && run.events.phases.some((p) => /vocabulary/.test(p)), run.events.phases.join(' | '));
@@ -194,6 +195,7 @@ try {
   check('the loss falls', tail < head * 0.9, `${head.toFixed(3)} -> ${tail.toFixed(3)}`);
   check('checkpoints reach the page during the run and at its end', run.events.checkpoints.length >= 4 && run.events.checkpoints.at(-1).step === 120, run.events.checkpoints.map((c) => c.step).join(', '));
   check('the page was told the session ended', run.events.sessions.at(-1) && run.events.sessions.at(-1).sessionId === null);
+  check('held-out and same-window losses arrive every metrics interval', run.events.metrics.length >= 2 && run.events.metrics.every((m) => Number.isFinite(m.validationLoss) && Number.isFinite(m.trainingProbe) && m.step % 20 === 0), run.events.metrics.map((m) => `${m.step}:${m.validationLoss && m.validationLoss.toFixed(2)}/${m.trainingProbe && m.trainingProbe.toFixed(2)}`).join(', '));
   check('the stream never failed', run.events.fatal.length === 0, run.events.fatal.join('; '));
 
   // --- training from documents already on the server --------------------------

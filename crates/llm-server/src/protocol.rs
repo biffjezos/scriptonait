@@ -252,6 +252,9 @@ pub struct TrainStartRequest {
     /// Share of windows that start at a source's opening.
     #[serde(default)]
     pub boundary_sample_rate: Option<f32>,
+    /// Steps between held-out loss measurements; 0 measures never.
+    #[serde(default)]
+    pub metrics_every: u64,
 }
 
 /// What a run in flight may be told to change. Every field is optional:
@@ -267,6 +270,7 @@ pub struct TrainSettingsPatch {
     pub instruction_share_end: Option<f32>,
     pub source_balance: Option<String>,
     pub boundary_sample_rate: Option<f32>,
+    pub metrics_every: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -319,6 +323,17 @@ pub enum TrainEvent {
     /// saving. The page shows it as the run's status.
     #[serde(rename = "train-phase")]
     Phase { step: u64, text: String },
+    /// The held-out loss, and the loss on training text drawn the same way,
+    /// both on the same fixed windows every time. Measured on the server so
+    /// a model too large for the page still has them.
+    #[serde(rename = "train-metrics")]
+    Metrics {
+        step: u64,
+        #[serde(rename = "validationLoss")]
+        validation_loss: f32,
+        #[serde(rename = "trainingProbe")]
+        training_probe: f32,
+    },
     #[serde(rename = "train-stopped")]
     Stopped { step: u64, reason: String },
 }
@@ -326,9 +341,10 @@ pub enum TrainEvent {
 impl TrainEvent {
     pub fn step(&self) -> u64 {
         match self {
-            TrainEvent::Progress { step, .. } | TrainEvent::Phase { step, .. } | TrainEvent::Stopped { step, .. } => {
-                *step
-            }
+            TrainEvent::Progress { step, .. }
+            | TrainEvent::Phase { step, .. }
+            | TrainEvent::Metrics { step, .. }
+            | TrainEvent::Stopped { step, .. } => *step,
         }
     }
 }
