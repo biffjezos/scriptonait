@@ -26,6 +26,10 @@ const SOURCE_UPLOAD_CHARS = 8_000_000;
 /// The server sends a keep-alive every 15 s; a stream silent for three of
 /// those is dropped and reopened.
 const STREAM_SILENCE_MS = 45_000;
+/// A stream quiet for this long is read from the server's record instead,
+/// checked this often.
+const STREAM_QUIET_MS = 8_000;
+const STREAM_POLL_MS = 4_000;
 const JOB_POLL_MS = 1000;
 const JOB_POLL_FAILURES = 30;
 
@@ -765,10 +769,19 @@ export class RemoteBackend extends Backend {
     this.abortController = controller;
     const following = () => !controller.signal.aborted && this.sessionId === sessionId;
     this.streamOpens = 0;
+    this.lastEventAt = Date.now();
+    // While the stream says nothing, the run is read from the server's own
+    // record, so the page keeps showing its step and loss.
+    const poller = setInterval(() => {
+      if (following() && Date.now() - this.lastEventAt > STREAM_QUIET_MS) {
+        this.readRecord(sessionId).catch(() => {});
+      }
+    }, STREAM_POLL_MS);
+    controller.signal.addEventListener('abort', () => clearInterval(poller), { once: true });
     let attempt = 0;
     while (following()) {
       if (attempt > 0) {
-        this.emit('remote-connection', { state: 'lost', attempt });
+        this.emit('remote-connection', { state: 'lost', attempt, reason: this.streamLostReason });
         await this.waitToRetry(attempt, controller.signal);
         if (!following()) return;
         const back = await this.refreshAfterReconnect(sessionId).catch(() => 'retry');
@@ -807,7 +820,10 @@ export class RemoteBackend extends Backend {
     let silence = null;
     const armSilence = () => {
       clearTimeout(silence);
-      silence = setTimeout(() => attemptAbort.abort(), STREAM_SILENCE_MS);
+      silence = setTimeout(() => {
+        this.streamLostReason = `nothing arrived for ${STREAM_SILENCE_MS / 1000} s`;
+        attemptAbort.abort();
+      }, STREAM_SILENCE_MS);
     };
     let received = false;
     try {
@@ -839,9 +855,11 @@ export class RemoteBackend extends Backend {
           if (kind === 'train-stopped') return 'stopped';
         }
       }
+      this.streamLostReason = 'the server closed the stream';
       return received ? 'received' : 'closed';
     } catch (error) {
       if (error && error.status) throw error;
+      if (!attemptAbort.signal.aborted) this.streamLostReason = (error && error.message) || 'the connection closed';
       return received ? 'received' : 'closed';
     } finally {
       clearTimeout(silence);
@@ -889,12 +907,22 @@ export class RemoteBackend extends Backend {
     return 'ok';
   }
 
+  /// The run's curve and newest step from the server's record, without its
+  /// settings, which the page may be editing.
+  async readRecord(sessionId) {
+    const run = (await this.listSessions()).find((s) => s.id === sessionId);
+    if (!run || run.state !== 'training') return;
+    this.announceRunHistory({ ...run, settings: null });
+  }
+
   /// A run's loss curve and settings, as the server reports them, go back
   /// on the page; the smoothed loss continues from its last point.
   announceRunHistory(run) {
     if (!run.history || !run.history.length) return;
     this.smoothedLoss = null;
     this.emit('remote-recovered', { settings: run.settings, history: run.history, latest: run.latest });
+    // The newest step, as if its event had arrived.
+    if (run.latest && run.latest.step > (this.lastProgressStep ?? -1)) this.handleProgress(run.latest, this.sessionId);
     const last = run.history[run.history.length - 1];
     if (last && Number.isFinite(last.loss)) this.smoothedLoss = last.loss;
   }
@@ -914,6 +942,7 @@ export class RemoteBackend extends Backend {
       .split('\n')
       .filter((line) => line.startsWith('data:'))
       .map((line) => line.slice(5).replace(/^ /, ''));
+    this.lastEventAt = Date.now();
     if (dataLines.length === 0) return null; // a ":missed some events" comment line
     let event;
     try {
@@ -941,6 +970,7 @@ export class RemoteBackend extends Backend {
       }
       return;
     }
+    this.lastProgressStep = event.step;
     this.smoothedLoss = this.smoothedLoss === null ? event.loss : this.smoothedLoss * 0.9 + event.loss * 0.1;
     this.emit('train-progress', {
       step: event.step,
@@ -963,6 +993,9 @@ export class RemoteBackend extends Backend {
 
   async handleStopped(event, sessionId) {
     if (this.sessionId === sessionId) this.running = false;
+    this.emit('remote-phase', {
+      text: `Stopped at step ${Number(event.step).toLocaleString()}: ${event.reason}. Downloading the model from the server…`,
+    });
     try {
       await this.syncCheckpoint(sessionId, event.step, { final: true });
     } catch (error) {
