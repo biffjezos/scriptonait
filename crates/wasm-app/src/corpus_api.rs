@@ -159,11 +159,20 @@ impl WasmLLM {
     /// the embedding table. Without it every token is one byte, which
     /// costs about four times the tokens - and therefore four times the
     /// training time - for the same text.
-    pub fn learn_vocabulary(&self, cache: &WasmVocabularyCache, vocab_size: u32) -> Result<u32, JsValue> {
+    ///
+    /// `tokenizer` names the kind (`bpe` or `unigram`).
+    pub fn learn_vocabulary(
+        &self,
+        cache: &WasmVocabularyCache,
+        vocab_size: u32,
+        tokenizer: &str,
+    ) -> Result<u32, JsValue> {
+        let kind = llm_core::tokenizer::TokenizerKind::from_name(tokenizer)
+            .map_err(|err| JsValue::from_str(&format!("tokenizer {tokenizer:?}: {err}")))?;
         self.acquire()?;
-        let result = self.learn_vocabulary_inner(&cache.0, vocab_size);
+        let result = self.learn_vocabulary_inner(&cache.0, vocab_size, kind);
         self.release();
-        Ok(result)
+        result.map_err(|err| JsValue::from_str(&err))
     }
 
     /// Titles of sources whose text duplicates an earlier one. Training
@@ -213,22 +222,28 @@ impl WasmLLM {
 }
 
 impl WasmLLM {
-    fn learn_vocabulary_inner(&self, cache: &llm_core::corpus::VocabularyCache, vocab_size: u32) -> u32 {
+    fn learn_vocabulary_inner(
+        &self,
+        cache: &llm_core::corpus::VocabularyCache,
+        vocab_size: u32,
+        kind: llm_core::tokenizer::TokenizerKind,
+    ) -> Result<u32, String> {
         let inner = &mut *self.0.borrow_mut();
         let current = inner.corpus.tokenizer().vocab_size() as u32;
         // A trained model's weights are indexed by the vocabulary that
         // trained them: changing it would make every token id mean
         // something else.
         if inner.step > 0 || inner.pretrained {
-            return current;
+            return Ok(current);
         }
         let target = if vocab_size > 0 {
             (vocab_size as usize).clamp(llm_core::config::MIN_VOCAB_SIZE, llm_core::config::MAX_VOCAB_SIZE)
         } else {
             inner.config.auto_vocab_size(inner.corpus.cleaned_chars())
         };
-        let Some(size) = inner.corpus.learn_vocabulary_exact(target, cache) else {
-            return current;
+        let options = llm_core::tokenizer::TrainOptions { kind, vocab_size: target };
+        let Some(size) = inner.corpus.learn_vocabulary(options, cache, &mut |_| {})? else {
+            return Ok(current);
         };
         // The embedding table is one row per token, so a new vocabulary
         // is a new model. It has not been trained yet, so nothing is lost.
@@ -237,6 +252,6 @@ impl WasmLLM {
         // Both the uploaded generation weights and the resident training
         // state belong to the old shape.
         inner.gpu = None;
-        size as u32
+        Ok(size as u32)
     }
 }

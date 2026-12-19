@@ -2270,19 +2270,19 @@ const handlers = {
     return { rows };
   },
 
-  async 'learn-vocabulary'({ vocabSize } = {}) {
+  async 'learn-vocabulary'({ vocabSize, tokenizer } = {}) {
     if (training) return { error: 'a training run is in flight - press Stop, then learn a vocabulary' };
     // The Model Shape panel's Vocabulary control: 0 is the computed
     // size, anything else the chosen one.
     const before = llm.vocab_size();
     const started = performance.now();
-    const size = llm.learn_vocabulary(vocabularyCache, vocabSize > 0 ? vocabSize : 0);
+    const size = llm.learn_vocabulary(vocabularyCache, vocabSize > 0 ? vocabSize : 0, tokenizer);
     if (size === before) {
       log(`vocabulary unchanged (${size} tokens) - a trained model keeps the one it learned with`);
       return { vocabSize: size, changed: false };
     }
     log(
-      `learned a ${size}-token vocabulary from your sources in ` +
+      `learned a ${size}-token ${tokenizer} vocabulary from your sources in ` +
         `${(performance.now() - started).toFixed(0)} ms (was ${before}); ` +
         'the model was rebuilt around it',
     );

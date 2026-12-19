@@ -161,10 +161,13 @@ pub struct AddSourcesRequest {
 }
 
 /// `vocab_size` 0 means: compute it from the model's shape and the corpus.
+/// `tokenizer` is a kind name (`bpe` or `unigram`); it has no default, so a
+/// request always says which one it wants.
 #[derive(Deserialize)]
 pub struct LearnVocabularyRequest {
     #[serde(default)]
     pub vocab_size: usize,
+    pub tokenizer: String,
 }
 
 #[derive(Serialize)]

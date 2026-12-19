@@ -16,6 +16,7 @@ use std::collections::HashMap;
 
 use super::{Corpus, SourceBalance};
 use crate::rng::Rng;
+use crate::tokenizer;
 
 pub struct Batch {
     pub inputs: Vec<u32>,
@@ -222,7 +223,8 @@ impl Corpus {
             };
             let window = framed.as_deref().unwrap_or(&self.flat_cache[start..start + context_len + 1]);
             let excerpt_len = EXCERPT_TOKENS.min(context_len);
-            let excerpt = self.tokenizer.decode(&window[..excerpt_len]);
+            let excerpt = tokenizer::decode(&self.tokenizer, &window[..excerpt_len])
+                .expect("every stored id came from this corpus's own tokenizer, so it is in its vocabulary");
             self.last_batch_draws.push(BatchDraw { source_id: id.clone(), excerpt });
             inputs.extend_from_slice(&window[..context_len]);
             targets.extend_from_slice(&window[1..context_len + 1]);
@@ -241,7 +243,8 @@ impl Corpus {
     /// instruction tokens too, the same as every other token.
     fn instruction_window(&self, id: &str, start: usize, context_len: usize) -> Vec<u32> {
         let body = &self.flat_cache[start..start + context_len + 1];
-        let text = self.tokenizer.decode(body);
+        let text = tokenizer::decode(&self.tokenizer, body)
+            .expect("every stored id came from this corpus's own tokenizer, so it is in its vocabulary");
         let subject = self.subjects.get(id).map(String::as_str);
         let request = crate::instruct::request_for_text(&text, subject);
         let mut window = request.to_prompt_tokens(&self.tokenizer);

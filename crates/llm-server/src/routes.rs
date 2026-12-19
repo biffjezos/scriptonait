@@ -301,13 +301,17 @@ async fn learn_vocabulary(
     Path(id): Path<String>,
     Json(req): Json<LearnVocabularyRequest>,
 ) -> Response {
+    let kind = match llm_core::tokenizer::TokenizerKind::from_name(&req.tokenizer) {
+        Ok(kind) => kind,
+        Err(err) => return error_response(StatusCode::BAD_REQUEST, format!("tokenizer {:?}: {err}", req.tokenizer)),
+    };
     let Some(job) = state.jobs.start(&id, jobs::VOCABULARY) else {
         return error_response(StatusCode::CONFLICT, "the vocabulary is already being learned".to_string());
     };
     let gpu = state.gpu.clone();
     tokio::spawn(async move {
         let _ends = jobs::EndsJob(job.clone());
-        let result = gpu.learn_vocabulary(id, req.vocab_size, job.clone()).await;
+        let result = gpu.learn_vocabulary(id, req.vocab_size, kind, job.clone()).await;
         job.finish(
             result.map(|(vocab_size, params)| serde_json::json!({ "vocab_size": vocab_size, "params": params })),
         );

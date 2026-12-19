@@ -237,6 +237,7 @@ async function startRemoteTraining(settings, {
     batchSize: settings.batchSizeTyped ? settings.batchSize : 0,
     learnVocabulary,
     vocabSize: chosenVocabSize(),
+    tokenizer: chosenTokenizer(),
     peakLearningRate,
     maxSteps: settings.maxSteps,
     stageStartStep: settings.stageStartStep,
@@ -1032,10 +1033,16 @@ function chosenVocabSize() {
   return $('cfg-vocab-mode').value === 'manual' ? Number($('cfg-vocab-size').value) || 0 : 0;
 }
 
+/// The tokenizer kind chosen in Model Shape.
+function chosenTokenizer() {
+  return $('cfg-tokenizer').value;
+}
+
 function syncVocabFields(info) {
   const manual = $('cfg-vocab-mode').value === 'manual';
   // A built model's vocabulary is fixed: show its size, not the choice.
   $('cfg-vocab-mode-field').hidden = Boolean(info);
+  $('cfg-tokenizer-field').hidden = Boolean(info);
   $('cfg-vocab-size-field').hidden = !info && !manual;
   if (info) $('cfg-vocab-size').value = info.vocabSize;
   $('cfg-vocab-size').disabled = Boolean(info);
@@ -4151,7 +4158,7 @@ $('train-btn').addEventListener('click', async () => {
         $('train-stats').textContent = 'Learning a vocabulary from your text…';
         // The Vocabulary control in Model Shape owns the size; 0 is the
         // size computed from this shape and the corpus.
-        const learned = await call('learn-vocabulary', { vocabSize: chosenVocabSize() }, [], 0);
+        const learned = await call('learn-vocabulary', { vocabSize: chosenVocabSize(), tokenizer: chosenTokenizer() }, [], 0);
         if (learned && learned.model) renderModel(learned.model);
       }
     }

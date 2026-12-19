@@ -306,7 +306,7 @@ impl WasmLLM {
             }
             yield_to_event_loop().await;
         }
-        Ok(GenerationResult::from_response(session.finish()))
+        Ok(GenerationResult::from_response(session.finish()?))
     }
 
     /// The same generation, decoded on the GPU.
@@ -402,7 +402,7 @@ impl WasmLLM {
             produced.push(next);
             recent.push(next);
 
-            pending.extend_from_slice(tokenizer.piece(next));
+            pending.extend_from_slice(llm_core::generate::piece_of(&tokenizer, next)?);
             let piece = llm_core::generate::take_complete_chars(&mut pending);
             let keep_going = guard.observe(&piece);
             if !report(on_token, &piece, guard.words()) {
@@ -434,7 +434,7 @@ impl WasmLLM {
             report(on_token, &tail, guard.words());
         }
 
-        let text = tokenizer.decode(&produced);
+        let text = llm_core::tokenizer::decode(&tokenizer, &produced)?;
         Ok(GenerationResult {
             word_count: text.split_whitespace().count() as u32,
             tokens_generated: produced.len() as u32,

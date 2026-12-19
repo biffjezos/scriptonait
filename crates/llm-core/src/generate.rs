@@ -246,7 +246,7 @@ pub fn generate_stream(
             break;
         };
         out.push(token);
-        pending.extend_from_slice(tokenizer.piece(token));
+        pending.extend_from_slice(piece_of(tokenizer, token)?);
         let piece = take_complete_chars(&mut pending);
         if !on_token(&piece, i + 1) {
             reason = StopReason::Caller;
@@ -261,7 +261,13 @@ pub fn generate_stream(
         pending.clear();
         on_token(&tail, out.len());
     }
-    Ok((tokenizer.decode(&out), reason))
+    Ok((tokenizer::decode(tokenizer, &out)?, reason))
+}
+
+/// The bytes of token `id`; an id the vocabulary lacks is an error, not an
+/// empty piece.
+pub fn piece_of(tokenizer: &Tokenizer, id: u32) -> Result<&[u8], String> {
+    tokenizer.piece(id).ok_or_else(|| format!("token id {id} is not in the vocabulary"))
 }
 
 /// Drain `buf` up to the last complete character, returning that text and
@@ -325,7 +331,7 @@ pub fn generate(
         seed,
         ..SamplingConfig::default()
     };
-    let prompt_tokens = tokenizer.encode(prompt);
+    let prompt_tokens = tokenizer::encode(tokenizer, prompt);
     let (continuation, _) =
         generate_stream(weights, config, tokenizer, &prompt_tokens, max_new_tokens, &sampling, None, &mut |_, _| true)?;
     Ok(format!("{prompt}{continuation}"))
@@ -620,7 +626,7 @@ mod tests {
             &weights,
             &config,
             &t,
-            &t.encode("INT. "),
+            &tokenizer::encode(&t, "INT. "),
             24,
             &SamplingConfig { seed: 3, ..Default::default() },
             None,
@@ -644,7 +650,7 @@ mod tests {
             &weights,
             &config,
             &t,
-            &t.encode("x"),
+            &tokenizer::encode(&t, "x"),
             100,
             &SamplingConfig::default(),
             None,

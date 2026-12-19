@@ -137,6 +137,10 @@ try {
   await api('DELETE', `/session/${seedSession.json.sessionId}`);
   check('the server builds a model and returns its checkpoint', seedCheckpoint.length > 1000, `${seedCheckpoint.length} bytes, vocabulary ${seedSession.json.vocab_size}`);
   const checkpointBase64 = seedCheckpoint.toString('base64');
+  const badKind = await api('POST', `/session/${(await api('POST', '/session', { config: shape, sources: [] })).json.sessionId}/vocabulary`, { vocab_size: 0, tokenizer: 'nonsense' });
+  check('an unknown tokenizer kind is refused, not defaulted', badKind.status === 400 && /nonsense/.test(badKind.text), `${badKind.status} ${badKind.text.slice(0, 80)}`);
+  const noKind = await api('POST', `/session/${(await api('POST', '/session', { config: shape, sources: [] })).json.sessionId}/vocabulary`, { vocab_size: 0 });
+  check('a vocabulary request without a tokenizer kind is refused', noKind.status >= 400 && noKind.status < 500, `${noKind.status}`);
 
   // --- a full run from the page's backend ------------------------------------
   const sources = [sourceOf('a', story(60000, 1)), sourceOf('b', story(60000, 2), { subject: 'night story', weight: 2 })];
@@ -154,7 +158,7 @@ try {
   const run = pageBackend();
   const started = await run.backend.call('train', {
     checkpointBase64, sources, batchSize: 4, peakLearningRate: 3e-3, maxSteps: 120,
-    autosaveFrequencySteps: 40, learnVocabulary: true, vocabSize: 0, idleTimeoutSeconds: 0,
+    autosaveFrequencySteps: 40, learnVocabulary: true, vocabSize: 0, tokenizer: 'unigram', idleTimeoutSeconds: 0,
   });
   check('the page starts a run on the server', started.started === true, started.sessionId);
   check('the corpus goes up in the page\'s own steps', run.events.phases.some((p) => /Corpus batch \d+ of \d+/.test(p)) && run.events.phases.some((p) => /vocabulary/.test(p)), run.events.phases.join(' | '));

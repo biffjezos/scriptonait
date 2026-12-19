@@ -167,7 +167,7 @@ pub struct PreparedStats {
 pub fn prepare(tokenizer: &Tokenizer, raw: &str, is_html: bool) -> (String, Vec<u32>, PreparedStats) {
     let cleaned =
         if is_html { normalize_whitespace(&strip_html(raw)) } else { normalize_whitespace(&strip_gutenberg(raw)) };
-    let tokens = tokenizer.encode(&cleaned);
+    let tokens = crate::tokenizer::encode(tokenizer, &cleaned);
     let stats =
         PreparedStats { char_count: cleaned.chars().count(), byte_count: cleaned.len(), token_count: tokens.len() };
     (cleaned, tokens, stats)

@@ -793,6 +793,7 @@ enum Command {
         session_id: SessionId,
         /// 0 asks for the size computed from the model's shape and the corpus.
         vocab_size: usize,
+        kind: llm_core::tokenizer::TokenizerKind,
         /// Told how far the learning has got, for the status poll.
         job: Arc<crate::jobs::Job>,
         reply: oneshot::Sender<Result<(usize, f64), String>>,
@@ -941,9 +942,10 @@ impl GpuActorHandle {
         &self,
         session_id: SessionId,
         vocab_size: usize,
+        kind: llm_core::tokenizer::TokenizerKind,
         job: Arc<crate::jobs::Job>,
     ) -> Result<(usize, f64), String> {
-        self.call(|reply| Command::LearnVocabulary { session_id, vocab_size, job, reply }).await?
+        self.call(|reply| Command::LearnVocabulary { session_id, vocab_size, kind, job, reply }).await?
     }
 
     /// Time this device's kernel variants on `cases` (rows, input, output),
@@ -1254,7 +1256,7 @@ fn handle(
             let _ = reply.send(Ok(count));
         }
 
-        Command::LearnVocabulary { session_id, vocab_size, job, reply } => {
+        Command::LearnVocabulary { session_id, vocab_size, kind, job, reply } => {
             let session = match loaded_session(sessions, &session_id, persist) {
                 Ok(session) => session,
                 Err(err) => {
@@ -1273,15 +1275,24 @@ fn handle(
             } else {
                 session.config.auto_vocab_size(session.corpus.cleaned_chars())
             };
-            let Some(size) = session.corpus.learn_vocabulary_with_progress(target, vocabularies, &mut |p| {
+            let options = llm_core::tokenizer::TrainOptions { kind, vocab_size: target };
+            let learned = session.corpus.learn_vocabulary(options, vocabularies, &mut |p| {
                 let phase = match p.phase {
                     llm_core::tokenizer::TrainPhase::Counting => "counting",
-                    llm_core::tokenizer::TrainPhase::Merging => "merging",
+                    llm_core::tokenizer::TrainPhase::Learning => "learning",
                 };
                 job.report(phase, p.done, p.total);
-            }) else {
-                let _ = reply.send(Err("there is no text to learn a vocabulary from".to_string()));
-                return;
+            });
+            let size = match learned {
+                Ok(Some(size)) => size,
+                Ok(None) => {
+                    let _ = reply.send(Err("there is no text to learn a vocabulary from".to_string()));
+                    return;
+                }
+                Err(err) => {
+                    let _ = reply.send(Err(err));
+                    return;
+                }
             };
             let widened = ModelConfig { vocab_size: size, ..session.config };
             if let Err(err) = check_fits_machine(&widened) {

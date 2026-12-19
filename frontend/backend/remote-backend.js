@@ -473,9 +473,9 @@ export class RemoteBackend extends Backend {
     }
   }
 
-  async learnVocabulary(vocabSize) {
+  async learnVocabulary(vocabSize, tokenizer) {
     this.emit('remote-phase', { text: 'Learning the vocabulary on the server…' });
-    return this.runJob('vocabulary', { vocab_size: vocabSize }, (status) =>
+    return this.runJob('vocabulary', { vocab_size: vocabSize, tokenizer }, (status) =>
       this.emit('remote-phase', { text: vocabularyPhaseText(status) }));
   }
 
@@ -617,7 +617,7 @@ export class RemoteBackend extends Backend {
     const {
       checkpointBase64, config = null, remoteOnly = false, resumeRemoteOnly = false,
       sources = [], batchSize, peakLearningRate, maxSteps, autosaveFrequencySteps,
-      learnVocabulary = false, vocabSize = 0, idleTimeoutSeconds = 0, reuseFrom = null,
+      learnVocabulary = false, vocabSize = 0, tokenizer, idleTimeoutSeconds = 0, reuseFrom = null,
       instructionShareStart = 0, instructionShareEnd = 0, sourceBalance = 'even', boundarySampleRate = null,
       stageStartStep = 0,
     } = payload;
@@ -679,7 +679,7 @@ export class RemoteBackend extends Backend {
       // real one from the corpus it was just sent, rebuilds the model, and
       // sends it back so this page's copy has the same vocabulary.
       if (learnVocabulary) {
-        const learned = await this.learnVocabulary(vocabSize);
+        const learned = await this.learnVocabulary(vocabSize, tokenizer);
         console.info('[scriptonait] vocabulary learned on the server', learned);
         created.vocab_size = learned.vocab_size;
         created.params = learned.params;
