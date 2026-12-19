@@ -11,6 +11,7 @@
 import * as db from './db.js';
 import * as project from './project.js';
 import * as ingest from './ingest.js';
+import { createNotifier } from './notify.js';
 import { FILE_TYPES, saveFileSupported, isCancelled, pickSaveFile, writeSaveFile, writeToHandle } from './save-file.js';
 import { LocalWasmBackend } from './backend/local-wasm-backend.js';
 import { RemoteBackend } from './backend/remote-backend.js';
@@ -466,39 +467,28 @@ attachSettingHelp();
 // for things that happened once and should be acknowledged and
 // forgotten.
 
-let noticeTimeout = null;
+const notifier = createNotifier({ bar: $('notification-bar'), list: $('notification-log-list') });
 
-/// `level` is 'error' | 'info' | 'success'. Errors stay until replaced or
-/// dismissed; info/success clear themselves after a few seconds.
-const NOTICE_ALERT_CLASS = { error: 'alert-danger', info: 'alert-info', success: 'alert-success' };
-function notice(text, level = 'error') {
-  const bar = $('notification-bar');
-  bar.textContent = text;
-  bar.className = `notification-bar alert ${NOTICE_ALERT_CLASS[level] || NOTICE_ALERT_CLASS.error}`;
-  bar.hidden = false;
-  if (noticeTimeout) clearTimeout(noticeTimeout);
-  if (level !== 'error') {
-    noticeTimeout = setTimeout(() => { bar.hidden = true; }, 5000);
-  }
+/// `level` is 'error' | 'info' | 'success'; `source` names the backend or
+/// tab it came from. The rules (what stays, what is only logged) are in
+/// notify.js.
+function notice(text, level = 'error', source = '') {
+  notifier.notice(text, level, source);
 }
 
-/// Show a failure, with enough of the stack to act on.
-///
-/// An error message on its own is often useless — "Cannot read
-/// properties of undefined (reading 'length')" says nothing about which
-/// call produced it. The first frame does, so it goes on screen, and the
-/// whole thing goes to the console.
-function showError(error) {
+/// Show a failure. The message is what goes on the bar; the first stack
+/// frame, which says which call produced it, goes to the log and the console.
+function showError(error, source = '') {
   const message = typeof error === 'string' ? error : error.message;
   const frame = typeof error === 'object' && error && error.stack
     ? String(error.stack).split('\n').slice(1).find((line) => line.trim()) || ''
     : '';
-  notice(frame ? `${message}  (${frame.trim()})` : message, 'error');
+  notifier.notice(message, 'error', source, frame.trim());
   if (typeof error === 'object') console.error('scriptonait:', error);
 }
 
 function clearError() {
-  $('notification-bar').hidden = true;
+  notifier.dismiss();
 }
 
 /// Run one action, posting a start notice immediately and exactly one

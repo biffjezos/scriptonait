@@ -542,3 +542,7 @@ textarea {
   font-weight: 600;
   margin-bottom: 0.35rem;
 }
+
+.notification-log { padding: 0 1.5rem; font-size: 0.8rem; }
+.notification-log ul { list-style: none; margin: 0.3rem 0; padding: 0; max-height: 12rem; overflow-y: auto; font-family: var(--mono); }
+.notification-log .log-error { color: var(--bs-danger, #e5534b); }
