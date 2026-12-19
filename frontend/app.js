@@ -2856,9 +2856,9 @@ onStream('remote-phase', ({ text }) => {
 });
 
 /// The progress stream of a remote run dropped and is being reopened.
-onStream('remote-connection', ({ state, attempt }) => {
+onStream('remote-connection', ({ state, attempt, again }) => {
   if (state === 'lost') $('train-stats').textContent = `Connection lost — reconnecting (attempt ${attempt})…`;
-  else if (state === 'connected' && training) $('train-stats').textContent = 'Reconnected';
+  else if (state === 'connected' && again && training) $('train-stats').textContent = 'Reconnected';
 });
 
 /// A remote run has no sampling of its own, so the samples come from the

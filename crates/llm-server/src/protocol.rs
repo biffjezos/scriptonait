@@ -312,6 +312,10 @@ pub enum TrainEvent {
         /// same as the browser's trainer reports.
         sources: serde_json::Value,
     },
+    /// What the server is doing between steps: building, sampling, ending,
+    /// saving. The page shows it as the run's status.
+    #[serde(rename = "train-phase")]
+    Phase { step: u64, text: String },
     #[serde(rename = "train-stopped")]
     Stopped { step: u64, reason: String },
 }
@@ -319,7 +323,9 @@ pub enum TrainEvent {
 impl TrainEvent {
     pub fn step(&self) -> u64 {
         match self {
-            TrainEvent::Progress { step, .. } | TrainEvent::Stopped { step, .. } => *step,
+            TrainEvent::Progress { step, .. } | TrainEvent::Phase { step, .. } | TrainEvent::Stopped { step, .. } => {
+                *step
+            }
         }
     }
 }

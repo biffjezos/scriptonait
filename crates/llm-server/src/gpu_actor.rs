@@ -43,6 +43,15 @@ enum GpuBackend {
     Cuda(CudaLlmDevice),
 }
 
+impl GpuBackend {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Wgpu(_) => "WebGPU",
+            Self::Cuda(_) => "CUDA",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct StepReport {
     loss: f32,
@@ -175,6 +184,8 @@ struct RunEvents {
     settings: TrainSettings,
     history: Vec<ProgressPoint>,
     latest: Option<TrainEvent>,
+    /// The last thing the run said it was doing, and at which step.
+    phase: Option<(u64, String)>,
 }
 
 /// One point of a run's loss curve.
@@ -217,6 +228,7 @@ pub struct RunSummary {
     pub settings: Option<TrainSettings>,
     pub history: Vec<ProgressPoint>,
     pub latest: Option<TrainEvent>,
+    pub phase: Option<String>,
 }
 
 type EventRegistry = Arc<Mutex<HashMap<SessionId, RunEvents>>>;
@@ -224,7 +236,7 @@ type EventRegistry = Arc<Mutex<HashMap<SessionId, RunEvents>>>;
 /// What `GET /session/:id/train/events` follows.
 pub enum TrainStream {
     /// The run is going: its events from now on.
-    Live(broadcast::Receiver<TrainEvent>),
+    Live { receiver: broadcast::Receiver<TrainEvent>, phase: Option<TrainEvent> },
     /// The run already ended: this is its closing event.
     Finished(TrainEvent),
 }
@@ -1007,6 +1019,7 @@ impl GpuActorHandle {
                     settings: Some(run.settings.clone()),
                     history: run.history.clone(),
                     latest: run.latest.clone(),
+                    phase: run.phase.as_ref().map(|(_, text)| text.clone()),
                 }
             })
             .collect()
@@ -1017,7 +1030,10 @@ impl GpuActorHandle {
         let run = events.get(session_id)?;
         Some(match &run.finished {
             Some(event) => TrainStream::Finished(event.clone()),
-            None => TrainStream::Live(run.tx.subscribe()),
+            None => TrainStream::Live {
+                receiver: run.tx.subscribe(),
+                phase: run.phase.as_ref().map(|(step, text)| TrainEvent::Phase { step: *step, text: text.clone() }),
+            },
         })
     }
 }
@@ -1392,7 +1408,14 @@ fn run_training(
         let (tx, _rx) = broadcast::channel::<TrainEvent>(EVENT_CHANNEL_CAPACITY);
         events.lock().unwrap().insert(
             session_id.clone(),
-            RunEvents { tx: tx.clone(), finished: None, settings: settings.clone(), history: Vec::new(), latest: None },
+            RunEvents {
+                tx: tx.clone(),
+                finished: None,
+                settings: settings.clone(),
+                history: Vec::new(),
+                latest: None,
+                phase: None,
+            },
         );
         tx
     };
@@ -1403,6 +1426,26 @@ fn run_training(
         return;
     }
 
+    // What the run is doing, said to the page and to the server's log: a run
+    // that is slow or stuck must show where.
+    let say = |step: u64, text: String| {
+        println!("session {session_id}: {text}");
+        if let Some(run) = events.lock().unwrap().get_mut(&session_id) {
+            run.phase = Some((step, text.clone()));
+        }
+        let _ = event_tx.send(TrainEvent::Phase { step, text });
+    };
+    say(
+        session.step,
+        format!(
+            "Training on {}: batch {}, context {}, {} parameters; step {} is running",
+            ctx.label(),
+            settings.batch_size,
+            t_len,
+            session.config.param_count(),
+            session.step + 1
+        ),
+    );
     let mut settings = settings;
     let mut train = settings.train_config();
     let progress_every = std::time::Duration::from_millis(settings.progress_interval_ms.max(1));
@@ -1509,6 +1552,14 @@ fn run_training(
             }
         };
         session.step += 1;
+        if session.step <= settings.start_step + 3 {
+            println!(
+                "session {session_id}: step {} done, loss {}, {:.2} s since the run began",
+                session.step,
+                report.loss,
+                started.elapsed().as_secs_f64()
+            );
+        }
         session.tokens_seen += report.tokens as u64;
         tokens_total += report.tokens as u64;
 
@@ -1533,6 +1584,17 @@ fn run_training(
         }
     }
 
+    // Say why it ended before the slow part: bringing the weights back and
+    // writing the snapshot takes minutes for a large model, and the page
+    // would hear nothing until then.
+    say(
+        session.step,
+        format!(
+            "Stopped at step {}: {}. Saving the model on the server…",
+            session.step,
+            stop_reason.as_deref().unwrap_or("finished")
+        ),
+    );
     // Pull the trained weights back into the session's own copy before
     // this run ends, the same reason `sync_from_gpu` exists client-side:
     // a checkpoint download or a later resumed run needs them here, not
