@@ -29,6 +29,7 @@
       <button class="tab-button nav-link" type="button" data-tab="server">Server</button>
       <button class="tab-button nav-link" type="button" data-tab="training">Training</button>
       <button class="tab-button nav-link" type="button" data-tab="inference">Inference</button>
+      <button class="tab-button nav-link" type="button" data-tab="benchmark">Benchmark</button>
       <button class="tab-button nav-link" type="button" data-tab="settings">Settings</button>
     </nav>
 
@@ -304,6 +305,18 @@
 
         <pre id="output" class="output" hidden></pre>
         <div id="qa-notes" class="qa-notes" hidden></div>
+      </section>
+
+      <section class="tab-panel" id="tab-benchmark" hidden>
+        <div class="row g-2 mb-2">
+          <div class="col-auto">
+            <button id="bench-here-btn" type="button" class="btn btn-primary">Run here</button>
+          </div>
+          <div class="col-auto">
+            <button id="bench-server-btn" type="button" class="btn btn-primary" disabled>Run on server</button>
+          </div>
+        </div>
+        <table id="bench-table" class="bench-table"></table>
       </section>
 
       <section class="tab-panel" id="tab-settings" hidden>
@@ -765,6 +778,10 @@
                 <option value="on" selected>On</option>
                 <option value="off">Off</option>
               </select>
+            </div>
+            <div class="mb-2">
+              <label class="form-label" for="bench-runs">Benchmark runs</label>
+              <input type="number" id="bench-runs" class="form-control" value="5" min="1" max="50" step="1" />
             </div>
             <p id="machine-profile-text" class="hint">Machine profile: not measured yet.</p>
           </div>

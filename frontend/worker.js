@@ -2351,6 +2351,13 @@ const handlers = {
     return { profile: await benchmark(payload) };
   },
 
+  /// The CPU benchmark cases, on this thread. Needs no model, only the wasm
+  /// module; the server's job returns the same rows.
+  async 'bench-cpu'() {
+    await ensureWasm();
+    return { results: JSON.parse(wasm.bench_cpu()) };
+  },
+
   /// Apply a stored profile's command-buffer size without re-measuring.
   async 'apply-machine-profile'({ dispatchesPerSubmit }) {
     if (dispatchesPerSubmit > 0) llm.set_dispatches_per_submit(dispatchesPerSubmit);
@@ -2472,7 +2479,7 @@ self.onmessage = async (event) => {
     return;
   }
   // Everything except `stop` needs a model; saying so beats a wasm panic.
-  if (!llm && !['load-model', 'create-model', 'import-checkpoint', 'describe-shape', 'stop'].includes(type)) {
+  if (!llm && !['load-model', 'create-model', 'import-checkpoint', 'describe-shape', 'stop', 'bench-cpu'].includes(type)) {
     fail(
       rid,
       new Error(

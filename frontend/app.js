@@ -12,6 +12,7 @@ import * as db from './db.js';
 import * as project from './project.js';
 import * as ingest from './ingest.js';
 import { createNotifier } from './notify.js';
+import { createBenchmarkTab } from './benchmark.js';
 import { FILE_TYPES, saveFileSupported, isCancelled, pickSaveFile, writeSaveFile, writeToHandle } from './save-file.js';
 import { LocalWasmBackend } from './backend/local-wasm-backend.js';
 import { RemoteBackend } from './backend/remote-backend.js';
@@ -521,6 +522,10 @@ function switchTab(name) {
   }
   for (const panel of document.querySelectorAll('.tab-panel')) {
     panel.hidden = panel.id !== `tab-${name}`;
+  }
+  if (name === 'benchmark') {
+    refreshBenchmarkButtons();
+    for (const name of ['here', 'server']) benchmarkTab.restore(name);
   }
   if (name === 'server') {
     refreshServerJobs();
@@ -3625,6 +3630,67 @@ async function serverBackend() {
   const { url, token } = await currentRemoteServerConfig();
   return newRemoteBackend({ url, token });
 }
+
+// --- Benchmark tab ---------------------------------------------------------
+//
+// Runs only when a button is pressed. Which shapes are timed comes from the
+// model-shape controls; how many runs, from Settings.
+
+/// The dense projections one layer of the shape in Settings performs, as
+/// rows x input x output: attention in and out, the MLP both ways, and the
+/// output head.
+function benchmarkShapes() {
+  const shape = lastShapeEstimate;
+  const hidden = Number($('cfg-hidden').value);
+  const context = Number($('cfg-context').value);
+  if (!shape || !shape.ffnDim || !(hidden > 0) || !(context > 0)) {
+    throw new Error('set a valid model shape in Settings first');
+  }
+  const rows = context * Math.max(1, Number($('train-batch').value) || 1);
+  return [
+    { rows, input: hidden, output: hidden },
+    { rows, input: hidden, output: shape.ffnDim },
+    { rows, input: shape.ffnDim, output: hidden },
+    { rows, input: hidden, output: chosenVocabSize() },
+  ];
+}
+
+const benchmarkRuns = () => Math.min(50, Math.max(1, Number($('bench-runs').value) || 1));
+
+const benchmarkTab = createBenchmarkTab({
+  table: $('bench-table'),
+  notice,
+  onBusy: (busy) => {
+    $('bench-here-btn').disabled = busy;
+    $('bench-server-btn').disabled = busy || !$('remote-server-url').value.trim();
+  },
+  targets: {
+    here: {
+      button: $('bench-here-btn'),
+      run: async () => (await call('bench-cpu')).results,
+      load: () => db.getBenchmark('here'),
+      save: (rows) => db.putBenchmark('here', rows),
+    },
+    server: {
+      button: $('bench-server-btn'),
+      run: async () => {
+        const server = await serverBackend();
+        try {
+          return await server.call('kernel-benchmark', { cases: benchmarkShapes(), runs: benchmarkRuns() });
+        } finally {
+          server.close();
+        }
+      },
+      load: () => db.getBenchmark('server'),
+      save: (rows) => db.putBenchmark('server', rows),
+    },
+  },
+});
+
+function refreshBenchmarkButtons() {
+  $('bench-server-btn').disabled = !$('remote-server-url').value.trim();
+}
+$('remote-server-url').addEventListener('input', refreshBenchmarkButtons);
 
 /// The server's URL and token are shown while Training or Inference uses it.
 function refreshRemoteSettings() {

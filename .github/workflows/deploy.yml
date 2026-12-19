@@ -119,6 +119,9 @@ jobs:
       - name: Check the notification rules
         run: node tools/e2e/notify-test.mjs
 
+      - name: Check the benchmark tab's choice rules
+        run: node tools/e2e/benchmark-test.mjs
+
       - name: Test the engine
         run: cargo test
 

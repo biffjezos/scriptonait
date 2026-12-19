@@ -292,6 +292,23 @@ export async function getMachineProfile(device) {
   return withStore(SETTINGS_STORE, 'readonly', (store) => store.get(machineKey(device)));
 }
 
+// --- Benchmark results ---------------------------------------------------
+//
+// What the Benchmark tab last measured, one record per target ('here' or
+// the server's adapter). Like the machine profile these describe hardware,
+// so they stay on this machine and are not part of a project file.
+
+export async function putBenchmark(target, rows) {
+  const record = { id: `bench:${target}`, rows, savedAt: Date.now() };
+  await withStore(SETTINGS_STORE, 'readwrite', (store) => store.put(record));
+  return record;
+}
+
+export async function getBenchmark(target) {
+  const record = await withStore(SETTINGS_STORE, 'readonly', (store) => store.get(`bench:${target}`));
+  return record ? record.rows : null;
+}
+
 export async function deleteMachineProfile(device) {
   await withStore(SETTINGS_STORE, 'readwrite', (store) => store.delete(machineKey(device)));
 }

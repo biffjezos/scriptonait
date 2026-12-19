@@ -34,6 +34,7 @@
 //! controls, and the Adam optimizer state that rides beside a
 //! checkpoint).
 
+mod bench_api;
 mod corpus_api;
 mod dto;
 mod gpu_session;
