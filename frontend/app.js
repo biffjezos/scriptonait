@@ -2289,10 +2289,10 @@ function clearLossChart() {
   validationHistory.length = 0;
   probeHistory.length = 0;
   chartStats = '';
+  previousProgress = null;
   $('loss-chart').hidden = true;
 }
-/// The step/loss/held-out/tokens-per-second line, drawn onto the chart
-/// itself by drawLossChart rather than kept as separate DOM text.
+/// The step/loss/held-out/tokens-per-second line, shown as the run's status.
 let chartStats = '';
 
 /// What the most recent step's batch actually trained on — the text
@@ -2310,6 +2310,15 @@ function describeBatchSources(draws) {
   return `Training on: ${shown.join(' | ')}`;
 }
 
+/// Seconds per step, from this event and the one before it.
+let previousProgress = null;
+function stepRate(progress) {
+  const before = previousProgress;
+  previousProgress = progress;
+  if (!before || progress.step <= before.step || progress.elapsedSeconds <= before.elapsedSeconds) return 0;
+  return (progress.elapsedSeconds - before.elapsedSeconds) / (progress.step - before.step);
+}
+
 onStream('train-progress', (progress) => {
   if (trainingBackendPref === 'remote') {
     lastRemoteProgress = progress;
@@ -2323,6 +2332,7 @@ onStream('train-progress', (progress) => {
   // row look orphaned mid-run (row.step compared against a step frozen
   // at whenever the run started).
   if (model) model.step = progress.step;
+  if (trainingBackendPref === 'remote') sampleWhenDue(progress.step);
   setProgress('train-progress-bar', progress.fractionDone);
   const on = model && model.device ? ` on ${model.device}` : '';
   // Held-out loss is the one that says whether it is learning the
@@ -2334,13 +2344,15 @@ onStream('train-progress', (progress) => {
   // Drawn onto the chart itself (see drawLossChart) rather than as a
   // separate line of text — the chart is the thing being read while
   // this updates, so the numbers belong where the eye already is.
+  const rate = stepRate(progress);
   chartStats =
     `step ${progress.step.toLocaleString()} · loss ${progress.smoothedLoss.toFixed(3)}${held} · ` +
-    `${progress.tokensPerSecond.toFixed(0)} tokens/s${on}`;
-  // Once real numbers are flowing they live on the chart; leaving the
-  // last one-off status message ("Starting…") sitting above it would
-  // just be a stale leftover.
-  $('train-stats').textContent = '';
+    `${progress.tokensPerSecond.toFixed(0)} tokens/s` +
+    (rate > 0 ? ` · ${rate.toFixed(2)} s/step` : '') +
+    ` · ${formatDuration(progress.elapsedSeconds)}${on}`;
+  // The one place the run's numbers are read: a status line, so a reconnect
+  // message above the chart is replaced by the next step.
+  $('train-stats').textContent = chartStats;
   $('train-window').textContent =
     $('show-training-window').value === 'off'
       ? ''
@@ -2880,8 +2892,11 @@ onStream('remote-phase', ({ text }) => {
 });
 
 /// The progress stream of a remote run dropped and is being reopened.
-onStream('remote-connection', ({ state, attempt, again }) => {
-  if (state === 'lost') $('train-stats').textContent = `Connection lost — reconnecting (attempt ${attempt})…`;
+onStream('remote-connection', ({ state, attempt, again, reason }) => {
+  if (state === 'lost') {
+    $('train-stats').textContent =
+      `Connection lost${reason ? ` (${reason})` : ''} — reconnecting (attempt ${attempt})…`;
+  }
   else if (state === 'connected' && again && training) $('train-stats').textContent = 'Reconnected';
 });
 
@@ -2912,6 +2927,18 @@ async function remoteMeasure(step) {
   }, [], 0);
   if (result && typeof result.validationLoss === 'number') remoteMeasured = result;
 }
+/// A remote run's sample is due by its own step count, not by when a
+/// checkpoint happens to be downloaded. One at a time; a failure is shown.
+let remoteSampling = false;
+function sampleWhenDue(step) {
+  const every = Number($('sample-every').value) || 0;
+  if (remoteSampling || !$('sample-toggle').checked || every <= 0 || step - lastRemoteSampleStep < every) return;
+  remoteSampling = true;
+  remoteSample(step)
+    .catch((error) => showError(`Sample failed: ${(error && error.message) || error}`, 'Remote'))
+    .finally(() => { remoteSampling = false; });
+}
+
 async function remoteSample(step) {
   const every = Number($('sample-every').value) || 0;
   if (!$('sample-toggle').checked || !(step > 0) || every <= 0 || step - lastRemoteSampleStep < every) return;
@@ -2928,7 +2955,8 @@ async function remoteSample(step) {
     maxTokens: s.sampleMaxTokens,
     coreLoops: s.sampling.coreLoops,
   }, 5 * 60 * 1000);
-  if (!result || result.error || typeof result.text !== 'string') return;
+  if (result && result.error) throw new Error(result.error);
+  if (!result || typeof result.text !== 'string') throw new Error('the server sent no sample text');
   const quality = await call('evaluate', { text: result.text, loss: -1 }).catch(() => null);
   if (quality && quality.words > 0) lastRemoteQuality = quality;
   await storeTrainRecord({
@@ -4348,14 +4376,8 @@ function drawLossChart() {
   ctx.clearRect(0, 0, width, height);
   ctx.font = '11px system-ui, sans-serif';
 
-  // A top band for the live numbers and the legend, so the step/loss/
-  // held-out/tokens-per-second line lives on the chart itself instead
-  // of as a separate paragraph competing for space above it.
+  // A top band for the legend.
   const topBand = 28;
-  if (chartStats) {
-    ctx.fillStyle = '#c0caf5';
-    ctx.fillText(chartStats, 4, 12);
-  }
   // Right-aligned by measured width rather than fixed offsets, so the
   // three pieces get a real gap between them instead of guessing at
   // how wide "· same windows" renders and overlapping when it's wider
