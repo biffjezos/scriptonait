@@ -93,19 +93,64 @@ impl KernelVariant {
     }
 }
 
-macro_rules! variant {
-    ($class:expr, $file:literal) => {
+/// An entry file written from its tile, so a variant is one line of the
+/// table below and not a file of its own. `tiled` or `async` names the
+/// matrix-multiply header: plain shared-memory loads, or asynchronous
+/// copies (sm_80 and newer).
+macro_rules! tile_variant {
+    ($class:expr, $bm:literal, $bn:literal, $tm:literal, $tn:literal, $bk:literal, $header:literal) => {
         KernelVariant {
             class: $class,
-            sources: KernelSources { entries: &[($class, kernel_file!($file))], headers: HEADERS },
+            sources: KernelSources {
+                entries: &[(
+                    $class,
+                    SourceFile {
+                        name: concat!("tile_", $bm, "x", $bn, "_", $tm, "x", $tn, "_bk", $bk, ".cu"),
+                        text: concat!(
+                            "#define LLM_BM ",
+                            $bm,
+                            "\n#define LLM_BN ",
+                            $bn,
+                            "\n#define LLM_BK ",
+                            $bk,
+                            "\n#define LLM_TM ",
+                            $tm,
+                            "\n#define LLM_TN ",
+                            $tn,
+                            "\n#include \"common.cuh\"\n#include \"matmul_",
+                            $header,
+                            ".cuh\"\n"
+                        ),
+                    },
+                )],
+                headers: HEADERS,
+            },
         }
     };
 }
 
+/// What each class may run besides its entry file's tile. Every one is the
+/// same kernel with a different tile, 256 threads, within 48 KB of static
+/// shared memory (a test checks it); the Benchmark tab says which is fastest
+/// on a given card.
 const ALTERNATIVES: &[KernelVariant] = &[
-    variant!(GpuClass::Pascal, "pascal_128x64.cu"),
-    variant!(GpuClass::Pascal, "pascal_128x128.cu"),
-    variant!(GpuClass::Pascal, "pascal_128x128_k16.cu"),
+    tile_variant!(GpuClass::Pascal, 128, 64, 8, 4, 8, "tiled"),
+    tile_variant!(GpuClass::Pascal, 128, 128, 8, 8, 8, "tiled"),
+    tile_variant!(GpuClass::Pascal, 128, 128, 8, 8, 16, "tiled"),
+    tile_variant!(GpuClass::Volta, 64, 64, 4, 4, 8, "tiled"),
+    tile_variant!(GpuClass::Volta, 128, 128, 8, 8, 8, "tiled"),
+    tile_variant!(GpuClass::Volta, 128, 128, 8, 8, 16, "tiled"),
+    tile_variant!(GpuClass::Turing, 128, 64, 8, 4, 8, "tiled"),
+    tile_variant!(GpuClass::Turing, 128, 128, 8, 8, 8, "tiled"),
+    tile_variant!(GpuClass::Ampere, 64, 64, 4, 4, 8, "async"),
+    tile_variant!(GpuClass::Ampere, 128, 128, 8, 8, 8, "async"),
+    tile_variant!(GpuClass::Ampere, 128, 128, 8, 8, 16, "async"),
+    tile_variant!(GpuClass::Ada, 128, 64, 8, 4, 8, "async"),
+    tile_variant!(GpuClass::Ada, 128, 128, 8, 8, 16, "async"),
+    tile_variant!(GpuClass::Hopper, 128, 64, 8, 4, 8, "async"),
+    tile_variant!(GpuClass::Hopper, 128, 128, 8, 8, 8, "async"),
+    tile_variant!(GpuClass::Blackwell, 128, 64, 8, 4, 8, "async"),
+    tile_variant!(GpuClass::Blackwell, 128, 128, 8, 8, 8, "async"),
 ];
 
 /// Everything `class` can run: its default first, then its alternatives.
@@ -1165,8 +1210,9 @@ mod tests {
             ids(GpuClass::Pascal),
             ["tile_64x64_4x4_bk8", "tile_128x64_8x4_bk8", "tile_128x128_8x8_bk8", "tile_128x128_8x8_bk16"]
         );
-        assert_eq!(ids(GpuClass::Ampere), ["tile_128x64_8x4_bk8_async"]);
-        assert_eq!(ids(GpuClass::Hopper), ["tile_128x128_8x8_bk16_async"]);
+        assert_eq!(ids(GpuClass::Ampere)[0], "tile_128x64_8x4_bk8_async");
+        assert_eq!(ids(GpuClass::Hopper)[0], "tile_128x128_8x8_bk16_async");
+        assert_eq!(ids(GpuClass::Turing), ["tile_64x64_4x4_bk8", "tile_128x64_8x4_bk8", "tile_128x128_8x8_bk8"]);
     }
 
     #[test]
