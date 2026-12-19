@@ -330,6 +330,11 @@ impl WasmLLM {
             if inner.gpu.is_none() {
                 return Err(js_err("training needs WebGPU, and this browser did not give us a device"));
             }
+            // A model loaded only to generate may be larger than this tab can
+            // train; say so before the buffers fail.
+            if inner.gpu.as_ref().is_some_and(|gpu| gpu.trainer.is_none()) {
+                inner.config.check_fits_browser().map_err(js_err)?;
+            }
             let context_len = inner.config.context_len;
             let Some(batch) = inner.corpus.sample_batch(batch_size as usize, context_len, &mut inner.rng) else {
                 return Ok(None);

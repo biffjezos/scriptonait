@@ -390,6 +390,16 @@ impl ModelConfig {
         self.check_memory(MAX_TRAINING_BYTES as u64)
     }
 
+    /// Whether the weights alone fit the browser tab's limit: what loading a
+    /// model to generate from needs. Training needs more; `check_fits_browser`.
+    pub fn check_generates_in_browser(&self) -> Result<(), ConfigError> {
+        let bytes = self.memory_bytes_wide(false);
+        if bytes > MAX_TRAINING_BYTES as u64 {
+            return Err(ConfigError::TooLarge { training_bytes: bytes, limit: MAX_TRAINING_BYTES as u64 });
+        }
+        Ok(())
+    }
+
     /// The shape's own rules and the browser tab's limit.
     pub fn validate_for_browser(&self) -> Result<(), ConfigError> {
         self.validate()?;
@@ -976,5 +986,13 @@ mod tests {
         // is exactly why the estimate counts activations at all.
         assert!(cfg.memory_bytes(true) < 48 * 1024 * 1024);
         assert!(cfg.memory_bytes(true) > cfg.memory_bytes(false) * 4);
+    }
+
+    #[test]
+    fn a_model_can_be_loaded_to_generate_that_is_too_big_to_train_in_a_tab() {
+        let cfg =
+            ModelConfig { num_layers: 24, hidden_dim: 768, num_heads: 12, num_kv_heads: 4, ..ModelConfig::default() };
+        assert!(cfg.check_fits_browser().is_err());
+        assert!(cfg.check_generates_in_browser().is_ok());
     }
 }

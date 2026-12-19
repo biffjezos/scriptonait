@@ -1174,18 +1174,23 @@ async function refreshShapeEstimate() {
   lastShapeEstimate = estimate;
   renderArchitecture();
 
-  // The browser's memory limit only binds a model built here. A server-built
-  // model is checked by the server, so the size is shown without it.
+  // The browser's memory limit only binds a model built here; a server's
+  // device is held to what it reports.
   const local = trainingBackendPref !== 'remote';
   const fitsHere = estimate.trainingBytes <= estimate.memoryLimitBytes;
+  const serverMemory = local ? null : remoteGpuMemory();
+  const tooBigForServer = serverMemory !== null && estimate.trainingBytes > serverMemory;
   const problem = !estimate.valid && (local || fitsHere) ? estimate.problem : '';
   const parts = [];
   if (problem) parts.push(`This shape will not build: ${problem}`);
+  if (tooBigForServer) {
+    parts.push(`The server's GPU holds ${formatBytes(serverMemory)}; this shape needs ${formatBytes(estimate.trainingBytes)} to train`);
+  }
   if (estimate.params > 0) {
     parts.push(
       `${formatCount(estimate.params)} parameters`,
       `${formatBytes(estimate.trainingBytes)} of GPU memory to train` +
-        (local ? ` (limit ${formatBytes(estimate.memoryLimitBytes)})` : ''),
+        (local ? ` (limit ${formatBytes(estimate.memoryLimitBytes)})` : serverMemory !== null ? ` (server GPU ${formatBytes(serverMemory)})` : ''),
       `${formatBytes(estimate.inferenceBytes)} to generate`,
       `${estimate.headDim}-wide heads`,
       `${formatCount(estimate.ffnDim)} MLP width`,
@@ -1203,7 +1208,26 @@ async function refreshShapeEstimate() {
     );
   }
   box.textContent = parts.join(' · ');
-  box.className = problem ? 'hint shape-estimate invalid' : 'hint shape-estimate';
+  box.className = problem || tooBigForServer ? 'hint shape-estimate invalid' : 'hint shape-estimate';
+}
+
+/// What the server's GPU holds, from its last machine check; null when the
+/// server cannot say or has not been checked.
+function remoteGpuMemory() {
+  const report = machineReports.remote;
+  const backend = $('training-backend').value;
+  const entry = report && report.backends.find((b) => b.backend === backend);
+  const device = entry && entry.devices[0];
+  return device && device.memoryBytes ? device.memoryBytes : null;
+}
+
+/// Why a run on the server would not fit its GPU, or '' when it would, or
+/// nothing is known.
+function remoteMemoryProblem() {
+  const memory = trainingBackendPref === 'remote' ? remoteGpuMemory() : null;
+  if (memory === null || !lastShapeEstimate || !(lastShapeEstimate.trainingBytes > memory)) return '';
+  return `The server's GPU holds ${formatBytes(memory)}; this shape needs ${formatBytes(lastShapeEstimate.trainingBytes)} to train. ` +
+    'Reduce layers, hidden size, context or attention window.';
 }
 
 /// Generate is available while nothing is generating and the chosen Inference
@@ -2933,6 +2957,8 @@ async function handleServerModelCheckpoint({ step, bytes }) {
   await autosave(step, {
     bytes, force: true, serverModel: { loadsHere: serverModelLoadedHere, tried: crashedBefore },
   });
+  // Inference is on the server: nothing here needs the model in memory.
+  if (inferenceDevicePref === 'remote') return;
   if (crashedBefore) {
     notice('The model is saved. It did not load in this browser last time, so it is not loaded again.', 'error');
     return;
@@ -4019,6 +4045,11 @@ onStream('remote-recovered', ({ settings, history }) => {
 
 $('train-btn').addEventListener('click', async () => {
   if (training) return;
+  const tooBig = remoteMemoryProblem();
+  if (tooBig) {
+    showError(tooBig, 'Remote');
+    return;
+  }
   notice('Training…', 'info');
   training = true;
   latestTrainingCheckpoint = null;

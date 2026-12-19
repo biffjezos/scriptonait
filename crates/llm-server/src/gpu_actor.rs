@@ -523,6 +523,8 @@ pub struct HealthInfo {
     pub backend: String,
     pub device_type: String,
     pub is_software: bool,
+    /// The device's memory, when it can say.
+    pub memory_bytes: Option<u64>,
 }
 
 /// One corpus source, plain enough to cross the actor channel — see the
@@ -750,6 +752,7 @@ fn health_info(ctx: &GpuBackend) -> HealthInfo {
             backend: device.backend.clone(),
             device_type: device.device_type.clone(),
             is_software: device.is_software,
+            memory_bytes: None,
         },
         GpuBackend::Cuda(device) => {
             let info = device.info();
@@ -760,6 +763,7 @@ fn health_info(ctx: &GpuBackend) -> HealthInfo {
                 backend: "CUDA".into(),
                 device_type: "DiscreteGpu".into(),
                 is_software: false,
+                memory_bytes: info.total_memory_bytes,
             }
         }
     }
@@ -1358,6 +1362,16 @@ fn handle(
     }
 }
 
+/// Refuses a shape whose training memory is past what the device holds: the
+/// alternative is an allocation failure at the first step. A device that
+/// cannot say how much it holds is not checked.
+fn check_fits(ctx: &GpuBackend, config: &ModelConfig) -> Result<(), String> {
+    match health_info(ctx).memory_bytes {
+        Some(total) => config.check_memory(total).map_err(|err| format!("{} cannot train this: {err}", ctx.label())),
+        None => Ok(()),
+    }
+}
+
 /// Runs an entire training run to completion (or until stopped),
 /// blocking this thread the whole time — which is exactly the point:
 /// nothing else touches the GPU until this returns. Commands that arrive
@@ -1387,6 +1401,10 @@ fn run_training(
         session.corpus.set_boundary_sample_rate(rate);
     }
     if session.trainer.is_none() {
+        if let Err(err) = check_fits(ctx, &session.config) {
+            let _ = reply.send(Err(err));
+            return;
+        }
         match SessionTrainer::new(ctx, &session.config, &session.weights, t_len) {
             Ok(mut trainer) => {
                 if let Some(state) = &session.cuda_optimizer_state {
