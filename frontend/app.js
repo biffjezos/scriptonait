@@ -2329,7 +2329,7 @@ onStream('train-progress', (progress) => {
       probeHistory.push({ at: progress.step, loss: progress.trainingProbe });
     }
   }
-  drawLossChart();
+  scheduleLossChart();
 });
 
 // Samples from the model as it trains. Exactly one card, rewritten in
@@ -4122,6 +4122,38 @@ $('train-stop-btn').addEventListener('click', () => {
 /// always falls; what tells you whether the model is learning the
 /// language rather than memorizing your text is the two curves drifting
 /// apart, and that is only visible if they share an axis.
+/// Smallest and largest of `values`. A loop, not `Math.min(...values)`:
+/// spreading a long run's history into arguments throws a RangeError.
+function extent(values) {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const v of values) {
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  return [lo, hi];
+}
+
+/// Every `stride`th element, always keeping the last so the curve ends
+/// at the newest point.
+function thinned(points, stride) {
+  if (stride <= 1) return points;
+  const out = points.filter((_, i) => i % stride === 0);
+  if ((points.length - 1) % stride !== 0) out.push(points[points.length - 1]);
+  return out;
+}
+
+let chartFrame = 0;
+/// Draw the loss chart at most once per animation frame, however many
+/// progress events arrived since the last one.
+function scheduleLossChart() {
+  if (chartFrame) return;
+  chartFrame = requestAnimationFrame(() => {
+    chartFrame = 0;
+    drawLossChart();
+  });
+}
+
 function drawLossChart() {
   const canvas = $('loss-chart');
   const ctx = canvas.getContext('2d');
@@ -4161,8 +4193,7 @@ function drawLossChart() {
     .map((p) => p.loss)
     .concat(validationHistory.map((p) => p.loss))
     .concat(probeHistory.map((p) => p.loss));
-  const min = Math.min(...points);
-  const max = Math.max(...points);
+  const [min, max] = extent(points);
   const span = max - min || 1;
   const plotSpan = height - plotTop - 12;
   const yFor = (loss) => height - ((loss - min) / span) * plotSpan - 6;
@@ -4173,16 +4204,15 @@ function drawLossChart() {
   // and index-based x-positions stretched whichever portion was denser
   // across most of the chart's width regardless of how many actual
   // steps it covered.
-  const steps = lossHistory.map((p) => p.step);
-  const minStep = Math.min(...steps);
-  const maxStep = Math.max(...steps);
+  const [minStep, maxStep] = extent(lossHistory.map((p) => p.step));
   const stepSpan = maxStep - minStep || 1;
   const xFor = (step) => ((step - minStep) / stepSpan) * width;
 
   ctx.strokeStyle = '#7aa2f7';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  lossHistory.forEach((point, i) => {
+  const stride = Math.max(1, Math.floor(lossHistory.length / (2 * width)));
+  thinned(lossHistory, stride).forEach((point, i) => {
     const x = xFor(point.step);
     const y = yFor(point.loss);
     if (i === 0) ctx.moveTo(x, y);
