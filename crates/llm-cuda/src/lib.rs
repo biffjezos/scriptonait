@@ -9,9 +9,7 @@
 
 use std::sync::Arc;
 
-use cudarc::{
-    driver::{CudaFunction, CudaSlice, LaunchConfig, PushKernelArg},
-};
+use cudarc::driver::{CudaFunction, CudaSlice, LaunchConfig, PushKernelArg};
 use hmmly_compute::{ComputeBackend, ComputeDevice, ComputeError, DeviceInfo};
 use hmmly_compute_cuda::{CudaRuntime, GpuClass, KernelSources, SourceFile};
 
@@ -21,8 +19,22 @@ macro_rules! kernel_file {
     };
 }
 
+const HEADERS: &[SourceFile] = &[
+    kernel_file!("common.cuh"),
+    kernel_file!("elementwise.cuh"),
+    kernel_file!("embedding.cuh"),
+    kernel_file!("rmsnorm.cuh"),
+    kernel_file!("rope.cuh"),
+    kernel_file!("attention.cuh"),
+    kernel_file!("loss.cuh"),
+    kernel_file!("matmul_common.cuh"),
+    kernel_file!("matmul_tiled.cuh"),
+    kernel_file!("matmul_async.cuh"),
+];
+
 /// One entry file per GPU class; each includes the shared headers and the
-/// matrix-multiply flavour that suits its generation.
+/// matrix-multiply flavour that suits its generation. This is what a device
+/// uses until a benchmark has chosen something else for it.
 pub const KERNEL_SOURCES: KernelSources = KernelSources {
     entries: &[
         (GpuClass::Pascal, kernel_file!("pascal.cu")),
@@ -33,19 +45,43 @@ pub const KERNEL_SOURCES: KernelSources = KernelSources {
         (GpuClass::Hopper, kernel_file!("hopper.cu")),
         (GpuClass::Blackwell, kernel_file!("blackwell.cu")),
     ],
-    headers: &[
-        kernel_file!("common.cuh"),
-        kernel_file!("elementwise.cuh"),
-        kernel_file!("embedding.cuh"),
-        kernel_file!("rmsnorm.cuh"),
-        kernel_file!("rope.cuh"),
-        kernel_file!("attention.cuh"),
-        kernel_file!("loss.cuh"),
-        kernel_file!("matmul_common.cuh"),
-        kernel_file!("matmul_tiled.cuh"),
-        kernel_file!("matmul_async.cuh"),
-    ],
+    headers: HEADERS,
 };
+
+/// The id every class's own entry file goes by.
+pub const DEFAULT_VARIANT: &str = "default";
+
+/// A kernel set a class may run instead of its default: same kernels, a
+/// different matrix-multiply tile. Which one wins on a given card is a
+/// measurement (the Benchmark tab), never a guess made here.
+#[derive(Debug, Clone, Copy)]
+pub struct KernelVariant {
+    pub id: &'static str,
+    pub class: GpuClass,
+    pub sources: KernelSources,
+}
+
+macro_rules! variant {
+    ($id:literal, $class:expr, $file:literal) => {
+        KernelVariant {
+            id: $id,
+            class: $class,
+            sources: KernelSources { entries: &[($class, kernel_file!($file))], headers: HEADERS },
+        }
+    };
+}
+
+const ALTERNATIVES: &[KernelVariant] = &[
+    variant!("128x64", GpuClass::Pascal, "pascal_128x64.cu"),
+    variant!("128x128", GpuClass::Pascal, "pascal_128x128.cu"),
+    variant!("128x128-k16", GpuClass::Pascal, "pascal_128x128_k16.cu"),
+];
+
+/// Everything `class` can run: its default first, then its alternatives.
+pub fn variants_for(class: GpuClass) -> Vec<KernelVariant> {
+    let default = KernelVariant { id: DEFAULT_VARIANT, class, sources: KERNEL_SOURCES };
+    std::iter::once(default).chain(ALTERNATIVES.iter().filter(|v| v.class == class).copied()).collect()
+}
 
 /// The matrix-multiply tile each entry file defines (`LLM_BM`, `LLM_BN`,
 /// `LLM_TM`, `LLM_TN`): what the host needs to size the launch. A test
@@ -59,13 +95,16 @@ pub struct GemmTile {
 }
 
 impl GemmTile {
-    pub fn for_class(class: GpuClass) -> Self {
-        let (bm, bn, tm, tn) = match class {
-            GpuClass::Pascal | GpuClass::Turing => (64, 64, 4, 4),
-            GpuClass::Volta | GpuClass::Ampere => (128, 64, 8, 4),
-            GpuClass::Ada | GpuClass::Hopper | GpuClass::Blackwell => (128, 128, 8, 8),
+    /// Read from the entry file the kernels are compiled from, so the
+    /// launch and the kernel cannot disagree.
+    pub fn from_entry(text: &str) -> Result<Self, ComputeError> {
+        let define = |name: &str| -> Result<u32, ComputeError> {
+            text.lines()
+                .find_map(|line| line.strip_prefix(&format!("#define {name} ")))
+                .and_then(|value| value.trim().parse().ok())
+                .ok_or_else(|| ComputeError::Compilation(format!("the entry file does not define {name}")))
         };
-        Self { bm, bn, tm, tn }
+        Ok(Self { bm: define("LLM_BM")?, bn: define("LLM_BN")?, tm: define("LLM_TM")?, tn: define("LLM_TN")? })
     }
 
     pub fn threads(self) -> u32 {
@@ -121,47 +160,75 @@ impl CudaLlmDevice {
     /// Initialize a real CUDA device and compile the LLM kernels with NVRTC.
     /// This deliberately has no CPU or wgpu fallback.
     pub fn new(ordinal: u32) -> Result<Self, ComputeError> {
+        Self::with_sources(ordinal, &KERNEL_SOURCES)
+    }
+
+    /// The device running the kernel variant `id` (see [`variants_for`]);
+    /// [`DEFAULT_VARIANT`] is what [`Self::new`] uses.
+    pub fn with_variant(ordinal: u32, id: &str) -> Result<Self, ComputeError> {
         let runtime = CudaRuntime::new(ordinal)?;
-        let compiled = runtime.compile_kernels(&KERNEL_SOURCES)?;
+        let class = runtime.class()?;
+        let variant = variants_for(class).into_iter().find(|v| v.id == id).ok_or_else(|| {
+            ComputeError::Unsupported(format!("the {} class has no kernel variant {id:?}", class.name()))
+        })?;
+        Self::from_runtime(runtime, &variant.sources)
+    }
+
+    fn with_sources(ordinal: u32, sources: &KernelSources) -> Result<Self, ComputeError> {
+        Self::from_runtime(CudaRuntime::new(ordinal)?, sources)
+    }
+
+    fn from_runtime(runtime: CudaRuntime, sources: &KernelSources) -> Result<Self, ComputeError> {
+        let ordinal = runtime.info().ordinal;
+        let compiled = runtime.compile_kernels(sources)?;
+        let gemm_tile = GemmTile::from_entry(sources.entry_for(compiled.class)?.1.text)?;
         let module = compiled.module;
 
-        let zero_kernel = module.load_function("llm_zero")
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let add_kernel = module.load_function("llm_add_inplace")
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let copy_kernel = module.load_function("llm_copy")
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let adamw_kernel = module.load_function("llm_adamw")
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let gemm_kernel = module.load_function("llm_gemm")
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let zero_kernel =
+            module.load_function("llm_zero").map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let add_kernel =
+            module.load_function("llm_add_inplace").map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let copy_kernel =
+            module.load_function("llm_copy").map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let adamw_kernel =
+            module.load_function("llm_adamw").map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let gemm_kernel =
+            module.load_function("llm_gemm").map_err(|error| ComputeError::Compilation(error.to_string()))?;
 
-        let embedding_gather_kernel = module.load_function("llm_embedding_gather")
+        let embedding_gather_kernel = module
+            .load_function("llm_embedding_gather")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let embedding_scatter_add_kernel = module.load_function("llm_embedding_scatter_add")
+        let embedding_scatter_add_kernel = module
+            .load_function("llm_embedding_scatter_add")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let rmsnorm_forward_kernel = module.load_function("llm_rmsnorm_forward")
+        let rmsnorm_forward_kernel = module
+            .load_function("llm_rmsnorm_forward")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let rmsnorm_backward_gain_kernel = module.load_function("llm_rmsnorm_backward_gain")
+        let rmsnorm_backward_gain_kernel = module
+            .load_function("llm_rmsnorm_backward_gain")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let rmsnorm_backward_input_kernel = module.load_function("llm_rmsnorm_backward_input")
+        let rmsnorm_backward_input_kernel = module
+            .load_function("llm_rmsnorm_backward_input")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let rope_kernel = module.load_function("llm_rope")
+        let rope_kernel =
+            module.load_function("llm_rope").map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let swiglu_forward_kernel =
+            module.load_function("llm_swiglu_forward").map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let swiglu_backward_kernel = module
+            .load_function("llm_swiglu_backward")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let swiglu_forward_kernel = module.load_function("llm_swiglu_forward")
+        let attention_forward_kernel = module
+            .load_function("llm_attention_forward")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let swiglu_backward_kernel = module.load_function("llm_swiglu_backward")
+        let attention_backward_kernel = module
+            .load_function("llm_attention_backward")
             .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let attention_forward_kernel = module.load_function("llm_attention_forward")
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let attention_backward_kernel = module.load_function("llm_attention_backward")
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let cross_entropy_kernel = module.load_function("llm_cross_entropy")
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let reduce_sum_kernel = module.load_function("llm_reduce_sum")
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
-        let reduce_sumsq_kernel = module.load_function("llm_reduce_sumsq")
-            .map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let cross_entropy_kernel =
+            module.load_function("llm_cross_entropy").map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let reduce_sum_kernel =
+            module.load_function("llm_reduce_sum").map_err(|error| ComputeError::Compilation(error.to_string()))?;
+        let reduce_sumsq_kernel =
+            module.load_function("llm_reduce_sumsq").map_err(|error| ComputeError::Compilation(error.to_string()))?;
 
         Ok(Self {
             runtime,
@@ -171,7 +238,7 @@ impl CudaLlmDevice {
             copy_kernel,
             adamw_kernel,
             gemm_kernel,
-            gemm_tile: GemmTile::for_class(compiled.entry_class),
+            gemm_tile,
             class: compiled.class,
             embedding_gather_kernel,
             embedding_scatter_add_kernel,
@@ -196,35 +263,37 @@ impl CudaLlmDevice {
     }
 
     pub fn allocate_f32(&self, count: usize) -> Result<CudaSlice<f32>, ComputeError> {
-        self.runtime.default_stream().alloc_zeros::<f32>(count)
+        self.runtime
+            .default_stream()
+            .alloc_zeros::<f32>(count)
             .map_err(|error| ComputeError::Allocation(error.to_string()))
     }
 
     pub fn upload_f32(&self, values: &[f32]) -> Result<CudaSlice<f32>, ComputeError> {
-        self.runtime.default_stream().clone_htod(values)
-            .map_err(|error| ComputeError::Transfer(error.to_string()))
+        self.runtime.default_stream().clone_htod(values).map_err(|error| ComputeError::Transfer(error.to_string()))
     }
 
     pub fn upload_u32(&self, values: &[u32]) -> Result<CudaSlice<u32>, ComputeError> {
-        self.runtime.default_stream().clone_htod(values)
-            .map_err(|error| ComputeError::Transfer(error.to_string()))
+        self.runtime.default_stream().clone_htod(values).map_err(|error| ComputeError::Transfer(error.to_string()))
     }
 
     pub fn download_f32(&self, values: &CudaSlice<f32>) -> Result<Vec<f32>, ComputeError> {
-        self.runtime.default_stream().clone_dtoh(values)
-            .map_err(|error| ComputeError::Transfer(error.to_string()))
+        self.runtime.default_stream().clone_dtoh(values).map_err(|error| ComputeError::Transfer(error.to_string()))
     }
 
     pub fn zero(&self, values: &mut CudaSlice<f32>, count: usize) -> Result<(), ComputeError> {
         self.check_count(count, values.len())?;
-        if count == 0 { return Ok(()); }
+        if count == 0 {
+            return Ok(());
+        }
         let count_i = count as i32;
         let stream = self.runtime.default_stream();
         let mut builder = stream.launch_builder(&self.zero_kernel);
         builder.arg(values);
         builder.arg(&count_i);
         unsafe {
-            builder.launch(LaunchConfig::for_num_elems(count as u32))
+            builder
+                .launch(LaunchConfig::for_num_elems(count as u32))
                 .map_err(|error| ComputeError::Launch(error.to_string()))?;
         }
         stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
@@ -238,7 +307,9 @@ impl CudaLlmDevice {
     ) -> Result<(), ComputeError> {
         self.check_count(count, source.len())?;
         self.check_count(count, destination.len())?;
-        if count == 0 { return Ok(()); }
+        if count == 0 {
+            return Ok(());
+        }
         let count_i = count as i32;
         let stream = self.runtime.default_stream();
         let mut builder = stream.launch_builder(&self.copy_kernel);
@@ -246,7 +317,8 @@ impl CudaLlmDevice {
         builder.arg(destination);
         builder.arg(&count_i);
         unsafe {
-            builder.launch(LaunchConfig::for_num_elems(count as u32))
+            builder
+                .launch(LaunchConfig::for_num_elems(count as u32))
                 .map_err(|error| ComputeError::Launch(error.to_string()))?;
         }
         stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
@@ -260,7 +332,9 @@ impl CudaLlmDevice {
     ) -> Result<(), ComputeError> {
         self.check_count(count, destination.len())?;
         self.check_count(count, source.len())?;
-        if count == 0 { return Ok(()); }
+        if count == 0 {
+            return Ok(());
+        }
         let count_i = count as i32;
         let stream = self.runtime.default_stream();
         let mut builder = stream.launch_builder(&self.add_kernel);
@@ -268,7 +342,8 @@ impl CudaLlmDevice {
         builder.arg(source);
         builder.arg(&count_i);
         unsafe {
-            builder.launch(LaunchConfig::for_num_elems(count as u32))
+            builder
+                .launch(LaunchConfig::for_num_elems(count as u32))
                 .map_err(|error| ComputeError::Launch(error.to_string()))?;
         }
         stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
@@ -295,12 +370,18 @@ impl CudaLlmDevice {
         self.check_count(count, gradients.len())?;
         self.check_count(count, first_moment.len())?;
         self.check_count(count, second_moment.len())?;
-        if count == 0 { return Ok(()); }
+        if count == 0 {
+            return Ok(());
+        }
         if ![gradient_scale, learning_rate, beta1, beta2, epsilon, weight_decay, bias_correction1, bias_correction2]
-            .iter().all(|value| value.is_finite())
-            || learning_rate < 0.0 || !(0.0..1.0).contains(&beta1)
-            || !(0.0..1.0).contains(&beta2) || epsilon <= 0.0
-            || bias_correction1 <= 0.0 || bias_correction2 <= 0.0
+            .iter()
+            .all(|value| value.is_finite())
+            || learning_rate < 0.0
+            || !(0.0..1.0).contains(&beta1)
+            || !(0.0..1.0).contains(&beta2)
+            || epsilon <= 0.0
+            || bias_correction1 <= 0.0
+            || bias_correction2 <= 0.0
         {
             return Err(ComputeError::Unsupported("invalid AdamW parameters".into()));
         }
@@ -321,12 +402,12 @@ impl CudaLlmDevice {
         builder.arg(&bias_correction1);
         builder.arg(&bias_correction2);
         unsafe {
-            builder.launch(LaunchConfig::for_num_elems(count as u32))
+            builder
+                .launch(LaunchConfig::for_num_elems(count as u32))
                 .map_err(|error| ComputeError::Launch(error.to_string()))?;
         }
         stream.synchronize().map_err(|error| ComputeError::Launch(error.to_string()))
     }
-
 
     /// Dense projection with the LLM row-major [out, in] weight convention.
     pub fn linear_forward(
@@ -344,9 +425,23 @@ impl CudaLlmDevice {
         self.check_count(input_count, input.len())?;
         self.check_count(weight_count, weights.len())?;
         self.check_count(output_count, output.len())?;
-        if output_count == 0 { return Ok(()); }
+        if output_count == 0 {
+            return Ok(());
+        }
         let input_i = self.dimension_i32(input_size)?;
-        self.gemm(input, weights, output, Gemm { m: rows, n: output_size, k: input_size, a_strides: (input_i, 1), b_strides: (1, input_i), accumulate: false })
+        self.gemm(
+            input,
+            weights,
+            output,
+            Gemm {
+                m: rows,
+                n: output_size,
+                k: input_size,
+                a_strides: (input_i, 1),
+                b_strides: (1, input_i),
+                accumulate: false,
+            },
+        )
     }
 
     /// Dense projection weight gradient, adding the batch sum to dW.
@@ -365,9 +460,23 @@ impl CudaLlmDevice {
         self.check_count(dy_count, grad_output.len())?;
         self.check_count(x_count, input.len())?;
         self.check_count(dw_count, grad_weights.len())?;
-        if dw_count == 0 { return Ok(()); }
+        if dw_count == 0 {
+            return Ok(());
+        }
         let (input_i, output_i) = (self.dimension_i32(input_size)?, self.dimension_i32(output_size)?);
-        self.gemm(grad_output, input, grad_weights, Gemm { m: output_size, n: input_size, k: rows, a_strides: (1, output_i), b_strides: (input_i, 1), accumulate: true })
+        self.gemm(
+            grad_output,
+            input,
+            grad_weights,
+            Gemm {
+                m: output_size,
+                n: input_size,
+                k: rows,
+                a_strides: (1, output_i),
+                b_strides: (input_i, 1),
+                accumulate: true,
+            },
+        )
     }
 
     /// Dense projection input gradient.
@@ -386,113 +495,207 @@ impl CudaLlmDevice {
         self.check_count(dy_count, grad_output.len())?;
         self.check_count(weight_count, weights.len())?;
         self.check_count(dx_count, grad_input.len())?;
-        if dx_count == 0 { return Ok(()); }
+        if dx_count == 0 {
+            return Ok(());
+        }
         let (input_i, output_i) = (self.dimension_i32(input_size)?, self.dimension_i32(output_size)?);
-        self.gemm(grad_output, weights, grad_input, Gemm { m: rows, n: input_size, k: output_size, a_strides: (output_i, 1), b_strides: (input_i, 1), accumulate: false })
+        self.gemm(
+            grad_output,
+            weights,
+            grad_input,
+            Gemm {
+                m: rows,
+                n: input_size,
+                k: output_size,
+                a_strides: (output_i, 1),
+                b_strides: (input_i, 1),
+                accumulate: false,
+            },
+        )
     }
 
-
     pub fn embedding_gather(
-        &self, table: &CudaSlice<f32>, ids: &CudaSlice<u32>, output: &mut CudaSlice<f32>,
-        rows: usize, vocab: usize, hidden: usize,
+        &self,
+        table: &CudaSlice<f32>,
+        ids: &CudaSlice<u32>,
+        output: &mut CudaSlice<f32>,
+        rows: usize,
+        vocab: usize,
+        hidden: usize,
     ) -> Result<(), ComputeError> {
         let count = self.checked_product(rows, hidden)?;
         self.check_count(count, output.len())?;
         self.check_count(rows, ids.len())?;
         self.check_count(self.checked_product(vocab, hidden)?, table.len())?;
-        if count == 0 { return Ok(()); }
+        if count == 0 {
+            return Ok(());
+        }
         let (r, v, h) = self.shape_i32(rows, vocab, hidden)?;
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.embedding_gather_kernel);
-        b.arg(table); b.arg(ids); b.arg(output); b.arg(&r); b.arg(&v); b.arg(&h);
-        unsafe { b.launch(LaunchConfig::for_num_elems(count as u32))
-            .map_err(|e| ComputeError::Launch(e.to_string()))?; }
+        b.arg(table);
+        b.arg(ids);
+        b.arg(output);
+        b.arg(&r);
+        b.arg(&v);
+        b.arg(&h);
+        unsafe {
+            b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
+        }
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
     pub fn embedding_scatter_add(
-        &self, ids: &CudaSlice<u32>, grad_rows: &CudaSlice<f32>, grad_table: &mut CudaSlice<f32>,
-        rows: usize, vocab: usize, hidden: usize,
+        &self,
+        ids: &CudaSlice<u32>,
+        grad_rows: &CudaSlice<f32>,
+        grad_table: &mut CudaSlice<f32>,
+        rows: usize,
+        vocab: usize,
+        hidden: usize,
     ) -> Result<(), ComputeError> {
         let count = self.checked_product(rows, hidden)?;
         self.check_count(count, grad_rows.len())?;
         self.check_count(rows, ids.len())?;
         self.check_count(self.checked_product(vocab, hidden)?, grad_table.len())?;
-        if count == 0 { return Ok(()); }
+        if count == 0 {
+            return Ok(());
+        }
         let (r, v, h) = self.shape_i32(rows, vocab, hidden)?;
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.embedding_scatter_add_kernel);
-        b.arg(ids); b.arg(grad_rows); b.arg(grad_table); b.arg(&r); b.arg(&v); b.arg(&h);
-        unsafe { b.launch(LaunchConfig::for_num_elems(count as u32))
-            .map_err(|e| ComputeError::Launch(e.to_string()))?; }
+        b.arg(ids);
+        b.arg(grad_rows);
+        b.arg(grad_table);
+        b.arg(&r);
+        b.arg(&v);
+        b.arg(&h);
+        unsafe {
+            b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
+        }
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn rmsnorm_forward(
-        &self, x: &CudaSlice<f32>, gain: &CudaSlice<f32>, y: &mut CudaSlice<f32>,
-        inv_rms: &mut CudaSlice<f32>, rows: usize, hidden: usize, epsilon: f32,
+        &self,
+        x: &CudaSlice<f32>,
+        gain: &CudaSlice<f32>,
+        y: &mut CudaSlice<f32>,
+        inv_rms: &mut CudaSlice<f32>,
+        rows: usize,
+        hidden: usize,
+        epsilon: f32,
     ) -> Result<(), ComputeError> {
         Self::check_dimensions(&[rows, hidden])?;
         if hidden == 0 {
             return Err(ComputeError::Unsupported("RMSNorm requires a nonzero hidden dimension".into()));
         }
         let count = self.checked_product(rows, hidden)?;
-        self.check_count(count, x.len())?; self.check_count(count, y.len())?;
-        self.check_count(hidden, gain.len())?; self.check_count(rows, inv_rms.len())?;
+        self.check_count(count, x.len())?;
+        self.check_count(count, y.len())?;
+        self.check_count(hidden, gain.len())?;
+        self.check_count(rows, inv_rms.len())?;
         if !epsilon.is_finite() || epsilon <= 0.0 {
             return Err(ComputeError::Unsupported("RMSNorm epsilon must be finite and positive".into()));
         }
-        if rows == 0 { return Ok(()); }
+        if rows == 0 {
+            return Ok(());
+        }
         let (r, h) = (rows as i32, hidden as i32);
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.rmsnorm_forward_kernel);
-        b.arg(x); b.arg(gain); b.arg(y); b.arg(inv_rms); b.arg(&r); b.arg(&h); b.arg(&epsilon);
-        unsafe { b.launch(LaunchConfig::for_num_elems(rows as u32))
-            .map_err(|e| ComputeError::Launch(e.to_string()))?; }
+        b.arg(x);
+        b.arg(gain);
+        b.arg(y);
+        b.arg(inv_rms);
+        b.arg(&r);
+        b.arg(&h);
+        b.arg(&epsilon);
+        unsafe {
+            b.launch(LaunchConfig::for_num_elems(rows as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
+        }
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
     pub fn rmsnorm_backward_gain(
-        &self, grad_y: &CudaSlice<f32>, x: &CudaSlice<f32>, inv_rms: &CudaSlice<f32>,
-        grad_gain: &mut CudaSlice<f32>, rows: usize, hidden: usize,
+        &self,
+        grad_y: &CudaSlice<f32>,
+        x: &CudaSlice<f32>,
+        inv_rms: &CudaSlice<f32>,
+        grad_gain: &mut CudaSlice<f32>,
+        rows: usize,
+        hidden: usize,
     ) -> Result<(), ComputeError> {
         let count = self.checked_product(rows, hidden)?;
-        self.check_count(count, grad_y.len())?; self.check_count(count, x.len())?;
-        self.check_count(rows, inv_rms.len())?; self.check_count(hidden, grad_gain.len())?;
-        if count == 0 { return Ok(()); }
+        self.check_count(count, grad_y.len())?;
+        self.check_count(count, x.len())?;
+        self.check_count(rows, inv_rms.len())?;
+        self.check_count(hidden, grad_gain.len())?;
+        if count == 0 {
+            return Ok(());
+        }
         let (r, h) = (rows as i32, hidden as i32);
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.rmsnorm_backward_gain_kernel);
-        b.arg(grad_y); b.arg(x); b.arg(inv_rms); b.arg(grad_gain); b.arg(&r); b.arg(&h);
-        unsafe { b.launch(LaunchConfig::for_num_elems(count as u32))
-            .map_err(|e| ComputeError::Launch(e.to_string()))?; }
+        b.arg(grad_y);
+        b.arg(x);
+        b.arg(inv_rms);
+        b.arg(grad_gain);
+        b.arg(&r);
+        b.arg(&h);
+        unsafe {
+            b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
+        }
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn rmsnorm_backward_input(
-        &self, grad_y: &CudaSlice<f32>, x: &CudaSlice<f32>, gain: &CudaSlice<f32>,
-        inv_rms: &CudaSlice<f32>, grad_x: &mut CudaSlice<f32>, rows: usize, hidden: usize,
+        &self,
+        grad_y: &CudaSlice<f32>,
+        x: &CudaSlice<f32>,
+        gain: &CudaSlice<f32>,
+        inv_rms: &CudaSlice<f32>,
+        grad_x: &mut CudaSlice<f32>,
+        rows: usize,
+        hidden: usize,
     ) -> Result<(), ComputeError> {
         let count = self.checked_product(rows, hidden)?;
-        self.check_count(count, grad_y.len())?; self.check_count(count, x.len())?;
-        self.check_count(hidden, gain.len())?; self.check_count(rows, inv_rms.len())?;
+        self.check_count(count, grad_y.len())?;
+        self.check_count(count, x.len())?;
+        self.check_count(hidden, gain.len())?;
+        self.check_count(rows, inv_rms.len())?;
         self.check_count(count, grad_x.len())?;
-        if rows == 0 { return Ok(()); }
+        if rows == 0 {
+            return Ok(());
+        }
         let (r, h) = (rows as i32, hidden as i32);
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.rmsnorm_backward_input_kernel);
-        b.arg(grad_y); b.arg(x); b.arg(gain); b.arg(inv_rms); b.arg(grad_x); b.arg(&r); b.arg(&h);
-        unsafe { b.launch(LaunchConfig::for_num_elems(rows as u32))
-            .map_err(|e| ComputeError::Launch(e.to_string()))?; }
+        b.arg(grad_y);
+        b.arg(x);
+        b.arg(gain);
+        b.arg(inv_rms);
+        b.arg(grad_x);
+        b.arg(&r);
+        b.arg(&h);
+        unsafe {
+            b.launch(LaunchConfig::for_num_elems(rows as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
+        }
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn rope(
-        &self, x: &mut CudaSlice<f32>, rows: usize, heads: usize, head_dim: usize,
-        position0: u32, theta: f32, inverse: bool,
+        &self,
+        x: &mut CudaSlice<f32>,
+        rows: usize,
+        heads: usize,
+        head_dim: usize,
+        position0: u32,
+        theta: f32,
+        inverse: bool,
     ) -> Result<(), ComputeError> {
         Self::check_dimensions(&[rows, heads, head_dim])?;
         if head_dim == 0 || !head_dim.is_multiple_of(2) || !theta.is_finite() || theta <= 0.0 {
@@ -501,173 +704,296 @@ impl CudaLlmDevice {
         let count = self.checked_product(self.checked_product(rows, heads)?, head_dim)?;
         self.check_count(count, x.len())?;
         let pairs = count / 2;
-        if pairs == 0 { return Ok(()); }
+        if pairs == 0 {
+            return Ok(());
+        }
         let (r, h, d, inv) = (rows as i32, heads as i32, head_dim as i32, i32::from(inverse));
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.rope_kernel);
-        b.arg(x); b.arg(&r); b.arg(&h); b.arg(&d); b.arg(&position0); b.arg(&theta); b.arg(&inv);
-        unsafe { b.launch(LaunchConfig::for_num_elems(pairs as u32))
-            .map_err(|e| ComputeError::Launch(e.to_string()))?; }
+        b.arg(x);
+        b.arg(&r);
+        b.arg(&h);
+        b.arg(&d);
+        b.arg(&position0);
+        b.arg(&theta);
+        b.arg(&inv);
+        unsafe {
+            b.launch(LaunchConfig::for_num_elems(pairs as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
+        }
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
     pub fn swiglu_forward(
-        &self, gate: &CudaSlice<f32>, up: &CudaSlice<f32>, output: &mut CudaSlice<f32>, count: usize,
+        &self,
+        gate: &CudaSlice<f32>,
+        up: &CudaSlice<f32>,
+        output: &mut CudaSlice<f32>,
+        count: usize,
     ) -> Result<(), ComputeError> {
-        self.check_count(count, gate.len())?; self.check_count(count, up.len())?;
+        self.check_count(count, gate.len())?;
+        self.check_count(count, up.len())?;
         self.check_count(count, output.len())?;
-        if count == 0 { return Ok(()); }
+        if count == 0 {
+            return Ok(());
+        }
         let n = count as i32;
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.swiglu_forward_kernel);
-        b.arg(gate); b.arg(up); b.arg(output); b.arg(&n);
-        unsafe { b.launch(LaunchConfig::for_num_elems(count as u32))
-            .map_err(|e| ComputeError::Launch(e.to_string()))?; }
+        b.arg(gate);
+        b.arg(up);
+        b.arg(output);
+        b.arg(&n);
+        unsafe {
+            b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
+        }
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
     pub fn swiglu_backward(
-        &self, grad_output: &CudaSlice<f32>, gate: &CudaSlice<f32>, up: &CudaSlice<f32>,
-        grad_gate: &mut CudaSlice<f32>, grad_up: &mut CudaSlice<f32>, count: usize,
+        &self,
+        grad_output: &CudaSlice<f32>,
+        gate: &CudaSlice<f32>,
+        up: &CudaSlice<f32>,
+        grad_gate: &mut CudaSlice<f32>,
+        grad_up: &mut CudaSlice<f32>,
+        count: usize,
     ) -> Result<(), ComputeError> {
         for len in [grad_output.len(), gate.len(), up.len(), grad_gate.len(), grad_up.len()] {
             self.check_count(count, len)?;
         }
-        if count == 0 { return Ok(()); }
+        if count == 0 {
+            return Ok(());
+        }
         let n = count as i32;
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.swiglu_backward_kernel);
-        b.arg(grad_output); b.arg(gate); b.arg(up); b.arg(grad_gate); b.arg(grad_up); b.arg(&n);
-        unsafe { b.launch(LaunchConfig::for_num_elems(count as u32))
-            .map_err(|e| ComputeError::Launch(e.to_string()))?; }
+        b.arg(grad_output);
+        b.arg(gate);
+        b.arg(up);
+        b.arg(grad_gate);
+        b.arg(grad_up);
+        b.arg(&n);
+        unsafe {
+            b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
+        }
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn attention_forward(
-        &self, q: &CudaSlice<f32>, k: &CudaSlice<f32>, v: &CudaSlice<f32>,
-        output: &mut CudaSlice<f32>, probs: &mut CudaSlice<f32>,
-        rows: usize, heads: usize, kv_heads: usize, head_dim: usize, band: usize,
+        &self,
+        q: &CudaSlice<f32>,
+        k: &CudaSlice<f32>,
+        v: &CudaSlice<f32>,
+        output: &mut CudaSlice<f32>,
+        probs: &mut CudaSlice<f32>,
+        rows: usize,
+        heads: usize,
+        kv_heads: usize,
+        head_dim: usize,
+        band: usize,
     ) -> Result<(), ComputeError> {
         Self::check_dimensions(&[rows, heads, kv_heads, head_dim, band])?;
         let qn = self.checked_product(self.checked_product(rows, heads)?, head_dim)?;
         let kn = self.checked_product(self.checked_product(rows, kv_heads)?, head_dim)?;
         let pn = self.checked_product(self.checked_product(heads, rows)?, band)?;
-        self.check_count(qn, q.len())?; self.check_count(kn, k.len())?; self.check_count(kn, v.len())?;
-        self.check_count(qn, output.len())?; self.check_count(pn, probs.len())?;
+        self.check_count(qn, q.len())?;
+        self.check_count(kn, k.len())?;
+        self.check_count(kn, v.len())?;
+        self.check_count(qn, output.len())?;
+        self.check_count(pn, probs.len())?;
         if heads == 0 || kv_heads == 0 || head_dim == 0 || !heads.is_multiple_of(kv_heads) || band == 0 {
             return Err(ComputeError::Unsupported("invalid grouped-query attention dimensions".into()));
         }
         let tasks = self.checked_product(rows, heads)?;
-        if tasks == 0 { return Ok(()); }
-        let (r,h,kh,d,bw) = (rows as i32, heads as i32, kv_heads as i32, head_dim as i32, band as i32);
+        if tasks == 0 {
+            return Ok(());
+        }
+        let (r, h, kh, d, bw) = (rows as i32, heads as i32, kv_heads as i32, head_dim as i32, band as i32);
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.attention_forward_kernel);
-        b.arg(q); b.arg(k); b.arg(v); b.arg(output); b.arg(probs);
-        b.arg(&r); b.arg(&h); b.arg(&kh); b.arg(&d); b.arg(&bw);
-        unsafe { b.launch(LaunchConfig::for_num_elems(tasks as u32))
-            .map_err(|e| ComputeError::Launch(e.to_string()))?; }
+        b.arg(q);
+        b.arg(k);
+        b.arg(v);
+        b.arg(output);
+        b.arg(probs);
+        b.arg(&r);
+        b.arg(&h);
+        b.arg(&kh);
+        b.arg(&d);
+        b.arg(&bw);
+        unsafe {
+            b.launch(LaunchConfig::for_num_elems(tasks as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
+        }
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn attention_backward(
-        &self, grad_out: &CudaSlice<f32>, q: &CudaSlice<f32>, k: &CudaSlice<f32>, v: &CudaSlice<f32>,
-        probs: &CudaSlice<f32>, grad_q: &mut CudaSlice<f32>, grad_k: &mut CudaSlice<f32>,
-        grad_v: &mut CudaSlice<f32>, rows: usize, heads: usize, kv_heads: usize,
-        head_dim: usize, band: usize,
+        &self,
+        grad_out: &CudaSlice<f32>,
+        q: &CudaSlice<f32>,
+        k: &CudaSlice<f32>,
+        v: &CudaSlice<f32>,
+        probs: &CudaSlice<f32>,
+        grad_q: &mut CudaSlice<f32>,
+        grad_k: &mut CudaSlice<f32>,
+        grad_v: &mut CudaSlice<f32>,
+        rows: usize,
+        heads: usize,
+        kv_heads: usize,
+        head_dim: usize,
+        band: usize,
     ) -> Result<(), ComputeError> {
         let qn = self.checked_product(self.checked_product(rows, heads)?, head_dim)?;
         let kn = self.checked_product(self.checked_product(rows, kv_heads)?, head_dim)?;
         let pn = self.checked_product(self.checked_product(heads, rows)?, band)?;
-        for (need, have) in [(qn,grad_out.len()),(qn,q.len()),(kn,k.len()),(kn,v.len()),
-            (pn,probs.len()),(qn,grad_q.len()),(kn,grad_k.len()),(kn,grad_v.len())] {
-            self.check_count(need,have)?;
+        for (need, have) in [
+            (qn, grad_out.len()),
+            (qn, q.len()),
+            (kn, k.len()),
+            (kn, v.len()),
+            (pn, probs.len()),
+            (qn, grad_q.len()),
+            (kn, grad_k.len()),
+            (kn, grad_v.len()),
+        ] {
+            self.check_count(need, have)?;
         }
         if heads == 0 || kv_heads == 0 || !heads.is_multiple_of(kv_heads) || band == 0 {
             return Err(ComputeError::Unsupported("invalid grouped-query attention dimensions".into()));
         }
         let tasks = self.checked_product(rows, heads)?;
-        if tasks == 0 { return Ok(()); }
-        let (r,h,kh,d,bw) = (rows as i32, heads as i32, kv_heads as i32, head_dim as i32, band as i32);
+        if tasks == 0 {
+            return Ok(());
+        }
+        let (r, h, kh, d, bw) = (rows as i32, heads as i32, kv_heads as i32, head_dim as i32, band as i32);
         // dK/dV are accumulated atomically across query rows. Clear them
         // here so callers cannot accidentally accumulate a previous step.
         self.zero(grad_k, kn)?;
         self.zero(grad_v, kn)?;
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.attention_backward_kernel);
-        b.arg(grad_out); b.arg(q); b.arg(k); b.arg(v); b.arg(probs);
-        b.arg(grad_q); b.arg(grad_k); b.arg(grad_v);
-        b.arg(&r); b.arg(&h); b.arg(&kh); b.arg(&d); b.arg(&bw);
-        unsafe { b.launch(LaunchConfig::for_num_elems(tasks as u32))
-            .map_err(|e| ComputeError::Launch(e.to_string()))?; }
+        b.arg(grad_out);
+        b.arg(q);
+        b.arg(k);
+        b.arg(v);
+        b.arg(probs);
+        b.arg(grad_q);
+        b.arg(grad_k);
+        b.arg(grad_v);
+        b.arg(&r);
+        b.arg(&h);
+        b.arg(&kh);
+        b.arg(&d);
+        b.arg(&bw);
+        unsafe {
+            b.launch(LaunchConfig::for_num_elems(tasks as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
+        }
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
     pub fn cross_entropy(
-        &self, logits: &CudaSlice<f32>, targets: &CudaSlice<u32>,
-        grad_logits: &mut CudaSlice<f32>, loss_rows: &mut CudaSlice<f32>,
-        rows: usize, vocab: usize,
+        &self,
+        logits: &CudaSlice<f32>,
+        targets: &CudaSlice<u32>,
+        grad_logits: &mut CudaSlice<f32>,
+        loss_rows: &mut CudaSlice<f32>,
+        rows: usize,
+        vocab: usize,
     ) -> Result<(), ComputeError> {
         let count = self.checked_product(rows, vocab)?;
-        self.check_count(count, logits.len())?; self.check_count(count, grad_logits.len())?;
-        self.check_count(rows, targets.len())?; self.check_count(rows, loss_rows.len())?;
-        if rows == 0 || vocab == 0 { return Err(ComputeError::Unsupported("cross entropy requires nonempty rows and vocabulary".into())); }
+        self.check_count(count, logits.len())?;
+        self.check_count(count, grad_logits.len())?;
+        self.check_count(rows, targets.len())?;
+        self.check_count(rows, loss_rows.len())?;
+        if rows == 0 || vocab == 0 {
+            return Err(ComputeError::Unsupported("cross entropy requires nonempty rows and vocabulary".into()));
+        }
         Self::check_dimensions(&[rows, vocab])?;
-        let host_targets = self.runtime.default_stream().clone_dtoh(targets)
+        let host_targets = self
+            .runtime
+            .default_stream()
+            .clone_dtoh(targets)
             .map_err(|error| ComputeError::Transfer(error.to_string()))?;
         if let Some((row, target)) = host_targets.iter().enumerate().find(|(_, target)| **target as usize >= vocab) {
             return Err(ComputeError::Unsupported(format!(
                 "cross entropy target {target} at row {row} is outside vocabulary size {vocab}"
             )));
         }
-        let (r,v) = (rows as i32, vocab as i32);
+        let (r, v) = (rows as i32, vocab as i32);
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.cross_entropy_kernel);
-        b.arg(logits); b.arg(targets); b.arg(grad_logits); b.arg(loss_rows); b.arg(&r); b.arg(&v);
-        unsafe { b.launch(LaunchConfig::for_num_elems(rows as u32))
-            .map_err(|e| ComputeError::Launch(e.to_string()))?; }
+        b.arg(logits);
+        b.arg(targets);
+        b.arg(grad_logits);
+        b.arg(loss_rows);
+        b.arg(&r);
+        b.arg(&v);
+        unsafe {
+            b.launch(LaunchConfig::for_num_elems(rows as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
+        }
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
-    pub fn reduce_sum(&self, input: &CudaSlice<f32>, output: &mut CudaSlice<f32>, count: usize) -> Result<(), ComputeError> {
-        self.check_count(count, input.len())?; self.check_count(1, output.len())?;
-        if count == 0 { return Ok(()); }
+    pub fn reduce_sum(
+        &self,
+        input: &CudaSlice<f32>,
+        output: &mut CudaSlice<f32>,
+        count: usize,
+    ) -> Result<(), ComputeError> {
+        self.check_count(count, input.len())?;
+        self.check_count(1, output.len())?;
+        if count == 0 {
+            return Ok(());
+        }
         self.zero(output, 1)?;
         let n = count as i32;
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.reduce_sum_kernel);
-        b.arg(input); b.arg(output); b.arg(&n);
-        unsafe { b.launch(LaunchConfig::for_num_elems(count as u32))
-            .map_err(|e| ComputeError::Launch(e.to_string()))?; }
+        b.arg(input);
+        b.arg(output);
+        b.arg(&n);
+        unsafe {
+            b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
+        }
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
-    pub fn reduce_sumsq(&self, input: &CudaSlice<f32>, output: &mut CudaSlice<f32>, count: usize) -> Result<(), ComputeError> {
-        self.check_count(count, input.len())?; self.check_count(1, output.len())?;
-        if count == 0 { return Ok(()); }
+    pub fn reduce_sumsq(
+        &self,
+        input: &CudaSlice<f32>,
+        output: &mut CudaSlice<f32>,
+        count: usize,
+    ) -> Result<(), ComputeError> {
+        self.check_count(count, input.len())?;
+        self.check_count(1, output.len())?;
+        if count == 0 {
+            return Ok(());
+        }
         self.zero(output, 1)?;
         let n = count as i32;
         let stream = self.runtime.default_stream();
         let mut b = stream.launch_builder(&self.reduce_sumsq_kernel);
-        b.arg(input); b.arg(output); b.arg(&n);
-        unsafe { b.launch(LaunchConfig::for_num_elems(count as u32))
-            .map_err(|e| ComputeError::Launch(e.to_string()))?; }
+        b.arg(input);
+        b.arg(output);
+        b.arg(&n);
+        unsafe {
+            b.launch(LaunchConfig::for_num_elems(count as u32)).map_err(|e| ComputeError::Launch(e.to_string()))?;
+        }
         stream.synchronize().map_err(|e| ComputeError::Launch(e.to_string()))
     }
 
     fn check_dimensions(dimensions: &[usize]) -> Result<(), ComputeError> {
         if dimensions.iter().any(|&dimension| dimension > i32::MAX as usize) {
-            return Err(ComputeError::Unsupported(
-                "tensor dimension exceeds CUDA int32 indexing".into(),
-            ));
+            return Err(ComputeError::Unsupported("tensor dimension exceeds CUDA int32 indexing".into()));
         }
         Ok(())
     }
 
     fn checked_product(&self, a: usize, b: usize) -> Result<usize, ComputeError> {
-        let product = a.checked_mul(b)
-            .ok_or_else(|| ComputeError::Unsupported("tensor dimensions overflow usize".into()))?;
+        let product =
+            a.checked_mul(b).ok_or_else(|| ComputeError::Unsupported("tensor dimensions overflow usize".into()))?;
         if product > i32::MAX as usize {
             return Err(ComputeError::Unsupported("tensor dimensions exceed CUDA int32 indexing".into()));
         }
@@ -681,7 +1007,13 @@ impl CudaLlmDevice {
 
     /// Launches the tiled product. Every operand count has been checked by
     /// the caller.
-    fn gemm(&self, a: &CudaSlice<f32>, b: &CudaSlice<f32>, c: &mut CudaSlice<f32>, g: Gemm) -> Result<(), ComputeError> {
+    fn gemm(
+        &self,
+        a: &CudaSlice<f32>,
+        b: &CudaSlice<f32>,
+        c: &mut CudaSlice<f32>,
+        g: Gemm,
+    ) -> Result<(), ComputeError> {
         let (m, n, k) = (self.dimension_i32(g.m)?, self.dimension_i32(g.n)?, self.dimension_i32(g.k)?);
         let accumulate = i32::from(g.accumulate);
         let stream = self.runtime.default_stream();
@@ -722,7 +1054,9 @@ impl CudaLlmDevice {
 }
 
 impl ComputeDevice for CudaLlmDevice {
-    fn info(&self) -> &DeviceInfo { &self.info }
+    fn info(&self) -> &DeviceInfo {
+        &self.info
+    }
 }
 
 #[cfg(test)]
@@ -738,27 +1072,35 @@ mod tests {
             .unwrap()
     }
 
-    /// The host sizes each launch from `GemmTile`; the kernels from the entry
-    /// file's defines. They must agree for every class.
+    /// Every variant of every class is a launchable tile: a whole number of
+    /// per-thread patches, at most 1024 threads, within static shared memory.
     #[test]
-    fn launch_tiles_match_the_entry_files() {
+    fn every_variant_is_a_launchable_tile() {
         for class in GpuClass::ALL {
-            let (entry_class, entry) = KERNEL_SOURCES.entry_for(class).unwrap();
-            assert_eq!(entry_class, class, "every class has its own entry file");
-            let tile = GemmTile::for_class(class);
-            let file = GemmTile {
-                bm: defined(entry.text, "LLM_BM"),
-                bn: defined(entry.text, "LLM_BN"),
-                tm: defined(entry.text, "LLM_TM"),
-                tn: defined(entry.text, "LLM_TN"),
-            };
-            assert_eq!(tile, file, "{}", entry.name);
-            assert!(tile.threads() <= 1024 && tile.bm.is_multiple_of(tile.tm) && tile.bn.is_multiple_of(tile.tn), "{}", entry.name);
-            let bk = defined(entry.text, "LLM_BK");
-            let async_stages = if entry.text.contains("matmul_async") { 2 } else { 1 };
-            let shared_bytes = async_stages * bk * (tile.bm + tile.bn) * 4;
-            assert!(shared_bytes <= 48 * 1024, "{} needs {shared_bytes} bytes of static shared memory", entry.name);
+            let variants = variants_for(class);
+            assert_eq!(variants[0].id, DEFAULT_VARIANT);
+            let ids: Vec<_> = variants.iter().map(|v| v.id).collect();
+            assert_eq!(ids.len(), ids.iter().collect::<std::collections::HashSet<_>>().len(), "{ids:?}");
+            for variant in variants {
+                let (entry_class, entry) = variant.sources.entry_for(class).unwrap();
+                assert_eq!(entry_class, class, "{} has its own entry file", variant.id);
+                let tile = GemmTile::from_entry(entry.text).unwrap();
+                let label = format!("{} {}", class.name(), variant.id);
+                assert!(
+                    tile.threads() <= 1024 && tile.bm.is_multiple_of(tile.tm) && tile.bn.is_multiple_of(tile.tn),
+                    "{label}"
+                );
+                let bk = defined(entry.text, "LLM_BK");
+                let stages = if entry.text.contains("matmul_async") { 2 } else { 1 };
+                let shared_bytes = stages * bk * (tile.bm + tile.bn) * 4;
+                assert!(shared_bytes <= 48 * 1024, "{label} needs {shared_bytes} bytes of static shared memory");
+            }
         }
+    }
+
+    #[test]
+    fn a_missing_tile_define_is_an_error_not_a_zero() {
+        assert!(GemmTile::from_entry("#define LLM_BM 64\n").is_err());
     }
 
     /// Every class's kernels resolve into one translation unit holding each
@@ -766,16 +1108,37 @@ mod tests {
     #[test]
     fn every_class_resolves_to_the_full_kernel_set() {
         let kernels = [
-            "llm_zero", "llm_add_inplace", "llm_copy", "llm_adamw", "llm_gemm", "llm_embedding_gather",
-            "llm_embedding_scatter_add", "llm_rmsnorm_forward", "llm_rmsnorm_backward_gain",
-            "llm_rmsnorm_backward_input", "llm_rope", "llm_swiglu_forward", "llm_swiglu_backward",
-            "llm_attention_forward", "llm_attention_backward", "llm_cross_entropy", "llm_reduce_sum",
+            "llm_zero",
+            "llm_add_inplace",
+            "llm_copy",
+            "llm_adamw",
+            "llm_gemm",
+            "llm_embedding_gather",
+            "llm_embedding_scatter_add",
+            "llm_rmsnorm_forward",
+            "llm_rmsnorm_backward_gain",
+            "llm_rmsnorm_backward_input",
+            "llm_rope",
+            "llm_swiglu_forward",
+            "llm_swiglu_backward",
+            "llm_attention_forward",
+            "llm_attention_backward",
+            "llm_cross_entropy",
+            "llm_reduce_sum",
             "llm_reduce_sumsq",
         ];
         for class in GpuClass::ALL {
-            let text = KERNEL_SOURCES.resolve(class).unwrap();
-            for kernel in kernels {
-                assert_eq!(text.matches(&format!(" {kernel}(")).count(), 1, "{kernel} for {}", class.name());
+            for variant in variants_for(class) {
+                let text = variant.sources.resolve(class).unwrap();
+                for kernel in kernels {
+                    assert_eq!(
+                        text.matches(&format!(" {kernel}(")).count(),
+                        1,
+                        "{kernel} for {} {}",
+                        class.name(),
+                        variant.id
+                    );
+                }
             }
         }
     }
@@ -793,16 +1156,19 @@ mod tests {
         let exact = [(GpuClass::Pascal, (6, 1)), (GpuClass::Ampere, (8, 6)), (GpuClass::Blackwell, (12, 0))];
         let targets = GpuClass::ALL.map(|class| (class, class.base_capability()));
         for (class, capability) in targets.into_iter().chain(exact) {
+            for variant in variants_for(class) {
+                let (ptx, _) = hmmly_compute_cuda::compile_ptx_for(&variant.sources, class, capability)
+                    .unwrap_or_else(|error| panic!("{} {} at {capability:?}: {error}", class.name(), variant.id));
+                assert!(ptx.to_src().contains(".entry llm_gemm"), "{} {}", class.name(), variant.id);
+            }
             let (ptx, _) = hmmly_compute_cuda::compile_ptx_for(&KERNEL_SOURCES, class, capability)
                 .unwrap_or_else(|error| panic!("{} at {capability:?}: {error}", class.name()));
             let text = ptx.to_src();
-            assert!(text.contains(".entry llm_gemm"), "{}", class.name());
             if class >= GpuClass::Ampere {
                 assert!(text.contains("cp.async"), "{} uses asynchronous copies", class.name());
             }
         }
     }
-
 
     #[test]
     fn cuda_dimensions_must_fit_kernel_int32_arguments() {
@@ -821,17 +1187,16 @@ mod tests {
             assert_eq!(actual.len(), expected.len(), "{label} length");
             for (i, (a, e)) in actual.iter().zip(expected).enumerate() {
                 let scale = a.abs().max(e.abs()).max(1.0);
-                assert!((a - e).abs() <= tolerance * scale,
-                    "{label}[{i}]: CUDA={a}, llm-core={e}, diff={}", (a-e).abs());
+                assert!(
+                    (a - e).abs() <= tolerance * scale,
+                    "{label}[{i}]: CUDA={a}, llm-core={e}, diff={}",
+                    (a - e).abs()
+                );
             }
         }
 
         let device = CudaLlmDevice::new(0).expect("CUDA/NVRTC initialization");
-        let table_data = vec![
-            0.1, 0.2, 0.3, 0.4,
-            0.5, 0.6, 0.7, 0.8,
-            0.9, 1.0, 1.1, 1.2,
-        ];
+        let table_data = vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2];
         let ids_data = vec![2u32, 0];
         let table = device.upload_f32(&table_data).unwrap();
         let ids = device.runtime.default_stream().clone_htod(&ids_data).unwrap();
@@ -851,18 +1216,13 @@ mod tests {
         close(&device.download_f32(&inv).unwrap(), &cpu_inv, 2e-5, "RMSNorm inv");
 
         let upstream_norm_data = vec![0.4, -0.2, 0.1, 0.7, -0.3, 0.8, 0.2, -0.5];
-        let (cpu_dnorm, cpu_dgain) = llm_core::ops::rmsnorm_bwd(
-            &upstream_norm_data, &x_data, &gain_data, &cpu_inv, 2, 4,
-        );
+        let (cpu_dnorm, cpu_dgain) =
+            llm_core::ops::rmsnorm_bwd(&upstream_norm_data, &x_data, &gain_data, &cpu_inv, 2, 4);
         let upstream_norm = device.upload_f32(&upstream_norm_data).unwrap();
         let mut dnorm = device.allocate_f32(8).unwrap();
         let mut dgain = device.allocate_f32(4).unwrap();
-        device.rmsnorm_backward_input(
-            &upstream_norm, &x, &gain, &inv, &mut dnorm, 2, 4,
-        ).unwrap();
-        device.rmsnorm_backward_gain(
-            &upstream_norm, &x, &inv, &mut dgain, 2, 4,
-        ).unwrap();
+        device.rmsnorm_backward_input(&upstream_norm, &x, &gain, &inv, &mut dnorm, 2, 4).unwrap();
+        device.rmsnorm_backward_gain(&upstream_norm, &x, &inv, &mut dgain, 2, 4).unwrap();
         close(&device.download_f32(&dnorm).unwrap(), &cpu_dnorm, 3e-5, "RMSNorm backward input");
         close(&device.download_f32(&dgain).unwrap(), &cpu_dgain, 3e-5, "RMSNorm backward gain");
 
@@ -883,15 +1243,11 @@ mod tests {
         close(&device.download_f32(&swiglu).unwrap(), &cpu_swiglu, 2e-5, "SwiGLU");
 
         let upstream_swiglu_data = vec![0.3, -0.6, 0.2, 0.9];
-        let (cpu_dgate, cpu_dup) = llm_core::ops::swiglu_bwd(
-            &upstream_swiglu_data, &gate_data, &up_data,
-        );
+        let (cpu_dgate, cpu_dup) = llm_core::ops::swiglu_bwd(&upstream_swiglu_data, &gate_data, &up_data);
         let upstream_swiglu = device.upload_f32(&upstream_swiglu_data).unwrap();
         let mut dgate = device.allocate_f32(4).unwrap();
         let mut dup = device.allocate_f32(4).unwrap();
-        device.swiglu_backward(
-            &upstream_swiglu, &gate, &up, &mut dgate, &mut dup, 4,
-        ).unwrap();
+        device.swiglu_backward(&upstream_swiglu, &gate, &up, &mut dgate, &mut dup, 4).unwrap();
         close(&device.download_f32(&dgate).unwrap(), &cpu_dgate, 3e-5, "SwiGLU backward gate");
         close(&device.download_f32(&dup).unwrap(), &cpu_dup, 3e-5, "SwiGLU backward up");
 
@@ -899,9 +1255,8 @@ mod tests {
         let q_data = vec![0.2, 0.4, -0.1, 0.3, 0.6, -0.2, 0.5, 0.7, -0.4, 0.8, 0.9, -0.3];
         let k_data = vec![0.1, -0.2, 0.5, 0.3, -0.7, 0.4];
         let v_data = vec![0.8, 0.2, -0.1, 0.6, 0.3, -0.5];
-        let (cpu_attn, cpu_probs) = llm_core::ops::attention_fwd(
-            &q_data, &k_data, &v_data, rows, heads, kv_heads, head_dim, band,
-        );
+        let (cpu_attn, cpu_probs) =
+            llm_core::ops::attention_fwd(&q_data, &k_data, &v_data, rows, heads, kv_heads, head_dim, band);
         let q = device.upload_f32(&q_data).unwrap();
         let k = device.upload_f32(&k_data).unwrap();
         let v = device.upload_f32(&v_data).unwrap();
@@ -911,21 +1266,40 @@ mod tests {
         close(&device.download_f32(&attn).unwrap(), &cpu_attn, 5e-5, "attention output");
         close(&device.download_f32(&probs).unwrap(), &cpu_probs, 5e-5, "attention probabilities");
 
-        let upstream_attn_data = vec![
-            0.2, -0.1, 0.3, 0.4, -0.5, 0.6, 0.7, -0.2, 0.1, 0.8, -0.4, 0.5,
-        ];
+        let upstream_attn_data = vec![0.2, -0.1, 0.3, 0.4, -0.5, 0.6, 0.7, -0.2, 0.1, 0.8, -0.4, 0.5];
         let (cpu_dq, cpu_dk, cpu_dv) = llm_core::ops::attention_bwd(
-            &upstream_attn_data, &q_data, &k_data, &v_data, &cpu_probs,
-            rows, heads, kv_heads, head_dim, band,
+            &upstream_attn_data,
+            &q_data,
+            &k_data,
+            &v_data,
+            &cpu_probs,
+            rows,
+            heads,
+            kv_heads,
+            head_dim,
+            band,
         );
         let upstream_attn = device.upload_f32(&upstream_attn_data).unwrap();
         let mut dq = device.allocate_f32(q_data.len()).unwrap();
         let mut dk = device.allocate_f32(k_data.len()).unwrap();
         let mut dv = device.allocate_f32(v_data.len()).unwrap();
-        device.attention_backward(
-            &upstream_attn, &q, &k, &v, &probs, &mut dq, &mut dk, &mut dv,
-            rows, heads, kv_heads, head_dim, band,
-        ).unwrap();
+        device
+            .attention_backward(
+                &upstream_attn,
+                &q,
+                &k,
+                &v,
+                &probs,
+                &mut dq,
+                &mut dk,
+                &mut dv,
+                rows,
+                heads,
+                kv_heads,
+                head_dim,
+                band,
+            )
+            .unwrap();
         close(&device.download_f32(&dq).unwrap(), &cpu_dq, 8e-5, "attention backward q");
         close(&device.download_f32(&dk).unwrap(), &cpu_dk, 8e-5, "attention backward k");
         close(&device.download_f32(&dv).unwrap(), &cpu_dv, 8e-5, "attention backward v");
@@ -949,20 +1323,24 @@ mod tests {
         let linear_w_data = vec![0.4, -0.2, 0.3, -0.1, 0.6, 0.2];
         let linear_dy_data = vec![0.3, -0.5, 0.8, 0.2];
         let (cpu_dx, cpu_dw) = llm_core::ops::linear_bwd(
-            &linear_dy_data, &linear_x_data, &linear_w_data,
-            linear_rows, linear_in, linear_out,
+            &linear_dy_data,
+            &linear_x_data,
+            &linear_w_data,
+            linear_rows,
+            linear_in,
+            linear_out,
         );
         let linear_x = device.upload_f32(&linear_x_data).unwrap();
         let linear_w = device.upload_f32(&linear_w_data).unwrap();
         let linear_dy = device.upload_f32(&linear_dy_data).unwrap();
         let mut linear_dx = device.allocate_f32(linear_rows * linear_in).unwrap();
         let mut linear_dw = device.allocate_f32(linear_out * linear_in).unwrap();
-        device.linear_backward_input(
-            &linear_dy, &linear_w, &mut linear_dx, linear_rows, linear_in, linear_out,
-        ).unwrap();
-        device.linear_backward_weights(
-            &linear_dy, &linear_x, &mut linear_dw, linear_rows, linear_in, linear_out,
-        ).unwrap();
+        device
+            .linear_backward_input(&linear_dy, &linear_w, &mut linear_dx, linear_rows, linear_in, linear_out)
+            .unwrap();
+        device
+            .linear_backward_weights(&linear_dy, &linear_x, &mut linear_dw, linear_rows, linear_in, linear_out)
+            .unwrap();
         close(&device.download_f32(&linear_dx).unwrap(), &cpu_dx, 3e-5, "linear backward input");
         close(&device.download_f32(&linear_dw).unwrap(), &cpu_dw, 3e-5, "linear backward weights");
 
@@ -984,12 +1362,26 @@ mod tests {
                 expected_v[i] = beta2 * expected_v[i] + (1.0 - beta2) * gradients[i] * gradients[i];
                 let m_hat = expected_m[i] / bias1;
                 let v_hat = expected_v[i] / bias2;
-                expected_weights[i] -= learning_rate * (m_hat / (v_hat.sqrt() + epsilon) + weight_decay * expected_weights[i]);
+                expected_weights[i] -=
+                    learning_rate * (m_hat / (v_hat.sqrt() + epsilon) + weight_decay * expected_weights[i]);
             }
-            device.adamw(
-                &mut adam_weights, &adam_gradients, &mut first_moment, &mut second_moment,
-                3, 1.0, learning_rate, beta1, beta2, epsilon, weight_decay, bias1, bias2,
-            ).unwrap();
+            device
+                .adamw(
+                    &mut adam_weights,
+                    &adam_gradients,
+                    &mut first_moment,
+                    &mut second_moment,
+                    3,
+                    1.0,
+                    learning_rate,
+                    beta1,
+                    beta2,
+                    epsilon,
+                    weight_decay,
+                    bias1,
+                    bias2,
+                )
+                .unwrap();
             close(&device.download_f32(&adam_weights).unwrap(), &expected_weights, 3e-5, "AdamW weights");
             close(&device.download_f32(&first_moment).unwrap(), &expected_m, 3e-5, "AdamW first moment");
             close(&device.download_f32(&second_moment).unwrap(), &expected_v, 3e-5, "AdamW second moment");
