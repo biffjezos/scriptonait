@@ -55,6 +55,10 @@ function vocabularyPhaseText({ phase, done, total, elapsed_seconds: elapsed }) {
   const what = phase === 'counting' ? 'Counting words: document' : 'Learning the vocabulary: token';
   return `${what} ${done.toLocaleString()} of ${total.toLocaleString()} · ${time}`;
 }
+/// The loss curve's smoothing, the one definition: each point keeps 90% of the
+/// curve so far.
+const smoothLoss = (previous, loss) => (previous === null ? loss : previous * 0.9 + loss * 0.1);
+
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
 
@@ -271,6 +275,7 @@ export class RemoteBackend extends Backend {
     if (payload.instructionShareEnd !== undefined) patch.instruction_share_end = payload.instructionShareEnd;
     if (payload.sourceBalance) patch.source_balance = payload.sourceBalance;
     if (payload.boundarySampleRate !== undefined) patch.boundary_sample_rate = payload.boundarySampleRate;
+    if (payload.metricsEvery !== undefined) patch.metrics_every = Math.max(0, Math.floor(Number(payload.metricsEvery) || 0));
     if (!Object.keys(patch).length) return {};
     const applied = await this.postJson(sessionPath(this.sessionId, '/train/settings'), patch);
     return { peakLr: applied.peak_learning_rate };
@@ -473,9 +478,9 @@ export class RemoteBackend extends Backend {
     }
   }
 
-  async learnVocabulary(vocabSize) {
+  async learnVocabulary(vocabSize, tokenizer) {
     this.emit('remote-phase', { text: 'Learning the vocabulary on the server…' });
-    return this.runJob('vocabulary', { vocab_size: vocabSize }, (status) =>
+    return this.runJob('vocabulary', { vocab_size: vocabSize, tokenizer }, (status) =>
       this.emit('remote-phase', { text: vocabularyPhaseText(status) }));
   }
 
@@ -617,7 +622,7 @@ export class RemoteBackend extends Backend {
     const {
       checkpointBase64, config = null, remoteOnly = false, resumeRemoteOnly = false,
       sources = [], batchSize, peakLearningRate, maxSteps, autosaveFrequencySteps,
-      learnVocabulary = false, vocabSize = 0, idleTimeoutSeconds = 0, reuseFrom = null,
+      learnVocabulary = false, vocabSize = 0, tokenizer, metricsEvery = 0, idleTimeoutSeconds = 0, reuseFrom = null,
       instructionShareStart = 0, instructionShareEnd = 0, sourceBalance = 'even', boundarySampleRate = null,
       stageStartStep = 0,
     } = payload;
@@ -679,7 +684,7 @@ export class RemoteBackend extends Backend {
       // real one from the corpus it was just sent, rebuilds the model, and
       // sends it back so this page's copy has the same vocabulary.
       if (learnVocabulary) {
-        const learned = await this.learnVocabulary(vocabSize);
+        const learned = await this.learnVocabulary(vocabSize, tokenizer);
         console.info('[scriptonait] vocabulary learned on the server', learned);
         created.vocab_size = learned.vocab_size;
         created.params = learned.params;
@@ -707,6 +712,7 @@ export class RemoteBackend extends Backend {
         instruction_share_end: instructionShareEnd,
         source_balance: sourceBalance,
         boundary_sample_rate: boundarySampleRate,
+        metrics_every: metricsEvery,
       });
     } catch (error) {
       await this.deleteSession(this.sessionId).catch(() => {});
@@ -746,6 +752,27 @@ export class RemoteBackend extends Backend {
   /// A model built on the server is downloaded too, so it is on file; the
   /// page decides whether it also loads (`serverModel`), since it may be
   /// larger than the browser can hold. `final` marks the run's last one.
+  /// The server's model for `sessionId`, written straight to `sink` (a
+  /// writable file stream) as it arrives, so a model larger than this page
+  /// can hold in memory still reaches a file. Without a stream, the bytes.
+  /// Resolves to the number of bytes written.
+  async downloadCheckpoint(sessionId, sink = null) {
+    this.ensureConfigured();
+    const res = await fetch(`${this.baseUrl}${sessionPath(sessionId, '/checkpoint')}`, { headers: this.authHeaders() });
+    if (!res.ok) throw new Error(`could not fetch the model from the server (HTTP ${res.status})`);
+    if (!sink) return res.arrayBuffer();
+    let written = 0;
+    const counter = new TransformStream({
+      transform(chunk, controller) {
+        written += chunk.byteLength;
+        controller.enqueue(chunk);
+      },
+    });
+    await res.body.pipeThrough(counter).pipeTo(sink);
+    if (written === 0) throw new Error('the server sent an empty model');
+    return written;
+  }
+
   async syncCheckpoint(sessionId, step, { final = false } = {}) {
     const res = await fetch(`${this.baseUrl}${sessionPath(sessionId, '/checkpoint')}`, {
       headers: this.authHeaders(),
@@ -919,12 +946,30 @@ export class RemoteBackend extends Backend {
   /// on the page; the smoothed loss continues from its last point.
   announceRunHistory(run) {
     if (!run.history || !run.history.length) return;
-    this.smoothedLoss = null;
-    this.emit('remote-recovered', { settings: run.settings, history: run.history, latest: run.latest });
+    // The curve is smoothed here, once, the same way a live step is, and the
+    // live smoothing carries on from its last point: a curve smoothed one way
+    // and continued another shows a jump where they meet.
+    let smoothed = null;
+    const history = run.history.map((point) => {
+      smoothed = smoothLoss(smoothed, point.loss);
+      return { ...point, smoothed };
+    });
+    this.smoothedLoss = smoothed;
+    this.emit('remote-recovered', { settings: run.settings, history, latest: run.latest });
     // The newest step, as if its event had arrived.
     if (run.latest && run.latest.step > (this.lastProgressStep ?? -1)) this.handleProgress(run.latest, this.sessionId);
-    const last = run.history[run.history.length - 1];
-    if (last && Number.isFinite(last.loss)) this.smoothedLoss = last.loss;
+    if (run.metrics) this.announceMetrics(run.metrics);
+  }
+
+  /// The server's held-out loss, and the loss on training text drawn the same
+  /// way, at the step it measured them.
+  announceMetrics({ step, validationLoss, trainingProbe }) {
+    if (!Number.isFinite(validationLoss)) return;
+    this.emit('remote-metrics', {
+      step,
+      validationLoss,
+      trainingProbe: Number.isFinite(trainingProbe) ? trainingProbe : -1,
+    });
   }
 
   /// The page stops following a run that ended without a closing event.
@@ -952,6 +997,7 @@ export class RemoteBackend extends Backend {
     }
     if (event.type === 'train-progress') this.handleProgress(event, sessionId);
     else if (event.type === 'train-phase') this.emit('remote-phase', { text: String(event.text || '') });
+    else if (event.type === 'train-metrics') this.announceMetrics(event);
     else if (event.type === 'train-stopped') await this.handleStopped(event, sessionId);
     return event.type || null;
   }
@@ -971,7 +1017,7 @@ export class RemoteBackend extends Backend {
       return;
     }
     this.lastProgressStep = event.step;
-    this.smoothedLoss = this.smoothedLoss === null ? event.loss : this.smoothedLoss * 0.9 + event.loss * 0.1;
+    this.smoothedLoss = smoothLoss(this.smoothedLoss, event.loss);
     this.emit('train-progress', {
       step: event.step,
       loss: event.loss,

@@ -161,10 +161,13 @@ pub struct AddSourcesRequest {
 }
 
 /// `vocab_size` 0 means: compute it from the model's shape and the corpus.
+/// `tokenizer` is a kind name (`bpe` or `unigram`); it has no default, so a
+/// request always says which one it wants.
 #[derive(Deserialize)]
 pub struct LearnVocabularyRequest {
     #[serde(default)]
     pub vocab_size: usize,
+    pub tokenizer: String,
 }
 
 #[derive(Serialize)]
@@ -249,6 +252,9 @@ pub struct TrainStartRequest {
     /// Share of windows that start at a source's opening.
     #[serde(default)]
     pub boundary_sample_rate: Option<f32>,
+    /// Steps between held-out loss measurements; 0 measures never.
+    #[serde(default)]
+    pub metrics_every: u64,
 }
 
 /// What a run in flight may be told to change. Every field is optional:
@@ -264,6 +270,7 @@ pub struct TrainSettingsPatch {
     pub instruction_share_end: Option<f32>,
     pub source_balance: Option<String>,
     pub boundary_sample_rate: Option<f32>,
+    pub metrics_every: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -316,6 +323,17 @@ pub enum TrainEvent {
     /// saving. The page shows it as the run's status.
     #[serde(rename = "train-phase")]
     Phase { step: u64, text: String },
+    /// The held-out loss, and the loss on training text drawn the same way,
+    /// both on the same fixed windows every time. Measured on the server so
+    /// a model too large for the page still has them.
+    #[serde(rename = "train-metrics")]
+    Metrics {
+        step: u64,
+        #[serde(rename = "validationLoss")]
+        validation_loss: f32,
+        #[serde(rename = "trainingProbe")]
+        training_probe: f32,
+    },
     #[serde(rename = "train-stopped")]
     Stopped { step: u64, reason: String },
 }
@@ -323,9 +341,10 @@ pub enum TrainEvent {
 impl TrainEvent {
     pub fn step(&self) -> u64 {
         match self {
-            TrainEvent::Progress { step, .. } | TrainEvent::Phase { step, .. } | TrainEvent::Stopped { step, .. } => {
-                *step
-            }
+            TrainEvent::Progress { step, .. }
+            | TrainEvent::Phase { step, .. }
+            | TrainEvent::Metrics { step, .. }
+            | TrainEvent::Stopped { step, .. } => *step,
         }
     }
 }
@@ -445,25 +464,47 @@ impl KernelBenchmarkRequest {
             return Err("cases must hold 1 to 16 shapes and attention at most 4".into());
         }
         for a in &self.attention {
-            let ok = [a.rows, a.heads, a.kv_heads, a.head_dim, a.window].iter().all(|d| (1..=65536).contains(d))
-                && a.heads % a.kv_heads == 0
-                && a.head_dim <= 256
-                && a.rows.saturating_mul(a.heads).saturating_mul(a.head_dim) <= 1 << 26;
-            if !ok {
-                return Err("an attention shape is outside what the benchmark runs".into());
+            let named = [
+                ("rows", a.rows),
+                ("heads", a.heads),
+                ("kv_heads", a.kv_heads),
+                ("head_dim", a.head_dim),
+                ("window", a.window),
+            ];
+            if let Some((name, value)) = named.iter().find(|(_, d)| !(1..=65536).contains(d)) {
+                return Err(format!("attention {name} is {value}; it must be 1 to 65536"));
+            }
+            if a.heads % a.kv_heads != 0 {
+                return Err(format!("attention heads ({}) must be a multiple of kv_heads ({})", a.heads, a.kv_heads));
+            }
+            if a.head_dim > 256 {
+                return Err(format!("attention head_dim is {}; the kernels support at most 256", a.head_dim));
+            }
+            if a.rows.saturating_mul(a.heads).saturating_mul(a.head_dim) > 1 << 26 {
+                return Err(format!(
+                    "attention {} rows x {} heads x {} head_dim does not fit the benchmark's buffers",
+                    a.rows, a.heads, a.head_dim
+                ));
             }
         }
         if !(1..=50).contains(&self.runs) {
             return Err("runs must be 1 to 50".into());
         }
         for c in &self.cases {
-            if [c.rows, c.input, c.output].iter().any(|d| !(1..=65536).contains(d)) {
-                return Err("every dimension must be 1 to 65536".into());
+            let named = [("rows", c.rows), ("input", c.input), ("output", c.output)];
+            if let Some((name, value)) = named.iter().find(|(_, d)| !(1..=65536).contains(d)) {
+                return Err(format!("{}x{}x{}: {name} is {value}; it must be 1 to 65536", c.rows, c.input, c.output));
             }
             if c.rows.saturating_mul(c.input).max(c.output.saturating_mul(c.input)).max(c.rows.saturating_mul(c.output))
                 > 1 << 28
             {
-                return Err("a shape this large does not fit the benchmark's buffers".into());
+                return Err(format!(
+                    "{}x{}x{} does not fit the benchmark's buffers (a matrix may hold at most {} values)",
+                    c.rows,
+                    c.input,
+                    c.output,
+                    1u64 << 28
+                ));
             }
         }
         Ok(())
@@ -473,6 +514,17 @@ impl KernelBenchmarkRequest {
 #[cfg(test)]
 mod kernel_benchmark_tests {
     use super::*;
+
+    #[test]
+    fn a_refused_shape_names_the_dimension_and_its_value() {
+        let zero_output = KernelBenchmarkRequest {
+            cases: vec![KernelCase { rows: 2048, input: 1024, output: 0 }],
+            attention: vec![],
+            runs: 5,
+        };
+        let err = zero_output.validate().unwrap_err();
+        assert!(err.contains("output is 0") && err.contains("2048x1024x0"), "{err}");
+    }
 
     fn request(rows: usize, runs: usize) -> KernelBenchmarkRequest {
         KernelBenchmarkRequest { cases: vec![KernelCase { rows, input: 512, output: 512 }], attention: vec![], runs }

@@ -257,6 +257,28 @@ impl CudaLlmTrainer {
         })
     }
 
+    /// The mean loss over whole sequences with the current weights; nothing is
+    /// trained, so gradients and optimizer state are untouched.
+    pub fn eval_loss(&mut self, device: &CudaLlmDevice, inputs: &[u32], targets: &[u32]) -> Result<f32, String> {
+        let context = self.model.config().context_len;
+        if inputs.is_empty() || inputs.len() != targets.len() || !inputs.len().is_multiple_of(context) {
+            return Err(format!("evaluation needs whole sequences of {context} tokens"));
+        }
+        let vocab = self.model.config().vocab_size();
+        let mut total = 0.0f64;
+        for (seq_inputs, seq_targets) in inputs.chunks(context).zip(targets.chunks(context)) {
+            let cache = self.model.forward_cached(device, seq_inputs, None)?;
+            let target_device = device.upload_u32(seq_targets).map_err(|e| e.to_string())?;
+            let mut d_logits = device.allocate_f32(context * vocab).map_err(|e| e.to_string())?;
+            let mut loss_rows = device.allocate_f32(context).map_err(|e| e.to_string())?;
+            device
+                .cross_entropy(&cache.logits, &target_device, &mut d_logits, &mut loss_rows, context, vocab)
+                .map_err(|e| e.to_string())?;
+            total += device.download_f32(&loss_rows).map_err(|e| e.to_string())?.iter().map(|v| *v as f64).sum::<f64>();
+        }
+        Ok((total / inputs.len() as f64) as f32)
+    }
+
     fn backward_sequence(
         &mut self,
         device: &CudaLlmDevice,

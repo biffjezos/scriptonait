@@ -125,6 +125,7 @@ async fn list_sessions(State(state): State<AppState>) -> Response {
                     history: Vec::new(),
                     latest: None,
                     phase: None,
+                    metrics: None,
                 });
             }
         }
@@ -301,13 +302,17 @@ async fn learn_vocabulary(
     Path(id): Path<String>,
     Json(req): Json<LearnVocabularyRequest>,
 ) -> Response {
+    let kind = match llm_core::tokenizer::TokenizerKind::from_name(&req.tokenizer) {
+        Ok(kind) => kind,
+        Err(err) => return error_response(StatusCode::BAD_REQUEST, format!("tokenizer {:?}: {err}", req.tokenizer)),
+    };
     let Some(job) = state.jobs.start(&id, jobs::VOCABULARY) else {
         return error_response(StatusCode::CONFLICT, "the vocabulary is already being learned".to_string());
     };
     let gpu = state.gpu.clone();
     tokio::spawn(async move {
         let _ends = jobs::EndsJob(job.clone());
-        let result = gpu.learn_vocabulary(id, req.vocab_size, job.clone()).await;
+        let result = gpu.learn_vocabulary(id, req.vocab_size, kind, job.clone()).await;
         job.finish(
             result.map(|(vocab_size, params)| serde_json::json!({ "vocab_size": vocab_size, "params": params })),
         );
@@ -448,6 +453,7 @@ async fn start_training(
         instruction_share_end: req.instruction_share_end,
         source_balance: req.source_balance,
         boundary_sample_rate: req.boundary_sample_rate,
+        metrics_every: req.metrics_every,
     };
     if let Some(seconds) = req.idle_timeout_seconds {
         state.activity.set_timeout(seconds);
@@ -481,8 +487,8 @@ async fn stop_training(State(state): State<AppState>, Path(id): Path<String>) ->
 /// already sends, so `remote-backend.js` can hand it straight to
 /// `app.js`'s existing `onStream` handlers.
 async fn train_events(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    let (receiver, phase) = match state.gpu.subscribe_train_events(&id) {
-        Some(TrainStream::Live { receiver, phase }) => (receiver, phase),
+    let (receiver, current) = match state.gpu.subscribe_train_events(&id) {
+        Some(TrainStream::Live { receiver, current }) => (receiver, current),
         // A run that ended before this page connected: say how, once.
         Some(TrainStream::Finished(event)) => {
             let json = serde_json::to_string(&event).unwrap_or_default();
@@ -498,7 +504,7 @@ async fn train_events(State(state): State<AppState>, Path(id): Path<String>) -> 
     };
     // What the run is doing now comes first: a page that connects after the
     // run began would otherwise never hear it.
-    let current = tokio_stream::iter(phase.map(Ok));
+    let current = tokio_stream::iter(current.into_iter().map(Ok));
     let stream = current.chain(BroadcastStream::new(receiver)).map(|item| {
         let event = match item {
             Ok(event) => {

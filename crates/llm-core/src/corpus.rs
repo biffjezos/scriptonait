@@ -25,6 +25,7 @@ pub use stats::SourceStats;
 
 use std::collections::{HashMap, VecDeque};
 
+use crate::ops::OrText;
 use crate::prep::{self, PreparedStats};
 use crate::tokenizer::{self, Tokenizer};
 
@@ -225,7 +226,7 @@ impl Corpus {
         let ids: Vec<String> = self.order.clone();
         for id in ids {
             if let Some(cleaned) = self.cleaned_text.get(&id).cloned() {
-                let tokens = self.tokenizer.encode(&cleaned);
+                let tokens = tokenizer::encode(&self.tokenizer, &cleaned);
                 self.sources.insert(id, tokenizer::wrap_with_boundaries(&tokens));
             }
         }
@@ -233,65 +234,37 @@ impl Corpus {
         self.word_vocab = None;
     }
 
-    /// Learn a BPE vocabulary from the sources already loaded, and
-    /// re-encode everything with it.
+    /// Learn a vocabulary of `options.vocab_size` tokens (or fewer, if the
+    /// text runs out of pieces worth learning) of the kind `options.kind`
+    /// from the sources already loaded, and re-encode everything with it.
     ///
-    /// Without this the tokenizer is byte-level: one token per byte, so a
-    /// 900-word story costs ~4,000 tokens instead of ~900. That is four
-    /// times the work per unit of text, in training and in generation
-    /// alike, and four times less story inside the attention window. The
-    /// merges have to be learned before a model exists, because the
-    /// vocabulary size fixes the model's embedding table.
-    ///
-    /// `max_vocab_size` is a ceiling, not a target: the vocabulary
-    /// actually learned scales with how much text there is
-    /// (`suggested_vocab_size`), because a merge learned from two
-    /// occurrences is noise, and every row costs `vocab * hidden`
-    /// parameters whether it earns them or not.
+    /// Without a learned vocabulary the tokenizer is byte-level: one token
+    /// per byte, so a 900-word story costs ~4,000 tokens instead of ~900.
+    /// The vocabulary has to be learned before a model exists, because its
+    /// size fixes the model's embedding table.
     ///
     /// Returns the resulting vocabulary size, or `None` when there is no
     /// text to learn from.
-    pub fn learn_vocabulary(&mut self, max_vocab_size: usize) -> Option<usize> {
+    pub fn learn_vocabulary(
+        &mut self,
+        options: tokenizer::TrainOptions,
+        cache: &VocabularyCache,
+        report: &mut dyn FnMut(crate::tokenizer::TrainProgress),
+    ) -> Result<Option<usize>, String> {
         let texts: Vec<&str> =
             self.order.iter().filter_map(|id| self.cleaned_text.get(id).map(|s| s.as_str())).collect();
         if texts.is_empty() {
-            return None;
+            return Ok(None);
         }
-        let chars: usize = texts.iter().map(|t| t.len()).sum();
-        let target = suggested_vocab_size(chars).min(max_vocab_size);
-        let tokenizer = Tokenizer::train(&texts, target);
+        let tokenizer = cache.learn(&texts, options, report)?;
         let size = tokenizer.vocab_size();
         self.set_tokenizer(tokenizer);
-        Some(size)
+        Ok(Some(size))
     }
 
     /// Characters of cleaned text across every source.
     pub fn cleaned_chars(&self) -> usize {
         self.cleaned_text.values().map(|t| t.len()).sum()
-    }
-
-    /// Learn a vocabulary of exactly `target` tokens (or fewer, if the
-    /// text runs out of merges worth learning).
-    pub fn learn_vocabulary_exact(&mut self, target: usize, cache: &VocabularyCache) -> Option<usize> {
-        self.learn_vocabulary_with_progress(target, cache, &mut |_| {})
-    }
-
-    /// `learn_vocabulary_exact`, reporting progress as it goes.
-    pub fn learn_vocabulary_with_progress(
-        &mut self,
-        target: usize,
-        cache: &VocabularyCache,
-        report: &mut dyn FnMut(crate::tokenizer::TrainProgress),
-    ) -> Option<usize> {
-        let texts: Vec<&str> =
-            self.order.iter().filter_map(|id| self.cleaned_text.get(id).map(|s| s.as_str())).collect();
-        if texts.is_empty() {
-            return None;
-        }
-        let tokenizer = cache.learn(&texts, target, report);
-        let size = tokenizer.vocab_size();
-        self.set_tokenizer(tokenizer);
-        Some(size)
     }
 
     /// One flag per token id: does this corpus contain it?
@@ -391,17 +364,17 @@ struct VocabularyKey {
     fingerprint: u64,
     bytes: usize,
     texts: usize,
-    target: usize,
+    options: tokenizer::TrainOptions,
 }
 
 impl VocabularyKey {
-    fn of(texts: &[&str], target: usize) -> Self {
+    fn of(texts: &[&str], options: tokenizer::TrainOptions) -> Self {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         for text in texts {
             text.hash(&mut hasher);
         }
-        Self { fingerprint: hasher.finish(), bytes: texts.iter().map(|t| t.len()).sum(), texts: texts.len(), target }
+        Self { fingerprint: hasher.finish(), bytes: texts.iter().map(|t| t.len()).sum(), texts: texts.len(), options }
     }
 }
 
@@ -425,22 +398,22 @@ impl VocabularyCache {
     fn learn(
         &self,
         texts: &[&str],
-        target: usize,
+        options: tokenizer::TrainOptions,
         report: &mut dyn FnMut(crate::tokenizer::TrainProgress),
-    ) -> Tokenizer {
-        let key = VocabularyKey::of(texts, target);
+    ) -> Result<Tokenizer, String> {
+        let key = VocabularyKey::of(texts, options);
         let kept = self.entries.lock().unwrap().iter().find(|(k, _)| *k == key).map(|(_, bytes)| bytes.clone());
         if let Some(tokenizer) = kept.and_then(|bytes| Tokenizer::from_bytes(&bytes).ok()) {
-            return tokenizer;
+            return Ok(tokenizer);
         }
-        let tokenizer = Tokenizer::train_with_progress(texts, target, report);
+        let tokenizer = Tokenizer::train(texts, options, report).or_text()?;
         let mut entries = self.entries.lock().unwrap();
         entries.retain(|(k, _)| *k != key);
         if entries.len() >= VOCABULARY_CACHE_ENTRIES {
             entries.remove(0);
         }
         entries.push((key, tokenizer.to_bytes()));
-        tokenizer
+        Ok(tokenizer)
     }
 }
 
@@ -471,13 +444,20 @@ mod tests {
         assert!(c.total_tokens() > first_len);
     }
 
+    fn bpe(vocab_size: usize) -> tokenizer::TrainOptions {
+        tokenizer::TrainOptions { kind: tokenizer::TokenizerKind::Bpe, vocab_size }
+    }
+
     #[test]
     fn learning_a_vocabulary_shortens_the_token_stream() {
         let mut c = Corpus::new();
         let text = "INT. KITCHEN - DAY\n\nJANE\nWhere were you?\n\nJOHN\nOut.\n".repeat(40);
         c.upsert("a", &text, false);
         let before = c.total_tokens();
-        let vocab = c.learn_vocabulary(600).expect("there is text to learn from");
+        let vocab = c
+            .learn_vocabulary(bpe(600), &VocabularyCache::new(), &mut |_| {})
+            .unwrap()
+            .expect("there is text to learn from");
         assert!(vocab > tokenizer::BASE_VOCAB_SIZE, "no merges were learned");
         let after = c.total_tokens();
         assert!(after < before, "expected fewer tokens after BPE, {before} -> {after}");
@@ -503,8 +483,29 @@ mod tests {
     }
 
     #[test]
+    fn a_unigram_vocabulary_is_learned_and_encodes_the_corpus() {
+        let mut c = Corpus::new();
+        let text = "INT. KITCHEN - DAY\n\nJANE\nWhere were you?\n\nJOHN\nOut.\n".repeat(40);
+        c.upsert("a", &text, false);
+        let before = c.total_tokens();
+        let options = tokenizer::TrainOptions { kind: tokenizer::TokenizerKind::Unigram, vocab_size: 600 };
+        let vocab = c.learn_vocabulary(options, &VocabularyCache::new(), &mut |_| {}).unwrap().unwrap();
+        assert!(vocab > tokenizer::BASE_VOCAB_SIZE, "no pieces were learned");
+        assert_eq!(c.tokenizer().kind(), tokenizer::TokenizerKind::Unigram);
+        assert!(c.total_tokens() < before);
+    }
+
+    #[test]
+    fn the_kind_is_part_of_the_cache_key() {
+        let texts = ["ab", "c"];
+        let bpe = tokenizer::TrainOptions { kind: tokenizer::TokenizerKind::Bpe, vocab_size: 300 };
+        let unigram = tokenizer::TrainOptions { kind: tokenizer::TokenizerKind::Unigram, vocab_size: 300 };
+        assert!(VocabularyKey::of(&texts, bpe) != VocabularyKey::of(&texts, unigram));
+    }
+
+    #[test]
     fn learning_a_vocabulary_needs_text() {
-        assert_eq!(Corpus::new().learn_vocabulary(600), None);
+        assert_eq!(Corpus::new().learn_vocabulary(bpe(600), &VocabularyCache::new(), &mut |_| {}), Ok(None));
     }
 
     #[test]
@@ -524,37 +525,41 @@ mod tests {
 mod vocabulary_cache_tests {
     use super::*;
 
+    fn bpe(vocab_size: usize) -> tokenizer::TrainOptions {
+        tokenizer::TrainOptions { kind: tokenizer::TokenizerKind::Bpe, vocab_size }
+    }
+
     #[test]
     fn the_same_text_and_target_reuses_the_vocabulary_instead_of_counting_again() {
         let cache = VocabularyCache::new();
         let text = "the quick brown fox jumps over the lazy dog ".repeat(40);
         let mut first_reports = 0;
-        let first = cache.learn(&[text.as_str()], 300, &mut |_| first_reports += 1);
+        let first = cache.learn(&[text.as_str()], bpe(300), &mut |_| first_reports += 1).unwrap();
         let mut second_reports = 0;
-        let second = cache.learn(&[text.as_str()], 300, &mut |_| second_reports += 1);
+        let second = cache.learn(&[text.as_str()], bpe(300), &mut |_| second_reports += 1).unwrap();
         assert!(first_reports > 0);
         assert_eq!(second_reports, 0, "a repeat run must not count again");
         assert_eq!(first.to_bytes(), second.to_bytes());
-        let other = cache.learn(&[text.as_str()], 280, &mut |_| {});
+        let other = cache.learn(&[text.as_str()], bpe(280), &mut |_| {}).unwrap();
         assert_ne!(first.to_bytes(), other.to_bytes());
     }
 
     #[test]
     fn a_cache_of_its_own_shares_nothing_with_another() {
         let text = "the quick brown fox jumps over the lazy dog ".repeat(40);
-        VocabularyCache::new().learn(&[text.as_str()], 300, &mut |_| {});
+        VocabularyCache::new().learn(&[text.as_str()], bpe(300), &mut |_| {}).unwrap();
         let mut reports = 0;
-        VocabularyCache::new().learn(&[text.as_str()], 300, &mut |_| reports += 1);
+        VocabularyCache::new().learn(&[text.as_str()], bpe(300), &mut |_| reports += 1).unwrap();
         assert!(reports > 0);
     }
 
     #[test]
     fn the_key_tells_apart_texts_that_differ_in_count_or_length() {
-        let a = VocabularyKey::of(&["ab", "c"], 300);
-        assert!(a == VocabularyKey::of(&["ab", "c"], 300));
-        assert!(a != VocabularyKey::of(&["abc"], 300));
-        assert!(a != VocabularyKey::of(&["ab", "d"], 300));
-        assert!(a != VocabularyKey::of(&["ab", "c"], 301));
+        let a = VocabularyKey::of(&["ab", "c"], bpe(300));
+        assert!(a == VocabularyKey::of(&["ab", "c"], bpe(300)));
+        assert!(a != VocabularyKey::of(&["abc"], bpe(300)));
+        assert!(a != VocabularyKey::of(&["ab", "d"], bpe(300)));
+        assert!(a != VocabularyKey::of(&["ab", "c"], bpe(301)));
     }
 
     #[test]
@@ -562,11 +567,11 @@ mod vocabulary_cache_tests {
         let cache = VocabularyCache::new();
         let text = "the quick brown fox jumps over the lazy dog ".repeat(40);
         for target in 270..270 + VOCABULARY_CACHE_ENTRIES + 1 {
-            cache.learn(&[text.as_str()], target, &mut |_| {});
+            cache.learn(&[text.as_str()], bpe(target), &mut |_| {}).unwrap();
         }
         assert_eq!(cache.entries.lock().unwrap().len(), VOCABULARY_CACHE_ENTRIES);
         let mut reports = 0;
-        cache.learn(&[text.as_str()], 270, &mut |_| reports += 1);
+        cache.learn(&[text.as_str()], bpe(270), &mut |_| reports += 1).unwrap();
         assert!(reports > 0, "the oldest was dropped");
     }
 }

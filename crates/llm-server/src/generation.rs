@@ -73,7 +73,7 @@ pub fn run(model: GenerationModel, request: GenerateRequest, job: &Job) -> Resul
             break;
         }
     }
-    let response = session.finish();
+    let response = session.finish()?;
     Ok(answer(
         &response.text,
         response.word_count,

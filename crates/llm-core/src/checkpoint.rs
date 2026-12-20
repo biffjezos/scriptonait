@@ -24,7 +24,7 @@
 //!   u32     planned total steps for the schedule, 0 = none set
 //!   f32     plateau-cut multiplier on the learning rate, 1.0 = none
 //!   u32     weight dtype: 0 = f32, 1 = bf16
-//!   u32     tokenizer length, then that many bytes (see tokenizer.rs)
+//!   u32     tokenizer length, then that many bytes (hmmly-ml-llm-tokenizer format, magic HMTK)
 //!   u32     weight length in bytes, then the weights
 //! ```
 //!
@@ -48,14 +48,16 @@
 use crate::bf16::from_bf16;
 use crate::config::{LayerSharing, ModelConfig};
 use crate::model::ModelWeights;
+use crate::ops::OrText;
 use crate::tokenizer::Tokenizer;
 use hmmly_ml_llm_ops::Activation;
 
 const MAGIC: &[u8; 4] = b"SCCK";
 /// The one format this build reads and writes. A checkpoint records its
-/// activation by id, so a file from before that field existed is refused
-/// rather than guessed at: there is no legacy reader.
-const VERSION: u32 = 7;
+/// activation by id and carries its tokenizer in hmmly-ml's format, so a file
+/// from before either was written is refused rather than guessed at: there is
+/// no legacy reader.
+const VERSION: u32 = 8;
 
 /// How the weights are stored in a checkpoint file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -274,7 +276,7 @@ impl Checkpoint {
         let dtype = WeightDtype::from_tag(r.u32()?)?;
 
         let tokenizer_len = r.u32()? as usize;
-        let tokenizer = Tokenizer::from_bytes(r.take(tokenizer_len)?)?;
+        let tokenizer = Tokenizer::from_bytes(r.take(tokenizer_len)?).or_text()?;
         // The one consistency check that matters: if these disagree, the
         // model is indexing an embedding table with ids from a different
         // vocabulary.
@@ -346,7 +348,11 @@ mod tests {
     use super::*;
 
     fn sample() -> Checkpoint {
-        let tokenizer = Tokenizer::train(&[&"the cave and the fire and the shadows. ".repeat(30)], 320);
+        let tokenizer = crate::tokenizer::learned(
+            crate::tokenizer::TokenizerKind::Bpe,
+            &[&"the cave and the fire and the shadows. ".repeat(30)],
+            320,
+        );
         let config = ModelConfig {
             num_layers: 2,
             hidden_dim: 16,
@@ -400,7 +406,7 @@ mod tests {
     #[test]
     fn an_older_format_version_is_refused() {
         let mut bytes = sample().to_bytes();
-        bytes[4..8].copy_from_slice(&6u32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&7u32.to_le_bytes());
         assert!(Checkpoint::from_bytes(&bytes).is_err());
     }
 

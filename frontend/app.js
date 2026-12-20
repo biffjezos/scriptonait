@@ -237,6 +237,7 @@ async function startRemoteTraining(settings, {
     batchSize: settings.batchSizeTyped ? settings.batchSize : 0,
     learnVocabulary,
     vocabSize: chosenVocabSize(),
+    tokenizer: chosenTokenizer(),
     peakLearningRate,
     maxSteps: settings.maxSteps,
     stageStartStep: settings.stageStartStep,
@@ -246,6 +247,7 @@ async function startRemoteTraining(settings, {
     instructionShareEnd: settings.instructionShareEnd,
     sourceBalance: settings.sourceBalance,
     boundarySampleRate: settings.boundarySampleRate,
+    metricsEvery: settings.metricsEvery,
   });
   return { peakLearningRate, created: remoteResult && remoteResult.created };
 }
@@ -1032,10 +1034,16 @@ function chosenVocabSize() {
   return $('cfg-vocab-mode').value === 'manual' ? Number($('cfg-vocab-size').value) || 0 : 0;
 }
 
+/// The tokenizer kind chosen in Model Shape.
+function chosenTokenizer() {
+  return $('cfg-tokenizer').value;
+}
+
 function syncVocabFields(info) {
   const manual = $('cfg-vocab-mode').value === 'manual';
   // A built model's vocabulary is fixed: show its size, not the choice.
   $('cfg-vocab-mode-field').hidden = Boolean(info);
+  $('cfg-tokenizer-field').hidden = Boolean(info);
   $('cfg-vocab-size-field').hidden = !info && !manual;
   if (info) $('cfg-vocab-size').value = info.vocabSize;
   $('cfg-vocab-size').disabled = Boolean(info);
@@ -2927,6 +2935,18 @@ async function remoteMeasure(step) {
   }, [], 0);
   if (result && typeof result.validationLoss === 'number') remoteMeasured = result;
 }
+/// The server measures the held-out loss and the same-shaped training loss
+/// itself, on the windows it keeps fixed, so a model too large for this page
+/// still has both on the chart.
+onStream('remote-metrics', ({ step, validationLoss, trainingProbe }) => {
+  remoteMeasured = { validationLoss, trainingProbe };
+  const last = validationHistory[validationHistory.length - 1];
+  if (last && last.at === step) return;
+  validationHistory.push({ at: step, loss: validationLoss });
+  if (trainingProbe >= 0) probeHistory.push({ at: step, loss: trainingProbe });
+  scheduleLossChart();
+});
+
 /// A remote run's sample is due by its own step count, not by when a
 /// checkpoint happens to be downloaded. One at a time; a failure is shown.
 let remoteSampling = false;
@@ -3695,6 +3715,11 @@ async function serverBackend() {
 // Runs only when a button is pressed. Which shapes are timed comes from the
 // model-shape controls; how many runs, from Settings.
 
+/// The largest dimension the server's kernel benchmark accepts.
+const BENCH_MAX_DIMENSION = 65536;
+/// The most values the server's kernel benchmark holds in one matrix.
+const BENCH_MAX_VALUES = 2 ** 28;
+
 /// What one layer of the shape in Settings runs: the dense projections as
 /// rows x input x output (attention in and out, the MLP both ways, the output
 /// head) and the attention itself.
@@ -3705,14 +3730,20 @@ function benchmarkShapes() {
   if (!shape || !shape.ffnDim || !(hidden > 0) || !(context > 0)) {
     throw new Error('set a valid model shape in Settings first');
   }
-  const rows = context * Math.max(1, Number($('train-batch').value) || 1);
+  // The server times matrices up to a size; a batch beyond it is timed at the largest rows that fit.
+  const widest = Math.max(hidden, shape.ffnDim, shape.vocabSize);
+  const rows = Math.min(
+    BENCH_MAX_DIMENSION,
+    Math.floor(BENCH_MAX_VALUES / widest),
+    context * Math.max(1, Number($('train-batch').value) || 1),
+  );
   const heads = Number($('cfg-heads').value);
   return {
     cases: [
       { rows, input: hidden, output: hidden },
       { rows, input: hidden, output: shape.ffnDim },
       { rows, input: shape.ffnDim, output: hidden },
-      { rows, input: hidden, output: chosenVocabSize() },
+      { rows, input: hidden, output: shape.vocabSize },
     ],
     attention: [
       {
@@ -4053,12 +4084,8 @@ async function reattachRemoteRun(sessionId = null) {
 /// curve goes back on the chart and its settings back in the fields, so the
 /// page shows the run as it is, not as this browser last had it.
 onStream('remote-recovered', ({ settings, history }) => {
-  let smoothed = null;
   lossHistory.length = 0;
-  for (const point of history) {
-    smoothed = smoothed === null ? point.loss : smoothed * 0.9 + point.loss * 0.1;
-    lossHistory.push({ step: point.step, loss: smoothed });
-  }
+  for (const point of history) lossHistory.push({ step: point.step, loss: point.smoothed });
   if (settings) {
     if (settings.batch_size > 0) $('train-batch').value = settings.batch_size;
     if (settings.max_steps > 0) $('train-steps').value = settings.max_steps;
@@ -4151,7 +4178,7 @@ $('train-btn').addEventListener('click', async () => {
         $('train-stats').textContent = 'Learning a vocabulary from your text…';
         // The Vocabulary control in Model Shape owns the size; 0 is the
         // size computed from this shape and the corpus.
-        const learned = await call('learn-vocabulary', { vocabSize: chosenVocabSize() }, [], 0);
+        const learned = await call('learn-vocabulary', { vocabSize: chosenVocabSize(), tokenizer: chosenTokenizer() }, [], 0);
         if (learned && learned.model) renderModel(learned.model);
       }
     }
@@ -4518,6 +4545,28 @@ $('export-btn').addEventListener('click', async () => {
   } catch (error) {
     if (isCancelled(error)) return;
     showError(error);
+    return;
+  }
+  // A model that lives on the server is not in this page: it comes from the
+  // server, straight into the file.
+  if (model && model.remoteOnly && !model.loadsHere) {
+    await withNotice('Saving the model from the server', 'Saved the model from the server', async () => {
+      const { remoteSessionId, remoteLastSessionId } = (await db.getSettings()).state;
+      const sessionId = remoteSessionId || remoteLastSessionId;
+      if (!sessionId) throw new Error('the server holds no model for this project');
+      const server = await serverBackend();
+      try {
+        if (handle) {
+          const written = await server.downloadCheckpoint(sessionId, await handle.createWritable());
+          return `Saved ${(written / 1048576).toFixed(0)} MB from the server`;
+        }
+        const bytes = await server.downloadCheckpoint(sessionId);
+        await writeSaveFile(null, new Blob([bytes], { type: 'application/octet-stream' }), 'scriptonait.ckpt');
+        return `Saved ${(bytes.byteLength / 1048576).toFixed(0)} MB from the server`;
+      } finally {
+        server.close();
+      }
+    });
     return;
   }
   await withNotice('Exporting checkpoint', 'Exported checkpoint', async () => {
@@ -5264,7 +5313,16 @@ async function autosave(step, { force = false, bytes: given = null, serverModel 
         /* no stored copy yet: there is nothing to preserve */
       }
       const params = model ? model.params : 0;
-      await db.putModel({ bytes, step, params, optimizer, serverModel });
+      // The browser's copy of a server-built model is a convenience: it is on
+      // the server too. Failing to keep it here must not stop the file write
+      // below, but it is reported once the file is written.
+      let browserCopyError = null;
+      try {
+        await db.putModel({ bytes, step, params, optimizer, serverModel });
+      } catch (error) {
+        if (!serverModel) throw error;
+        browserCopyError = error;
+      }
       let wroteFile = false;
       let fileDescription = '';
       if (autosaveMode === 'add' && autosaveDirHandle) {
@@ -5283,8 +5341,16 @@ async function autosave(step, { force = false, bytes: given = null, serverModel 
       );
       $('autosave-status').textContent =
         `Last save: step ${step.toLocaleString()}` +
-        (wroteFile ? ` — ${fileDescription} and this browser.` : ' — this browser.');
+        (wroteFile
+          ? ` — ${fileDescription}${browserCopyError ? '' : ' and this browser'}.`
+          : browserCopyError ? ' — not saved here.' : ' — this browser.');
       flushSourceSampleCounts();
+      if (browserCopyError) {
+        throw new Error(
+          `not kept in this browser — ${browserCopyError.message}; ` +
+            (wroteFile ? `written to ${fileDescription}` : 'the model is on the server'),
+        );
+      }
       return `Auto-saved at step ${step.toLocaleString()}`;
     });
   } catch (error) {

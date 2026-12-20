@@ -136,7 +136,7 @@ pub fn generate_response(
 
     Ok(Response {
         word_count: text.split_whitespace().count(),
-        tokens_generated: tokenizer.encode(&text).len(),
+        tokens_generated: crate::tokenizer::encode(tokenizer, &text).len(),
         // generate_stream only knows "the callback returned false," not
         // why — both a real Stop button (on_progress) and the length
         // guard reaching its target end up as StopReason::Caller from
@@ -239,7 +239,7 @@ impl<'a> ResponseSession<'a> {
             return Ok((flushed, Some(self.reason)));
         };
         self.out.push(token);
-        self.pending.extend_from_slice(self.tokenizer.piece(token));
+        self.pending.extend_from_slice(generate::piece_of(self.tokenizer, token)?);
         let piece = generate::take_complete_chars(&mut self.pending);
         self.tokens_this_far += 1;
         if !self.guard.observe(&piece) {
@@ -277,17 +277,17 @@ impl<'a> ResponseSession<'a> {
     /// The same `Response` `generate_response` would have returned, built
     /// from every token `step()` produced. Call once `step()` has
     /// reported a stop reason, or after `cancel()`.
-    pub fn finish(self) -> Response {
-        let text = self.tokenizer.decode(&self.out);
-        Response {
+    pub fn finish(self) -> Result<Response, String> {
+        let text = crate::tokenizer::decode(self.tokenizer, &self.out)?;
+        Ok(Response {
             word_count: text.split_whitespace().count(),
-            tokens_generated: self.tokenizer.encode(&text).len(),
+            tokens_generated: crate::tokenizer::encode(self.tokenizer, &text).len(),
             // Unlike generate_response, step() above already has direct
             // control and sets the correct reason itself — no need to
             // recover it after the fact from the guard's own flag.
             stop_reason: self.reason,
             text,
-        }
+        })
     }
 }
 
@@ -455,7 +455,7 @@ mod tests {
                 break;
             }
         }
-        let actual = session.finish();
+        let actual = session.finish().unwrap();
 
         assert_eq!(actual_pieces, expected_pieces);
         assert_eq!(actual.text, expected.text);
@@ -489,7 +489,7 @@ mod tests {
                 break;
             }
         }
-        let response = session.finish();
+        let response = session.finish().unwrap();
         assert!(pieces <= 4, "3 steps plus at most one cancel-flush piece");
         assert_eq!(response.stop_reason, StopReason::Caller);
     }

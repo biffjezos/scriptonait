@@ -14,7 +14,7 @@
 //!            echoing: Plato's allegory of the cave STORY <the text> EOS
 //! ```
 //!
-//! `TASK` and `STORY` are single tokens (see `tokenizer.rs`), so the
+//! `TASK` and `STORY` are single tokens (see `hmmly-ml-llm-tokenizer`), so the
 //! boundary between "what was asked" and "the answer" is unambiguous and
 //! costs two tokens rather than a paragraph of prompt scaffolding.
 //! Training examples in this format are synthesized from the corpus by
@@ -110,7 +110,7 @@ impl Request {
     /// the generator and it produces the answer.
     pub fn to_prompt_tokens(&self, tokenizer: &Tokenizer) -> Vec<u32> {
         let mut tokens = vec![tokenizer::BOS, tokenizer::TASK];
-        tokens.extend(tokenizer.encode(&self.instruction()));
+        tokens.extend(tokenizer::encode(tokenizer, &self.instruction()));
         tokens.push(tokenizer::STORY);
         tokens
     }
@@ -119,7 +119,7 @@ impl Request {
     /// answers it, and the document boundary.
     pub fn to_training_tokens(&self, tokenizer: &Tokenizer, answer: &str) -> Vec<u32> {
         let mut tokens = self.to_prompt_tokens(tokenizer);
-        tokens.extend(tokenizer.encode(answer));
+        tokens.extend(tokenizer::encode(tokenizer, answer));
         tokens.push(tokenizer::EOS);
         tokens
     }
@@ -186,7 +186,7 @@ mod tests {
         assert_eq!(*tokens.last().unwrap(), tokenizer::STORY);
         // The instruction survives a round trip, since it's what the
         // model has to read.
-        let body = t.decode(&tokens[2..tokens.len() - 1]);
+        let body = tokenizer::decode(&t, &tokens[2..tokens.len() - 1]).unwrap();
         assert_eq!(body, request.instruction());
     }
 
@@ -195,6 +195,6 @@ mod tests {
         let t = Tokenizer::byte_level();
         let tokens = Request::plain("a story about rain").to_training_tokens(&t, "It rained.");
         assert_eq!(*tokens.last().unwrap(), tokenizer::EOS);
-        assert!(t.decode(&tokens).ends_with("It rained."));
+        assert!(tokenizer::decode(&t, &tokens).unwrap().ends_with("It rained."));
     }
 }

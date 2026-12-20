@@ -77,7 +77,7 @@ function openDb() {
 
 /// A failed write says what failed, not just a name: a full origin quota
 /// reports how much the browser holds against what it allows, so the cause is visible.
-export async function describeStorageError(error) {
+export async function describeStorageError(error, where = '') {
   const name = (error && error.name) || 'Error';
   const message = (error && error.message) || '';
   if (name !== 'QuotaExceededError') return error instanceof Error && message ? error : new Error(message || name);
@@ -87,7 +87,7 @@ export async function describeStorageError(error) {
     const { usage: used, quota } = await navigator.storage.estimate();
     usage = ` — ${mb(used)} used of ${mb(quota)}`;
   } catch { /* the estimate is a bonus */ }
-  return new Error(`browser storage is full${usage}`);
+  return new Error(`${where ? `${where}: ` : ''}browser storage is full${usage}`);
 }
 
 /// Run `work(store)` inside one transaction and resolve with whatever
@@ -135,7 +135,7 @@ function withStore(storeName, mode, work) {
         transaction.onabort = () =>
           reject(transaction.error || new Error('the database transaction was aborted'));
       }),
-  ).catch(async (error) => { throw await describeStorageError(error); });
+  ).catch(async (error) => { throw await describeStorageError(error, `store ${storeName}`); });
 }
 
 // --- Sources -----------------------------------------------------------
@@ -227,22 +227,35 @@ export async function putModel({ bytes, step, params, optimizer = null, serverMo
   // has, a visit does not load them, so a model too large for the browser
   // cannot crash every page load.
   if (!bytes || !(bytes.byteLength > 0)) throw new Error('the checkpoint is empty — nothing was saved');
-  const record = { id: CURRENT_MODEL, bytes, step, params, optimizer, serverModel, savedAt: Date.now() };
-  await withStore(MODELS_STORE, 'readwrite', (store) => store.put(record));
-  return record;
+  // Stored as Blobs: IndexedDB keeps a Blob by reference, while a single
+  // ArrayBuffer value is capped (about 128 MB in Chrome).
+  const record = {
+    id: CURRENT_MODEL, bytes: new Blob([bytes]), step, params,
+    optimizer: optimizer ? new Blob([optimizer]) : null, serverModel, savedAt: Date.now(),
+  };
+  try {
+    await withStore(MODELS_STORE, 'readwrite', (store) => store.put(record));
+  } catch (error) {
+    const megabytes = Math.round((bytes.byteLength + ((optimizer && optimizer.byteLength) || 0)) / 1048576);
+    throw new Error(`saving the ${megabytes.toLocaleString()} MB model failed — ${error.message}`);
+  }
+  return { ...record, bytes, optimizer };
 }
 
 /// Updates the stored server-built model's load record: `tried` before a
 /// load is attempted, `loadsHere` once it succeeded.
 export async function markServerModel(change) {
-  const record = await getModel();
+  const record = await withStore(MODELS_STORE, 'readonly', (store) => store.get(CURRENT_MODEL));
   if (!record || !record.serverModel) return;
   record.serverModel = { ...record.serverModel, ...change };
   await withStore(MODELS_STORE, 'readwrite', (store) => store.put(record));
 }
 
 export async function getModel() {
-  return withStore(MODELS_STORE, 'readonly', (store) => store.get(CURRENT_MODEL));
+  const record = await withStore(MODELS_STORE, 'readonly', (store) => store.get(CURRENT_MODEL));
+  if (!record) return record;
+  const read = async (blob) => (blob instanceof Blob ? new Uint8Array(await blob.arrayBuffer()) : blob);
+  return { ...record, bytes: await read(record.bytes), optimizer: await read(record.optimizer) };
 }
 
 /// The stored model record. A New Project's job: leaving it behind means
@@ -415,7 +428,7 @@ export function patchSettings({ controls = {}, state = {} }) {
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error || new Error('the database transaction was aborted'));
-  }))).catch(async (error) => { throw await describeStorageError(error); });
+  }))).catch(async (error) => { throw await describeStorageError(error, `store ${SETTINGS_STORE}`); });
   settingsWrites = write.catch(() => {});
   return write;
 }

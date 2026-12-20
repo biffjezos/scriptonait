@@ -123,6 +123,18 @@ impl SessionTrainer {
             _ => Err("session trainer does not match the selected GPU backend".into()),
         }
     }
+    /// The mean loss over `inputs`/`targets` (whole sequences) with the
+    /// current weights: no gradient, no update.
+    fn eval_loss(&mut self, backend: &GpuBackend, inputs: &[u32], targets: &[u32]) -> Result<f32, String> {
+        match (self, backend) {
+            (Self::Wgpu(trainer), GpuBackend::Wgpu(device)) => {
+                pollster::block_on(trainer.eval_loss(device, inputs, targets)).map_err(|error| error.to_string())
+            }
+            (Self::Cuda(trainer), GpuBackend::Cuda(device)) => trainer.eval_loss(device, inputs, targets),
+            _ => Err("session trainer does not match the selected GPU backend".into()),
+        }
+    }
+
     fn optimizer_state_bytes(&self, backend: &GpuBackend) -> Result<Option<Vec<u8>>, String> {
         match (self, backend) {
             (Self::Cuda(trainer), GpuBackend::Cuda(device)) => trainer.optimizer_state_bytes(device).map(Some),
@@ -186,6 +198,8 @@ struct RunEvents {
     latest: Option<TrainEvent>,
     /// The last thing the run said it was doing, and at which step.
     phase: Option<(u64, String)>,
+    /// The latest held-out measurement (a `TrainEvent::Metrics`).
+    metrics: Option<TrainEvent>,
 }
 
 /// One point of a run's loss curve.
@@ -213,6 +227,9 @@ impl RunEvents {
             self.history.push(ProgressPoint { step: *step, loss: *loss, lr: *lr });
             self.latest = Some(event.clone());
         }
+        if matches!(event, TrainEvent::Metrics { .. }) {
+            self.metrics = Some(event.clone());
+        }
     }
 }
 
@@ -229,6 +246,7 @@ pub struct RunSummary {
     pub history: Vec<ProgressPoint>,
     pub latest: Option<TrainEvent>,
     pub phase: Option<String>,
+    pub metrics: Option<TrainEvent>,
 }
 
 type EventRegistry = Arc<Mutex<HashMap<SessionId, RunEvents>>>;
@@ -236,7 +254,9 @@ type EventRegistry = Arc<Mutex<HashMap<SessionId, RunEvents>>>;
 /// What `GET /session/:id/train/events` follows.
 pub enum TrainStream {
     /// The run is going: its events from now on.
-    Live { receiver: broadcast::Receiver<TrainEvent>, phase: Option<TrainEvent> },
+    /// `current` is what the run last said (its phase, its latest metrics), so a
+    /// page that connects mid-run starts with it.
+    Live { receiver: broadcast::Receiver<TrainEvent>, current: Vec<TrainEvent> },
     /// The run already ended: this is its closing event.
     Finished(TrainEvent),
 }
@@ -440,6 +460,8 @@ pub struct TrainSettings {
     pub instruction_share_end: f32,
     pub source_balance: String,
     pub boundary_sample_rate: Option<f32>,
+    /// Steps between held-out loss measurements; 0 measures never.
+    pub metrics_every: u64,
 }
 
 impl TrainSettings {
@@ -509,6 +531,9 @@ impl TrainSettings {
         }
         if patch.boundary_sample_rate.is_some() {
             self.boundary_sample_rate = patch.boundary_sample_rate;
+        }
+        if let Some(v) = patch.metrics_every {
+            self.metrics_every = v;
         }
         Ok(())
     }
@@ -619,6 +644,23 @@ pub fn snapshot_ids(dir: &Path) -> Vec<SessionId> {
             (path.extension().is_some_and(|e| e == "ckpt")).then(|| path.file_stem()?.to_str().map(str::to_string))?
         })
         .collect()
+}
+
+/// Windows in each fixed set: the held-out text and the same-shaped sample of
+/// training text. The page's own trainer measures the same number.
+const FIXED_SET_WINDOWS: usize = 16;
+
+/// Held-out loss and the loss on training text drawn the same way, each over
+/// the same windows every time. `None` when the corpus holds no held-out
+/// text yet.
+fn measure_fixed_sets(ctx: &GpuBackend, session: &mut Session) -> Result<Option<(f32, f32)>, String> {
+    let t_len = session.config.context_len;
+    let Some(held_out) = session.corpus.validation_batch(FIXED_SET_WINDOWS, t_len) else { return Ok(None) };
+    let Some(probe) = session.corpus.training_probe_batch(FIXED_SET_WINDOWS, t_len) else { return Ok(None) };
+    let trainer = session.trainer.as_mut().ok_or("no trainer is built")?;
+    let validation_loss = trainer.eval_loss(ctx, &held_out.inputs, &held_out.targets)?;
+    let training_probe = trainer.eval_loss(ctx, &probe.inputs, &probe.targets)?;
+    Ok(Some((validation_loss, training_probe)))
 }
 
 fn checkpoint_bytes(session: &Session) -> Vec<u8> {
@@ -793,6 +835,7 @@ enum Command {
         session_id: SessionId,
         /// 0 asks for the size computed from the model's shape and the corpus.
         vocab_size: usize,
+        kind: llm_core::tokenizer::TokenizerKind,
         /// Told how far the learning has got, for the status poll.
         job: Arc<crate::jobs::Job>,
         reply: oneshot::Sender<Result<(usize, f64), String>>,
@@ -941,9 +984,10 @@ impl GpuActorHandle {
         &self,
         session_id: SessionId,
         vocab_size: usize,
+        kind: llm_core::tokenizer::TokenizerKind,
         job: Arc<crate::jobs::Job>,
     ) -> Result<(usize, f64), String> {
-        self.call(|reply| Command::LearnVocabulary { session_id, vocab_size, job, reply }).await?
+        self.call(|reply| Command::LearnVocabulary { session_id, vocab_size, kind, job, reply }).await?
     }
 
     /// Time this device's kernel variants on `cases` (rows, input, output),
@@ -1024,6 +1068,7 @@ impl GpuActorHandle {
                     history: run.history.clone(),
                     latest: run.latest.clone(),
                     phase: run.phase.as_ref().map(|(_, text)| text.clone()),
+                    metrics: run.metrics.clone(),
                 }
             })
             .collect()
@@ -1036,7 +1081,13 @@ impl GpuActorHandle {
             Some(event) => TrainStream::Finished(event.clone()),
             None => TrainStream::Live {
                 receiver: run.tx.subscribe(),
-                phase: run.phase.as_ref().map(|(step, text)| TrainEvent::Phase { step: *step, text: text.clone() }),
+                current: run
+                    .phase
+                    .as_ref()
+                    .map(|(step, text)| TrainEvent::Phase { step: *step, text: text.clone() })
+                    .into_iter()
+                    .chain(run.metrics.clone())
+                    .collect(),
             },
         })
     }
@@ -1254,7 +1305,7 @@ fn handle(
             let _ = reply.send(Ok(count));
         }
 
-        Command::LearnVocabulary { session_id, vocab_size, job, reply } => {
+        Command::LearnVocabulary { session_id, vocab_size, kind, job, reply } => {
             let session = match loaded_session(sessions, &session_id, persist) {
                 Ok(session) => session,
                 Err(err) => {
@@ -1273,15 +1324,24 @@ fn handle(
             } else {
                 session.config.auto_vocab_size(session.corpus.cleaned_chars())
             };
-            let Some(size) = session.corpus.learn_vocabulary_with_progress(target, vocabularies, &mut |p| {
+            let options = llm_core::tokenizer::TrainOptions { kind, vocab_size: target };
+            let learned = session.corpus.learn_vocabulary(options, vocabularies, &mut |p| {
                 let phase = match p.phase {
                     llm_core::tokenizer::TrainPhase::Counting => "counting",
-                    llm_core::tokenizer::TrainPhase::Merging => "merging",
+                    llm_core::tokenizer::TrainPhase::Learning => "learning",
                 };
                 job.report(phase, p.done, p.total);
-            }) else {
-                let _ = reply.send(Err("there is no text to learn a vocabulary from".to_string()));
-                return;
+            });
+            let size = match learned {
+                Ok(Some(size)) => size,
+                Ok(None) => {
+                    let _ = reply.send(Err("there is no text to learn a vocabulary from".to_string()));
+                    return;
+                }
+                Err(err) => {
+                    let _ = reply.send(Err(err));
+                    return;
+                }
             };
             let widened = ModelConfig { vocab_size: size, ..session.config };
             if let Err(err) = check_fits_machine(&widened) {
@@ -1433,6 +1493,7 @@ fn run_training(
                 history: Vec::new(),
                 latest: None,
                 phase: None,
+                metrics: None,
             },
         );
         tx
@@ -1580,6 +1641,21 @@ fn run_training(
         }
         session.tokens_seen += report.tokens as u64;
         tokens_total += report.tokens as u64;
+
+        if settings.metrics_every > 0 && session.step % settings.metrics_every == 0 {
+            match measure_fixed_sets(ctx, session) {
+                Ok(Some((validation_loss, training_probe))) => {
+                    let event = TrainEvent::Metrics { step: session.step, validation_loss, training_probe };
+                    if let Some(run) = events.lock().unwrap().get_mut(&session_id) {
+                        run.record(&event);
+                    }
+                    let _ = event_tx.send(event);
+                }
+                // Not enough held-out text yet: nothing to measure.
+                Ok(None) => {}
+                Err(err) => say(session.step, format!("Held-out loss at step {} failed: {err}", session.step)),
+            }
+        }
 
         if last_emit.elapsed() >= progress_every {
             last_emit = Instant::now();
@@ -1920,6 +1996,7 @@ mod tests {
             instruction_share_end: 0.5,
             source_balance: "even".to_string(),
             boundary_sample_rate: None,
+            metrics_every: 100,
         }
     }
 
