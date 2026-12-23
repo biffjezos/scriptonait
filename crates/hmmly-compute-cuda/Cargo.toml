@@ -4,7 +4,6 @@
 name = "hmmly-compute-cuda"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
 description = "Shared native CUDA device, stream and NVRTC lifecycle for HMMly runtimes"
 
 [lib]
