@@ -739,12 +739,14 @@ fn kernel_benchmark(
     runs: usize,
     data_dir: Option<&std::path::Path>,
     job: &crate::jobs::Job,
-) -> Result<Vec<llm_core::bench::BenchResult>, String> {
+) -> Result<serde_json::Value, String> {
     job.report("cpu", 0, 0);
     job.set_label("cpu cases".to_string());
     let start = std::time::Instant::now();
     let mut clock = || start.elapsed().as_secs_f64() * 1000.0;
     let mut results = llm_core::bench::run_cpu(&mut clock);
+    #[cfg_attr(not(feature = "cuda"), allow(unused_mut))]
+    let mut selected = Vec::new();
     job.report("kernels", 0, 0);
     #[cfg(feature = "cuda")]
     if let GpuBackend::Cuda(device) = ctx {
@@ -759,30 +761,21 @@ fn kernel_benchmark(
             job.report("kernels", done, total);
             job.set_label(label.to_string());
         };
-        let timings = llm_cuda::bench::bench_device(device.info().ordinal, &gemm, &attention, runs, &mut progress)
-            .map_err(|e| e.to_string())?;
-        results.extend(timings.into_iter().map(|t| llm_core::bench::BenchResult {
-            backend: "cuda".into(),
-            id: t.id.into(),
-            variant: t.variant,
-            shape: t.shape,
-            median_ms: t.median_ms,
-            rate: t.rate,
-            unit: t.unit.into(),
-            max_error: Some(t.max_error),
-            selected: false,
-        }));
-    }
-    llm_core::bench::mark_selected(&mut results);
-    #[cfg(feature = "cuda")]
-    if let (GpuBackend::Cuda(device), Some(dir)) = (ctx, data_dir) {
-        if let Some(variant) = llm_core::bench::chosen_variant(&results, "cuda", "linear_fwd") {
-            crate::kernel_choice::save(dir, device.class().name(), &variant)?;
+        results.extend(
+            llm_cuda::bench::bench_device(device.info().ordinal, &gemm, &attention, runs, &mut progress)
+                .map_err(|e| e.to_string())?,
+        );
+        selected = llm_cuda::selected(device.class(), &results).map_err(|e| e.to_string())?;
+        if let Some(dir) = data_dir {
+            let chosen = llm_cuda::chosen(device.class(), "linear_fwd", &results).map_err(|e| e.to_string())?;
+            if let Some(variant) = chosen {
+                crate::kernel_choice::save(dir, device.class().name(), variant)?;
+            }
         }
     }
     job.report("done", 0, 0);
     job.set_label(String::new());
-    Ok(results)
+    Ok(llm_core::bench::rows(&results, &selected))
 }
 
 fn health_info(ctx: &GpuBackend) -> HealthInfo {
@@ -851,7 +844,7 @@ enum Command {
         cases: KernelCases,
         runs: usize,
         job: Arc<crate::jobs::Job>,
-        reply: oneshot::Sender<Result<Vec<llm_core::bench::BenchResult>, String>>,
+        reply: oneshot::Sender<Result<serde_json::Value, String>>,
     },
     StartTraining {
         session_id: SessionId,
@@ -997,7 +990,7 @@ impl GpuActorHandle {
         cases: KernelCases,
         runs: usize,
         job: Arc<crate::jobs::Job>,
-    ) -> Result<Vec<llm_core::bench::BenchResult>, String> {
+    ) -> Result<serde_json::Value, String> {
         self.call(|reply| Command::KernelBenchmark { cases, runs, job, reply }).await?
     }
 

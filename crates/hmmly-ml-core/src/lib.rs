@@ -70,11 +70,7 @@ pub trait InferenceEngine: Send {
 pub trait ModelRuntime: Send + Sync {
     fn descriptor(&self) -> ModelDescriptor;
     fn validate_artifact(&self, artifact: &ModelArtifact) -> Result<(), String>;
-    fn create_trainer(
-        &self,
-        device: &dyn ComputeDevice,
-        config: TrainingConfig,
-    ) -> Result<Box<dyn Trainer>, String>;
+    fn create_trainer(&self, device: &dyn ComputeDevice, config: TrainingConfig) -> Result<Box<dyn Trainer>, String>;
     fn create_inference(
         &self,
         device: &dyn ComputeDevice,

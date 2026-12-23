@@ -30,8 +30,6 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            crates/hmmly-compute
-            crates/hmmly-compute-cuda
             crates/hmmly-ml-core
             crates/hmmly-ml-llm
             crates/llm-cuda
@@ -40,15 +38,9 @@ jobs:
       - name: Compile shared ML contracts
         run: cargo test --manifest-path crates/hmmly-ml-core/Cargo.toml
 
-      - name: Compile shared CUDA runtime
-        run: cargo test --manifest-path crates/hmmly-compute-cuda/Cargo.toml --no-run
-
       # cudarc's dynamic-loading feature allows compilation without a GPU
       # or locally installed CUDA toolkit. Runtime kernel execution remains
       # a separate test that must run on an NVIDIA-equipped host.
-      - name: Compile backend-neutral compute contracts
-        run: cargo test --manifest-path crates/hmmly-compute/Cargo.toml
-
       - name: Compile CUDA backend and NVRTC kernels
         run: cargo test --manifest-path crates/llm-cuda/Cargo.toml --no-run
 
@@ -63,7 +55,6 @@ jobs:
         env:
           LLM_CUDA_NVRTC_CHECK: "1"
         run: |
-          cargo test --manifest-path crates/hmmly-compute-cuda/Cargo.toml
           cargo test --manifest-path crates/llm-cuda/Cargo.toml --lib -- every_class launch_tiles
 
       - name: Test LLM-specific parameter contracts
@@ -77,8 +68,6 @@ jobs:
 
       - name: Clippy shared compute and ML crates
         run: |
-          cargo clippy --manifest-path crates/hmmly-compute/Cargo.toml --all-targets -- -D warnings
-          cargo clippy --manifest-path crates/hmmly-compute-cuda/Cargo.toml --all-targets -- -D warnings
           cargo clippy --manifest-path crates/hmmly-ml-core/Cargo.toml --all-targets -- -D warnings
           cargo clippy --manifest-path crates/llm-cuda/Cargo.toml --all-targets -- -D warnings
           cargo clippy --manifest-path crates/hmmly-ml-llm/Cargo.toml --all-targets -- -D warnings

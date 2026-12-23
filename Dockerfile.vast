@@ -10,8 +10,6 @@ WORKDIR /src
 COPY Cargo.toml ./Cargo.toml
 COPY crates/llm-core ./crates/llm-core
 COPY crates/llm-gpu ./crates/llm-gpu
-COPY crates/hmmly-compute ./crates/hmmly-compute
-COPY crates/hmmly-compute-cuda ./crates/hmmly-compute-cuda
 COPY crates/hmmly-ml-core ./crates/hmmly-ml-core
 COPY crates/llm-cuda ./crates/llm-cuda
 COPY crates/hmmly-ml-llm ./crates/hmmly-ml-llm

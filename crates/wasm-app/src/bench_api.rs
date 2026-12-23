@@ -16,5 +16,5 @@ extern "C" {
 #[wasm_bindgen]
 pub fn bench_cpu() -> String {
     let mut clock = performance_now;
-    llm_core::bench::to_json(&llm_core::bench::run_cpu(&mut clock))
+    llm_core::bench::rows(&llm_core::bench::run_cpu(&mut clock), &[]).to_string()
 }

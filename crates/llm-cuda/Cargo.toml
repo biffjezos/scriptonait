@@ -13,8 +13,10 @@ crate-type = ["rlib"]
 
 [dependencies]
 llm-core = { path = "../llm-core" }
-hmmly-compute = { path = "../hmmly-compute" }
-hmmly-compute-cuda = { path = "../hmmly-compute-cuda" }
+hmmly-compute = { git = "https://github.com/biffjezos/hmmly-ml", rev = "fd03cd8a2cd73d0352f5714f424bebd5c35fb931" }
+hmmly-compute-cpu = { git = "https://github.com/biffjezos/hmmly-ml", rev = "fd03cd8a2cd73d0352f5714f424bebd5c35fb931" }
+hmmly-compute-cublas = { git = "https://github.com/biffjezos/hmmly-ml", rev = "fd03cd8a2cd73d0352f5714f424bebd5c35fb931" }
+hmmly-compute-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "fd03cd8a2cd73d0352f5714f424bebd5c35fb931" }
 cudarc = {
     version = "0.19.10",
     default-features = false,

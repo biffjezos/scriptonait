@@ -13,7 +13,10 @@ use std::sync::Arc;
 
 use cudarc::driver::{CudaFunction, CudaSlice, LaunchConfig, PushKernelArg};
 use hmmly_compute::{ComputeDevice, ComputeError, DeviceInfo};
-use hmmly_compute_cuda::{CudaRuntime, GpuClass, KernelSources, SourceFile};
+use hmmly_compute_cpu::{MatmulShape, Transpose};
+use hmmly_compute_cublas::CublasGemm;
+use hmmly_compute_cuda::{CudaRuntime, GpuClass, KernelOption, KernelSources, SourceFile};
+use llm_core::bench::BenchResult;
 use llm_core::config::Activation;
 
 macro_rules! kernel_file {
@@ -62,108 +65,117 @@ pub const KERNEL_SOURCES: KernelSources = KernelSources {
         (GpuClass::Hopper, kernel_file!("hopper.cu")),
         (GpuClass::Blackwell, kernel_file!("blackwell.cu")),
     ],
+    options: OPTIONS,
     headers: HEADERS,
 };
 
-/// A kernel set a class may run instead of its default: same kernels, a
-/// different matrix-multiply tile. Which one wins on a given card is a
-/// measurement (the Benchmark tab), never a guess made here.
-#[derive(Debug, Clone, Copy)]
-pub struct KernelVariant {
-    pub class: GpuClass,
-    pub sources: KernelSources,
+/// A class's own entry file, listed as an option so it is measured and can be
+/// chosen like any other. A test checks the id against the file's tile.
+macro_rules! entry_option {
+    ($class:expr, $id:literal, $file:literal) => {
+        KernelOption { id: $id, class: $class, entry: kernel_file!($file) }
+    };
 }
 
-impl KernelVariant {
-    /// The stable id, `tile_<BM>x<BN>_<TM>x<TN>_bk<BK>` with `_async` for the
-    /// asynchronous-copy kernels, read from the entry file so it cannot
-    /// disagree with what is compiled.
-    pub fn id(&self) -> String {
-        let entry = self.sources.entry_for(self.class).expect("a variant has an entry for its class").1.text;
-        let define = |name: &str| -> String {
-            entry
-                .lines()
-                .find_map(|line| line.strip_prefix(&format!("#define {name} ")))
-                .unwrap_or_else(|| panic!("{name} is not defined"))
-                .trim()
-                .to_string()
-        };
-        let suffix = if entry.contains("matmul_async") { "_async" } else { "" };
-        format!(
-            "tile_{}x{}_{}x{}_bk{}{suffix}",
-            define("LLM_BM"),
-            define("LLM_BN"),
-            define("LLM_TM"),
-            define("LLM_TN"),
-            define("LLM_BK")
-        )
-    }
-}
-
-/// An entry file written from its tile, so a variant is one line of the
+/// An entry file written from its tile, so an option is one line of the
 /// table below and not a file of its own. `tiled` or `async` names the
 /// matrix-multiply header: plain shared-memory loads, or asynchronous
 /// copies (sm_80 and newer).
-macro_rules! tile_variant {
-    ($class:expr, $bm:literal, $bn:literal, $tm:literal, $tn:literal, $bk:literal, $header:literal) => {
-        KernelVariant {
+macro_rules! tile_option {
+    ($class:expr, $bm:literal, $bn:literal, $tm:literal, $tn:literal, $bk:literal, tiled) => {
+        tile_option!(@ $class, $bm, $bn, $tm, $tn, $bk, "tiled", "")
+    };
+    ($class:expr, $bm:literal, $bn:literal, $tm:literal, $tn:literal, $bk:literal, async) => {
+        tile_option!(@ $class, $bm, $bn, $tm, $tn, $bk, "async", "_async")
+    };
+    (@ $class:expr, $bm:literal, $bn:literal, $tm:literal, $tn:literal, $bk:literal, $header:literal, $suffix:literal) => {
+        KernelOption {
+            id: concat!("tile_", $bm, "x", $bn, "_", $tm, "x", $tn, "_bk", $bk, $suffix),
             class: $class,
-            sources: KernelSources {
-                entries: &[(
-                    $class,
-                    SourceFile {
-                        name: concat!("tile_", $bm, "x", $bn, "_", $tm, "x", $tn, "_bk", $bk, ".cu"),
-                        text: concat!(
-                            "#define LLM_BM ",
-                            $bm,
-                            "\n#define LLM_BN ",
-                            $bn,
-                            "\n#define LLM_BK ",
-                            $bk,
-                            "\n#define LLM_TM ",
-                            $tm,
-                            "\n#define LLM_TN ",
-                            $tn,
-                            "\n#include \"common.cuh\"\n#include \"matmul_",
-                            $header,
-                            ".cuh\"\n"
-                        ),
-                    },
-                )],
-                headers: HEADERS,
+            entry: SourceFile {
+                name: concat!("tile_", $bm, "x", $bn, "_", $tm, "x", $tn, "_bk", $bk, ".cu"),
+                text: concat!(
+                    "#define LLM_BM ",
+                    $bm,
+                    "\n#define LLM_BN ",
+                    $bn,
+                    "\n#define LLM_BK ",
+                    $bk,
+                    "\n#define LLM_TM ",
+                    $tm,
+                    "\n#define LLM_TN ",
+                    $tn,
+                    "\n#include \"common.cuh\"\n#include \"matmul_",
+                    $header,
+                    ".cuh\"\n"
+                ),
             },
         }
     };
 }
 
-/// What each class may run besides its entry file's tile. Every one is the
-/// same kernel with a different tile, 256 threads, within 48 KB of static
+/// What each class may run: its entry file's tile first, then alternatives.
+/// Every one is the same kernel with a different tile, within 48 KB of static
 /// shared memory (a test checks it); the Benchmark tab says which is fastest
 /// on a given card.
-const ALTERNATIVES: &[KernelVariant] = &[
-    tile_variant!(GpuClass::Pascal, 128, 64, 8, 4, 8, "tiled"),
-    tile_variant!(GpuClass::Pascal, 128, 128, 8, 8, 8, "tiled"),
-    tile_variant!(GpuClass::Pascal, 128, 128, 8, 8, 16, "tiled"),
-    tile_variant!(GpuClass::Volta, 64, 64, 4, 4, 8, "tiled"),
-    tile_variant!(GpuClass::Volta, 128, 128, 8, 8, 8, "tiled"),
-    tile_variant!(GpuClass::Volta, 128, 128, 8, 8, 16, "tiled"),
-    tile_variant!(GpuClass::Turing, 128, 64, 8, 4, 8, "tiled"),
-    tile_variant!(GpuClass::Turing, 128, 128, 8, 8, 8, "tiled"),
-    tile_variant!(GpuClass::Ampere, 64, 64, 4, 4, 8, "async"),
-    tile_variant!(GpuClass::Ampere, 128, 128, 8, 8, 8, "async"),
-    tile_variant!(GpuClass::Ampere, 128, 128, 8, 8, 16, "async"),
-    tile_variant!(GpuClass::Ada, 128, 64, 8, 4, 8, "async"),
-    tile_variant!(GpuClass::Ada, 128, 128, 8, 8, 16, "async"),
-    tile_variant!(GpuClass::Hopper, 128, 64, 8, 4, 8, "async"),
-    tile_variant!(GpuClass::Hopper, 128, 128, 8, 8, 8, "async"),
-    tile_variant!(GpuClass::Blackwell, 128, 64, 8, 4, 8, "async"),
-    tile_variant!(GpuClass::Blackwell, 128, 128, 8, 8, 8, "async"),
+const OPTIONS: &[KernelOption] = &[
+    entry_option!(GpuClass::Pascal, "tile_64x64_4x4_bk8", "pascal.cu"),
+    entry_option!(GpuClass::Volta, "tile_128x64_8x4_bk8", "volta.cu"),
+    entry_option!(GpuClass::Turing, "tile_64x64_4x4_bk8", "turing.cu"),
+    entry_option!(GpuClass::Ampere, "tile_128x64_8x4_bk8_async", "ampere.cu"),
+    entry_option!(GpuClass::Ada, "tile_128x128_8x8_bk8_async", "ada.cu"),
+    entry_option!(GpuClass::Hopper, "tile_128x128_8x8_bk16_async", "hopper.cu"),
+    entry_option!(GpuClass::Blackwell, "tile_128x128_8x8_bk16_async", "blackwell.cu"),
+    tile_option!(GpuClass::Pascal, 128, 64, 8, 4, 8, tiled),
+    tile_option!(GpuClass::Pascal, 128, 128, 8, 8, 8, tiled),
+    tile_option!(GpuClass::Pascal, 128, 128, 8, 8, 16, tiled),
+    tile_option!(GpuClass::Volta, 64, 64, 4, 4, 8, tiled),
+    tile_option!(GpuClass::Volta, 128, 128, 8, 8, 8, tiled),
+    tile_option!(GpuClass::Volta, 128, 128, 8, 8, 16, tiled),
+    tile_option!(GpuClass::Turing, 128, 64, 8, 4, 8, tiled),
+    tile_option!(GpuClass::Turing, 128, 128, 8, 8, 8, tiled),
+    tile_option!(GpuClass::Ampere, 64, 64, 4, 4, 8, async),
+    tile_option!(GpuClass::Ampere, 128, 128, 8, 8, 8, async),
+    tile_option!(GpuClass::Ampere, 128, 128, 8, 8, 16, async),
+    tile_option!(GpuClass::Ada, 128, 64, 8, 4, 8, async),
+    tile_option!(GpuClass::Ada, 128, 128, 8, 8, 16, async),
+    tile_option!(GpuClass::Hopper, 128, 64, 8, 4, 8, async),
+    tile_option!(GpuClass::Hopper, 128, 128, 8, 8, 8, async),
+    tile_option!(GpuClass::Blackwell, 128, 64, 8, 4, 8, async),
+    tile_option!(GpuClass::Blackwell, 128, 128, 8, 8, 8, async),
 ];
 
-/// Everything `class` can run: its default first, then its alternatives.
-pub fn variants_for(class: GpuClass) -> Vec<KernelVariant> {
-    let default = KernelVariant { class, sources: KERNEL_SOURCES };
-    std::iter::once(default).chain(ALTERNATIVES.iter().filter(|v| v.class == class).copied()).collect()
+/// The option id of cuBLAS: the class's default kernels, with the matrix
+/// multiply run by the library.
+pub const CUBLAS: &str = hmmly_compute_cublas::OPTION_ID;
+
+/// The kernel options of `class`, its default first.
+pub fn variant_ids(class: GpuClass) -> Vec<&'static str> {
+    KERNEL_SOURCES.options_for(class).map(|option| option.id).collect()
+}
+
+/// The option to run for `benchmark` given what was measured, or `None` when
+/// none matched the reference. cuBLAS takes part only where it was measured,
+/// which needs its library.
+pub fn chosen(class: GpuClass, benchmark: &str, results: &[BenchResult]) -> Result<Option<&'static str>, ComputeError> {
+    let measured = results.iter().any(|r| r.benchmark == benchmark && r.option == CUBLAS);
+    let external: &[&'static str] = if measured { &[CUBLAS] } else { &[] };
+    KERNEL_SOURCES.chosen_option(class, benchmark, external, results, llm_core::bench::MATCH_TOLERANCE)
+}
+
+/// For each result, whether it is the option [`chosen`] takes on its shape.
+pub fn selected(class: GpuClass, results: &[BenchResult]) -> Result<Vec<bool>, ComputeError> {
+    results
+        .iter()
+        .map(|result| {
+            let same: Vec<_> = results
+                .iter()
+                .filter(|r| r.benchmark == result.benchmark && r.shape == result.shape)
+                .cloned()
+                .collect();
+            Ok(chosen(class, &result.benchmark, &same)? == Some(result.option.as_str()))
+        })
+        .collect()
 }
 
 /// The matrix-multiply tile each entry file defines (`LLM_BM`, `LLM_BN`,
@@ -213,6 +225,14 @@ struct Gemm {
     accumulate: bool,
 }
 
+/// The strides of a [`Gemm`] as cuBLAS's transpose flags: an operand whose
+/// faster-moving index has stride 1 is stored as written.
+fn transposes(g: &Gemm) -> (Transpose, Transpose) {
+    let flag = |stride: i32| if stride == 1 { Transpose::No } else { Transpose::Yes };
+    // A(m, k) = A[m * sam + k * sak]; B(k, n) = B[k * sbk + n * sbn].
+    (flag(g.a_strides.1), flag(g.b_strides.1))
+}
+
 pub struct CudaLlmDevice {
     runtime: CudaRuntime,
     _module: Arc<cudarc::driver::CudaModule>,
@@ -222,7 +242,9 @@ pub struct CudaLlmDevice {
     adamw_kernel: CudaFunction,
     gemm_kernel: CudaFunction,
     gemm_tile: GemmTile,
-    variant: String,
+    /// Runs the matrix multiply in place of `gemm_kernel` when chosen.
+    cublas: Option<CublasGemm>,
+    variant: &'static str,
     class: GpuClass,
     embedding_gather_kernel: CudaFunction,
     embedding_scatter_add_kernel: CudaFunction,
@@ -262,36 +284,62 @@ impl CudaLlmDevice {
         Self::with_preferred_variant(ordinal, None)
     }
 
-    /// The device running the kernel variant `preferred`, or the class's
-    /// default when none is named or the class has no such variant (a stored
-    /// choice from another card). Which one ran is [`Self::variant`].
+    /// The device running the kernel option `preferred`, or the class's
+    /// default when none is named or this card cannot run it (a stored
+    /// choice from another machine). Which one ran is [`Self::variant`].
     pub fn with_preferred_variant(ordinal: u32, preferred: Option<&str>) -> Result<Self, ComputeError> {
         let runtime = CudaRuntime::new(ordinal)?;
-        let variants = variants_for(runtime.class()?);
-        let chosen = preferred.and_then(|id| variants.iter().find(|v| v.id() == id)).unwrap_or(&variants[0]);
-        Self::from_runtime(runtime, &chosen.sources, chosen.id())
+        let class = runtime.class()?;
+        let cublas = match preferred {
+            Some(CUBLAS) => CublasGemm::new(&runtime)?,
+            _ => None,
+        };
+        let option = preferred.and_then(|id| KERNEL_SOURCES.option(class, id)).map(|o| o.id);
+        Self::from_runtime(runtime, option, cublas)
     }
 
-    /// The device running exactly the kernel variant `id` (see
-    /// [`variants_for`]); an error if the card's class has none.
+    /// The device running exactly the option `id` (one of [`variant_ids`], or
+    /// [`CUBLAS`]); an error if this card cannot run it.
     pub fn with_variant(ordinal: u32, id: &str) -> Result<Self, ComputeError> {
         let runtime = CudaRuntime::new(ordinal)?;
         let class = runtime.class()?;
-        let variant = variants_for(class).into_iter().find(|v| v.id() == id).ok_or_else(|| {
+        if id == CUBLAS {
+            let cublas = CublasGemm::new(&runtime)?
+                .ok_or_else(|| ComputeError::Unsupported("the cuBLAS library is not installed".into()))?;
+            return Self::from_runtime(runtime, None, Some(cublas));
+        }
+        let option = KERNEL_SOURCES.option(class, id).ok_or_else(|| {
             ComputeError::Unsupported(format!("the {} class has no kernel variant {id:?}", class.name()))
         })?;
-        Self::from_runtime(runtime, &variant.sources, variant.id())
+        Self::from_runtime(runtime, Some(option.id), None)
     }
 
-    /// The id of the kernel variant this device runs.
+    /// The id of the kernel option this device runs.
     pub fn variant(&self) -> &str {
-        &self.variant
+        self.variant
     }
 
-    fn from_runtime(runtime: CudaRuntime, sources: &KernelSources, variant: String) -> Result<Self, ComputeError> {
+    fn from_runtime(
+        runtime: CudaRuntime,
+        option: Option<&'static str>,
+        cublas: Option<CublasGemm>,
+    ) -> Result<Self, ComputeError> {
         let info = runtime.info().clone();
-        let compiled = runtime.compile_kernels(sources)?;
-        let gemm_tile = GemmTile::from_entry(sources.entry_for(compiled.class)?.1.text)?;
+        let class = runtime.class()?;
+        let id = match option {
+            Some(id) => id,
+            None => variant_ids(class)
+                .first()
+                .copied()
+                .ok_or_else(|| ComputeError::Unsupported(format!("no kernels for the {} class", class.name())))?,
+        };
+        let entry = KERNEL_SOURCES
+            .option(class, id)
+            .ok_or_else(|| ComputeError::Unsupported(format!("no kernel option {id:?}")))?
+            .entry;
+        let compiled = runtime.compile_selected(&KERNEL_SOURCES, Some(id))?;
+        let gemm_tile = GemmTile::from_entry(entry.text)?;
+        let variant = if cublas.is_some() { CUBLAS } else { id };
         let module = compiled.module;
 
         let zero_kernel =
@@ -353,6 +401,7 @@ impl CudaLlmDevice {
             adamw_kernel,
             gemm_kernel,
             gemm_tile,
+            cublas,
             variant,
             class: compiled.class,
             embedding_gather_kernel,
@@ -1204,6 +1253,18 @@ impl CudaLlmDevice {
         c: &mut CudaSlice<f32>,
         g: Gemm,
     ) -> Result<(), ComputeError> {
+        if let Some(cublas) = &self.cublas {
+            let shape = MatmulShape { rows: g.m, inner: g.k, cols: g.n };
+            let (a_op, b_op) = transposes(&g);
+            if !g.accumulate {
+                return cublas.matmul(a, a_op, b, b_op, shape, c);
+            }
+            // cuBLAS overwrites its output, so a sum goes through a buffer.
+            let count = self.checked_product(g.m, g.n)?;
+            let mut product = self.allocate_f32(count)?;
+            cublas.matmul(a, a_op, b, b_op, shape, &mut product)?;
+            return self.add_inplace(c, &product, count);
+        }
         let (m, n, k) = (self.dimension_i32(g.m)?, self.dimension_i32(g.n)?, self.dimension_i32(g.k)?);
         let accumulate = i32::from(g.accumulate);
         let stream = self.runtime.default_stream();
@@ -1262,45 +1323,105 @@ mod tests {
             .unwrap()
     }
 
-    /// Every variant of every class is a launchable tile: a whole number of
-    /// per-thread patches, at most 1024 threads, within static shared memory.
+    /// The tile an entry file defines, written as an option id.
+    fn id_of(entry: &str) -> String {
+        let suffix = if entry.contains("matmul_async") { "_async" } else { "" };
+        format!(
+            "tile_{}x{}_{}x{}_bk{}{suffix}",
+            defined(entry, "LLM_BM"),
+            defined(entry, "LLM_BN"),
+            defined(entry, "LLM_TM"),
+            defined(entry, "LLM_TN"),
+            defined(entry, "LLM_BK")
+        )
+    }
+
+    /// Every option of every class is a launchable tile named for what it
+    /// compiles: a whole number of per-thread patches, at most 1024 threads,
+    /// within static shared memory. The class's entry file is listed first.
     #[test]
-    fn every_variant_is_a_launchable_tile() {
+    fn every_option_is_a_launchable_tile() {
+        KERNEL_SOURCES.validate().unwrap();
         for class in GpuClass::ALL {
-            let variants = variants_for(class);
-            let ids: Vec<_> = variants.iter().map(|v| v.id()).collect();
-            assert_eq!(ids.len(), ids.iter().collect::<std::collections::HashSet<_>>().len(), "{ids:?}");
-            assert_eq!(
-                variants[0].sources.entry_for(class).unwrap().1.name,
-                KERNEL_SOURCES.entry_for(class).unwrap().1.name
-            );
-            for variant in variants {
-                let (entry_class, entry) = variant.sources.entry_for(class).unwrap();
-                assert_eq!(entry_class, class, "{} has its own entry file", variant.id());
-                let tile = GemmTile::from_entry(entry.text).unwrap();
-                let label = format!("{} {}", class.name(), variant.id());
+            let first = KERNEL_SOURCES.options_for(class).next().unwrap();
+            assert_eq!(first.entry.name, KERNEL_SOURCES.entry_for(class).unwrap().1.name);
+            for option in KERNEL_SOURCES.options_for(class) {
+                assert_eq!(option.id, id_of(option.entry.text), "{}", class.name());
+                let tile = GemmTile::from_entry(option.entry.text).unwrap();
+                let label = format!("{} {}", class.name(), option.id);
                 assert!(
                     tile.threads() <= 1024 && tile.bm.is_multiple_of(tile.tm) && tile.bn.is_multiple_of(tile.tn),
                     "{label}"
                 );
-                let bk = defined(entry.text, "LLM_BK");
-                let stages = if entry.text.contains("matmul_async") { 2 } else { 1 };
+                let bk = defined(option.entry.text, "LLM_BK");
+                let stages = if option.entry.text.contains("matmul_async") { 2 } else { 1 };
                 let shared_bytes = stages * bk * (tile.bm + tile.bn) * 4;
                 assert!(shared_bytes <= 48 * 1024, "{label} needs {shared_bytes} bytes of static shared memory");
             }
         }
     }
 
+    /// The strided product the kernel computes and the transposed product
+    /// cuBLAS is asked for read the same elements.
+    #[test]
+    fn cublas_reads_the_elements_the_kernel_would() {
+        let (m, n, k) = (3usize, 5usize, 4usize);
+        let a: Vec<f32> = (0..m * k).map(|i| i as f32 - 3.0).collect();
+        let b: Vec<f32> = (0..k * n).map(|i| 2.0 - i as f32).collect();
+        for a_strides in [(k as i32, 1), (1, m as i32)] {
+            for b_strides in [(n as i32, 1), (1, k as i32)] {
+                let g = Gemm { m, n, k, a_strides, b_strides, accumulate: false };
+                let at = |data: &[f32], s: (i32, i32), i: usize, j: usize| data[i * s.0 as usize + j * s.1 as usize];
+                let kernel: Vec<f32> = (0..m * n)
+                    .map(|c| (0..k).map(|i| at(&a, a_strides, c / n, i) * at(&b, b_strides, i, c % n)).sum())
+                    .collect();
+                let (a_op, b_op) = transposes(&g);
+                let shape = MatmulShape { rows: m, inner: k, cols: n };
+                let library = hmmly_compute_cpu::matmul_f32(&a, a_op, &b, b_op, shape).unwrap();
+                assert_eq!(kernel, library, "{a_strides:?} {b_strides:?}");
+            }
+        }
+    }
+
     #[test]
     fn variant_ids_are_the_published_ones() {
-        let ids = |class| variants_for(class).iter().map(KernelVariant::id).collect::<Vec<_>>();
         assert_eq!(
-            ids(GpuClass::Pascal),
+            variant_ids(GpuClass::Pascal),
             ["tile_64x64_4x4_bk8", "tile_128x64_8x4_bk8", "tile_128x128_8x8_bk8", "tile_128x128_8x8_bk16"]
         );
-        assert_eq!(ids(GpuClass::Ampere)[0], "tile_128x64_8x4_bk8_async");
-        assert_eq!(ids(GpuClass::Hopper)[0], "tile_128x128_8x8_bk16_async");
-        assert_eq!(ids(GpuClass::Turing), ["tile_64x64_4x4_bk8", "tile_128x64_8x4_bk8", "tile_128x128_8x8_bk8"]);
+        assert_eq!(variant_ids(GpuClass::Ampere)[0], "tile_128x64_8x4_bk8_async");
+        assert_eq!(variant_ids(GpuClass::Hopper)[0], "tile_128x128_8x8_bk16_async");
+        assert_eq!(
+            variant_ids(GpuClass::Turing),
+            ["tile_64x64_4x4_bk8", "tile_128x64_8x4_bk8", "tile_128x128_8x8_bk8"]
+        );
+    }
+
+    #[test]
+    fn the_faster_matching_option_is_chosen_including_cublas() {
+        use llm_core::bench::{ComputeBackend, Throughput};
+        let result = |option: &str, ms: f64, error: f64| BenchResult {
+            benchmark: "linear_fwd".into(),
+            option: option.into(),
+            device: DeviceInfo {
+                backend: ComputeBackend::Cuda,
+                ordinal: 0,
+                name: "card".into(),
+                total_memory_bytes: None,
+            },
+            gpu_class: Some("pascal".into()),
+            shape: vec![8, 8, 8],
+            median_ms: ms,
+            throughput: Throughput::Gflops(1.0),
+            parity_error: Some(error),
+        };
+        let results = [
+            result("tile_64x64_4x4_bk8", 10.0, 0.0),
+            result("tile_128x64_8x4_bk8", 2.0, 0.5),
+            result(CUBLAS, 5.0, 1e-5),
+        ];
+        assert_eq!(chosen(GpuClass::Pascal, "linear_fwd", &results).unwrap(), Some(CUBLAS));
+        assert_eq!(selected(GpuClass::Pascal, &results).unwrap(), [false, false, true]);
     }
 
     #[test]
@@ -1340,15 +1461,15 @@ mod tests {
             "llm_reduce_sumsq",
         ];
         for class in GpuClass::ALL {
-            for variant in variants_for(class) {
-                let text = variant.sources.resolve(class).unwrap();
+            for option in KERNEL_SOURCES.options_for(class) {
+                let text = KERNEL_SOURCES.resolve_option(class, option.id).unwrap();
                 for kernel in kernels {
                     assert_eq!(
                         text.matches(&format!(" {kernel}(")).count(),
                         1,
                         "{kernel} for {} {}",
                         class.name(),
-                        variant.id()
+                        option.id
                     );
                 }
             }
@@ -1368,10 +1489,11 @@ mod tests {
         let exact = [(GpuClass::Pascal, (6, 1)), (GpuClass::Ampere, (8, 6)), (GpuClass::Blackwell, (12, 0))];
         let targets = GpuClass::ALL.map(|class| (class, class.base_capability()));
         for (class, capability) in targets.into_iter().chain(exact) {
-            for variant in variants_for(class) {
-                let (ptx, _) = hmmly_compute_cuda::compile_ptx_for(&variant.sources, class, capability)
-                    .unwrap_or_else(|error| panic!("{} {} at {capability:?}: {error}", class.name(), variant.id()));
-                assert!(ptx.to_src().contains(".entry llm_gemm"), "{} {}", class.name(), variant.id());
+            for option in KERNEL_SOURCES.options_for(class) {
+                let (ptx, _) =
+                    hmmly_compute_cuda::compile_ptx_for_option(&KERNEL_SOURCES, class, capability, Some(option.id))
+                        .unwrap_or_else(|error| panic!("{} {} at {capability:?}: {error}", class.name(), option.id));
+                assert!(ptx.to_src().contains(".entry llm_gemm"), "{} {}", class.name(), option.id);
             }
             let (ptx, _) = hmmly_compute_cuda::compile_ptx_for(&KERNEL_SOURCES, class, capability)
                 .unwrap_or_else(|error| panic!("{} at {capability:?}: {error}", class.name()));

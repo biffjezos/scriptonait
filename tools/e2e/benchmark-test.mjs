@@ -8,7 +8,8 @@ const doc = {
 };
 const table = { ownerDocument: doc, children: [], textContent: '', appendChild(c) { this.children.push(c); } };
 const row = (variant, selected) => ({
-  backend: 'cuda', id: 'linear_fwd', variant, shape: '1x1x1', medianMs: 2, rate: 10, unit: 'GFLOP/s', maxError: 1e-6, selected,
+  benchmark: 'linear_fwd', option: variant, device: { backend: 'cuda' }, shape: [1, 1, 1],
+  median_ms: 2, throughput: { gflops: 10 }, parity_error: 1e-6, selected,
 });
 
 renderRows(table, [row('a', false), row('b', true)]);

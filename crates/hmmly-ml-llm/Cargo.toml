@@ -12,4 +12,4 @@ llm-core = { path = "../llm-core" }
 llm-cuda = { path = "../llm-cuda" }
 cudarc = { version = "0.19.10", default-features = false, features = ["std", "driver", "nvrtc", "cuda-12090", "dynamic-loading"] }
 hmmly-ml-core = { path = "../hmmly-ml-core" }
-hmmly-compute = { path = "../hmmly-compute" }
+hmmly-compute = { git = "https://github.com/biffjezos/hmmly-ml", rev = "fd03cd8a2cd73d0352f5714f424bebd5c35fb931" }

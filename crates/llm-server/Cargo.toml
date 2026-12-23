@@ -17,7 +17,7 @@ cuda = ["dep:hmmly-compute", "dep:llm-cuda", "dep:hmmly-ml-llm"]
 [dependencies]
 llm-core = { path = "../llm-core" }
 llm-gpu = { path = "../llm-gpu" }
-hmmly-compute = { path = "../hmmly-compute", optional = true }
+hmmly-compute = { git = "https://github.com/biffjezos/hmmly-ml", rev = "fd03cd8a2cd73d0352f5714f424bebd5c35fb931", optional = true }
 llm-cuda = { path = "../llm-cuda", optional = true }
 hmmly-ml-llm = { path = "../hmmly-ml-llm", optional = true }
 axum = { version = "0.7", features = ["json"] }

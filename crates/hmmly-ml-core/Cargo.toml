@@ -11,4 +11,4 @@ description = "Model-agnostic runtime, trainer, artifact and progress contracts"
 crate-type = ["rlib"]
 
 [dependencies]
-hmmly-compute = { path = "../hmmly-compute" }
+hmmly-compute = { git = "https://github.com/biffjezos/hmmly-ml", rev = "fd03cd8a2cd73d0352f5714f424bebd5c35fb931" }

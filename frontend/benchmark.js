@@ -2,18 +2,25 @@
 /// result per target. Nothing here knows about workers, servers or
 /// storage; the page hands in functions for those.
 ///
-/// A row is `{backend, id, variant, shape, medianMs, rate, unit, maxError,
-/// selected}`, the one shape every backend reports (see llm_core::bench).
-/// Which option wins is decided there, once; this only shows it.
+/// A row is a benchmark result as every backend reports it (`{benchmark,
+/// option, device, gpu_class, shape, median_ms, throughput, parity_error}`)
+/// plus `selected`. Which option wins is decided where it is measured; this
+/// only shows it.
+
+/// `{gflops: n}` or `{gigabytes_per_second: n}` as text.
+function throughput(value) {
+  const [[unit, n]] = Object.entries(value);
+  return `${n.toPrecision(3)} ${unit === 'gflops' ? 'GFLOP/s' : 'GB/s'}`;
+}
 
 const COLUMNS = [
-  ['backend', (r) => r.backend],
-  ['case', (r) => r.id],
-  ['variant', (r) => r.variant || ''],
-  ['shape', (r) => r.shape],
-  ['ms', (r) => r.medianMs.toFixed(2)],
-  ['rate', (r) => `${r.rate.toFixed(r.rate >= 100 ? 0 : 2)} ${r.unit}`],
-  ['error', (r) => (r.maxError == null ? '' : r.maxError.toExponential(1))],
+  ['backend', (r) => r.device.backend],
+  ['case', (r) => r.benchmark],
+  ['variant', (r) => (r.option === 'default' ? '' : r.option)],
+  ['shape', (r) => r.shape.join('x')],
+  ['ms', (r) => r.median_ms.toFixed(2)],
+  ['rate', (r) => throughput(r.throughput)],
+  ['error', (r) => (r.parity_error == null ? '' : r.parity_error.toExponential(1))],
 ];
 
 export function renderRows(table, rows) {
@@ -83,7 +90,8 @@ export function createBenchmarkTab({ table, targets, notice, onBusy = () => {}, 
   /// Show what a target stored last, without measuring.
   async function restore(name) {
     const rows = await targets[name].load();
-    if (rows) show(name, rows);
+    // Rows stored in an earlier shape are dropped; a new run replaces them.
+    if (rows) show(name, rows.filter((r) => r.benchmark));
   }
 
   return { run, restore, rows: () => Object.values(byTarget).flat() };
