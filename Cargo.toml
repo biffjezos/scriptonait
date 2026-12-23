@@ -12,7 +12,6 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
 
 # Native release builds — llm-core's tests. Speed, not size: nothing
 # built from this workspace is shipped to a browser. `crates/wasm-app` is
