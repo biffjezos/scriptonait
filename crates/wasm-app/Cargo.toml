@@ -16,7 +16,8 @@ edition = "2021"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-hmmly-tokenizer = { git = "https://github.com/biffjezos/hmmly-media", rev = "372472585c42cd9543f9ccd9a23ae81731912562" }
+hmmly-text = { git = "https://github.com/biffjezos/hmmly-media", rev = "e978811d792edc1e06bacb2ded7dbcafd84e0018" }
+hmmly-tokenizer = { git = "https://github.com/biffjezos/hmmly-media", rev = "e978811d792edc1e06bacb2ded7dbcafd84e0018" }
 llm-core = { path = "../llm-core" }
 llm-gpu = { path = "../llm-gpu" }
 wasm-bindgen = "0.2"

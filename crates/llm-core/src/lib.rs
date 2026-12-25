@@ -7,13 +7,10 @@ pub mod eval;
 pub mod generate;
 pub mod instruct;
 pub mod json;
-pub mod mix;
 pub mod model;
 pub mod ops;
 pub mod prep;
-pub mod qa;
 pub mod rng;
-pub mod screenplay;
 pub mod tokenizer;
 pub mod train;
 

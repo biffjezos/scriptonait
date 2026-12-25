@@ -26,8 +26,9 @@ pub use stats::SourceStats;
 use std::collections::{HashMap, VecDeque};
 
 use crate::ops::OrText;
-use crate::prep::{self, PreparedStats};
+use crate::prep;
 use crate::tokenizer;
+use hmmly_text::PreparedStats;
 use hmmly_tokenizer::Tokenizer;
 
 use sampling::WindowCursor;
