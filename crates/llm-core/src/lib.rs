@@ -9,7 +9,6 @@ pub mod instruct;
 pub mod json;
 pub mod model;
 pub mod ops;
-pub mod prep;
 pub mod rng;
 pub mod tokenizer;
 pub mod train;
