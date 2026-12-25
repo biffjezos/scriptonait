@@ -202,18 +202,18 @@ impl WasmLLM {
         self.0.borrow().gpu.is_some()
     }
 
-    /// Runs `llm_core::qa::check_generated` against `text`, returning
+    /// Runs `hmmly_text::qa::check_generated` against `text`, returning
     /// each note as `"[INFO] ..."`/`"[WARNING] ..."`.
     /// `target_word_count = 0` means "no target" (skips the length
     /// check).
     pub fn qa_check(&self, text: String, target_word_count: u32) -> Vec<String> {
         let target = if target_word_count == 0 { None } else { Some(target_word_count as usize) };
-        llm_core::qa::check_generated(&text, target)
+        hmmly_text::qa::check_generated(&text, target)
             .into_iter()
             .map(|note| {
                 let prefix = match note.severity {
-                    llm_core::qa::Severity::Info => "INFO",
-                    llm_core::qa::Severity::Warning => "WARNING",
+                    hmmly_text::qa::Severity::Info => "INFO",
+                    hmmly_text::qa::Severity::Warning => "WARNING",
                 };
                 format!("[{prefix}] {}", note.message)
             })

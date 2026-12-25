@@ -4,7 +4,7 @@
 //! request that would have asked for the chunk it's paired with.
 
 use super::{Form, Request};
-use crate::screenplay;
+use hmmly_text::screenplay;
 
 /// The request that would have asked for `text`: its detected form, its
 /// own length, and `subject` when the source supplies one (its title and

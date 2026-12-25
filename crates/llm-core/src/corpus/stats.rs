@@ -60,13 +60,13 @@ impl Corpus {
     /// Counted in tokens rather than in sources, because one novel and
     /// twenty scenes are not a balanced corpus however the file count
     /// reads. Kinds with no text at all are left out.
-    pub fn mix(&self) -> Vec<(crate::mix::SourceKind, usize)> {
-        let mut totals: Vec<(crate::mix::SourceKind, usize)> = Vec::new();
+    pub fn mix(&self) -> Vec<(hmmly_text::source_kind::SourceKind, usize)> {
+        let mut totals: Vec<(hmmly_text::source_kind::SourceKind, usize)> = Vec::new();
         for id in &self.order {
             let (Some(text), Some(tokens)) = (self.cleaned_text.get(id), self.sources.get(id)) else {
                 continue;
             };
-            let kind = crate::mix::classify(text);
+            let kind = hmmly_text::source_kind::classify(text);
             match totals.iter_mut().find(|(k, _)| *k == kind) {
                 Some((_, count)) => *count += tokens.len(),
                 None => totals.push((kind, tokens.len())),
