@@ -6,7 +6,7 @@
 use crate::config::ModelConfig;
 use crate::generate::{self, SamplingConfig, StopReason};
 use crate::model::ModelWeights;
-use crate::tokenizer::Tokenizer;
+use hmmly_tokenizer::Tokenizer;
 
 use super::Request;
 

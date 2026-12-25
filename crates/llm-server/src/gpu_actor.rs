@@ -24,12 +24,12 @@ use tokio::sync::{broadcast, oneshot};
 
 use hmmly_compute::ComputeDevice;
 use hmmly_ml_llm::CudaLlmTrainer;
+use hmmly_tokenizer::Tokenizer;
 use llm_core::checkpoint::{Checkpoint, WeightDtype};
 use llm_core::config::ModelConfig;
 use llm_core::corpus::Corpus;
 use llm_core::model::ModelWeights;
 use llm_core::rng::Rng;
-use llm_core::tokenizer::Tokenizer;
 use llm_core::train::TrainConfig;
 use llm_cuda::CudaLlmDevice;
 use llm_gpu::{GpuContext, GpuTrainer};
@@ -835,7 +835,7 @@ enum Command {
         session_id: SessionId,
         /// 0 asks for the size computed from the model's shape and the corpus.
         vocab_size: usize,
-        kind: llm_core::tokenizer::TokenizerKind,
+        kind: hmmly_tokenizer::TokenizerKind,
         /// Told how far the learning has got, for the status poll.
         job: Arc<crate::jobs::Job>,
         reply: oneshot::Sender<Result<(usize, f64), String>>,
@@ -984,7 +984,7 @@ impl GpuActorHandle {
         &self,
         session_id: SessionId,
         vocab_size: usize,
-        kind: llm_core::tokenizer::TokenizerKind,
+        kind: hmmly_tokenizer::TokenizerKind,
         job: Arc<crate::jobs::Job>,
     ) -> Result<(usize, f64), String> {
         self.call(|reply| Command::LearnVocabulary { session_id, vocab_size, kind, job, reply }).await?
@@ -1324,11 +1324,11 @@ fn handle(
             } else {
                 session.config.auto_vocab_size(session.corpus.cleaned_chars())
             };
-            let options = llm_core::tokenizer::TrainOptions { kind, vocab_size: target };
+            let options = hmmly_tokenizer::TrainOptions { kind, vocab_size: target };
             let learned = session.corpus.learn_vocabulary(options, vocabularies, &mut |p| {
                 let phase = match p.phase {
-                    llm_core::tokenizer::TrainPhase::Counting => "counting",
-                    llm_core::tokenizer::TrainPhase::Learning => "learning",
+                    hmmly_tokenizer::TrainPhase::Counting => "counting",
+                    hmmly_tokenizer::TrainPhase::Learning => "learning",
                 };
                 job.report(phase, p.done, p.total);
             });

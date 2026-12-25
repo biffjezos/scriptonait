@@ -1,7 +1,7 @@
 //! Text preparation: turns raw source text (pasted, uploaded, or fetched
 //! from a URL) into clean training text.
 
-use crate::tokenizer::Tokenizer;
+use hmmly_tokenizer::Tokenizer;
 
 /// Very small, dependency-free HTML-to-text pass: drops `<script>`/`<style>`
 /// bodies entirely, strips all other tags, and decodes the handful of named

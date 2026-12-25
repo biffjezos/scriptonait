@@ -14,7 +14,7 @@
 //!            echoing: Plato's allegory of the cave STORY <the text> EOS
 //! ```
 //!
-//! `TASK` and `STORY` are single tokens (see `hmmly-ml-llm-tokenizer`), so the
+//! `TASK` and `STORY` are single tokens (see `hmmly-tokenizer`), so the
 //! boundary between "what was asked" and "the answer" is unambiguous and
 //! costs two tokens rather than a paragraph of prompt scaffolding.
 //! Training examples in this format are synthesized from the corpus by
@@ -33,7 +33,8 @@ mod synthesize;
 pub use length_guard::{generate_response, LengthGuard, Response, ResponseSession};
 pub use synthesize::{request_for_text, synthesize_examples};
 
-use crate::tokenizer::{self, Tokenizer};
+use crate::tokenizer;
+use hmmly_tokenizer::Tokenizer;
 
 /// The kind of thing being asked for. This is what the model conditions
 /// its formatting on: prose paragraphs versus scene headings and
@@ -109,9 +110,9 @@ impl Request {
     /// Token ids for the instruction, ending with `STORY` — feed this to
     /// the generator and it produces the answer.
     pub fn to_prompt_tokens(&self, tokenizer: &Tokenizer) -> Vec<u32> {
-        let mut tokens = vec![tokenizer::BOS, tokenizer::TASK];
+        let mut tokens = vec![hmmly_tokenizer::BOS, hmmly_tokenizer::TASK];
         tokens.extend(tokenizer::encode(tokenizer, &self.instruction()));
-        tokens.push(tokenizer::STORY);
+        tokens.push(hmmly_tokenizer::STORY);
         tokens
     }
 
@@ -120,7 +121,7 @@ impl Request {
     pub fn to_training_tokens(&self, tokenizer: &Tokenizer, answer: &str) -> Vec<u32> {
         let mut tokens = self.to_prompt_tokens(tokenizer);
         tokens.extend(tokenizer::encode(tokenizer, answer));
-        tokens.push(tokenizer::EOS);
+        tokens.push(hmmly_tokenizer::EOS);
         tokens
     }
 }
@@ -181,9 +182,9 @@ mod tests {
         let t = Tokenizer::byte_level();
         let request = full();
         let tokens = request.to_prompt_tokens(&t);
-        assert_eq!(tokens[0], tokenizer::BOS);
-        assert_eq!(tokens[1], tokenizer::TASK);
-        assert_eq!(*tokens.last().unwrap(), tokenizer::STORY);
+        assert_eq!(tokens[0], hmmly_tokenizer::BOS);
+        assert_eq!(tokens[1], hmmly_tokenizer::TASK);
+        assert_eq!(*tokens.last().unwrap(), hmmly_tokenizer::STORY);
         // The instruction survives a round trip, since it's what the
         // model has to read.
         let body = tokenizer::decode(&t, &tokens[2..tokens.len() - 1]).unwrap();
@@ -194,7 +195,7 @@ mod tests {
     fn training_tokens_end_the_document() {
         let t = Tokenizer::byte_level();
         let tokens = Request::plain("a story about rain").to_training_tokens(&t, "It rained.");
-        assert_eq!(*tokens.last().unwrap(), tokenizer::EOS);
+        assert_eq!(*tokens.last().unwrap(), hmmly_tokenizer::EOS);
         assert!(tokenizer::decode(&t, &tokens).unwrap().ends_with("It rained."));
     }
 }

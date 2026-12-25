@@ -1,13 +1,13 @@
-//! The tokenizers are owned by hmmly-ml (`hmmly-ml-llm-tokenizer`): byte-level
-//! BPE and unigram behind one [`Tokenizer`]. This module re-exports them
-//! under the path the rest of the workspace uses, so there is one definition.
+//! The two calls on [`Tokenizer`] the workspace shares. The tokenizers
+//! themselves are `hmmly-tokenizer`'s.
 //!
 //! Plain encoding cannot fail (only dropout has preconditions), so [`encode`]
-//! returns the ids directly. Decoding fails on an id the vocabulary lacks, and
-//! training on a vocabulary above the maximum; callers turn those errors into
-//! text with [`crate::ops::OrText`].
+//! returns the ids directly. Decoding fails on an id the vocabulary lacks;
+//! callers turn that error into text with [`crate::ops::OrText`].
 
-pub use hmmly_ml_llm_tokenizer::*;
+use hmmly_tokenizer::{Encoding, Tokenizer};
+#[cfg(test)]
+use hmmly_tokenizer::{TokenizerKind, TrainOptions};
 
 use crate::ops::OrText;
 

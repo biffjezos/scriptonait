@@ -19,7 +19,8 @@ use crate::config::ModelConfig;
 use crate::model::{self, GenCache, ModelWeights};
 use crate::ops;
 use crate::rng::Rng;
-use crate::tokenizer::{self, Tokenizer};
+use crate::tokenizer;
+use hmmly_tokenizer::Tokenizer;
 
 /// How a token is picked from a row of logits.
 #[derive(Debug, Clone, PartialEq)]
@@ -141,7 +142,7 @@ impl<'a> Generator<'a> {
         // trained "start of document" signal rather than filler — and
         // `decode` drops it, so it never appears in the output.
         if tokens.is_empty() {
-            tokens.push(tokenizer::BOS);
+            tokens.push(hmmly_tokenizer::BOS);
         }
         if tokens.len() > config.context_len {
             tokens = tokens[tokens.len() - config.context_len..].to_vec();
@@ -166,7 +167,7 @@ impl<'a> Generator<'a> {
     pub fn step(&mut self, sampling: &SamplingConfig) -> Result<Option<u32>, String> {
         let recent = self.recent_tokens(sampling.repetition_window);
         let next = sample_with(&self.next_logits, sampling, &recent, &mut self.rng);
-        if next == tokenizer::EOS {
+        if next == hmmly_tokenizer::EOS {
             return Ok(None);
         }
         self.advance(next)?;
@@ -347,7 +348,7 @@ pub fn sample_with(logits: &[f32], sampling: &SamplingConfig, recent: &[u32], rn
         for (id, l) in work.iter_mut().enumerate() {
             // End-of-text is always allowed: it is how a generation
             // stops, and it is a special token rather than text.
-            if id as u32 != tokenizer::EOS && !allowed.get(id).copied().unwrap_or(true) {
+            if id as u32 != hmmly_tokenizer::EOS && !allowed.get(id).copied().unwrap_or(true) {
                 *l = f32::NEG_INFINITY;
             }
         }
@@ -366,7 +367,7 @@ pub fn sample_with(logits: &[f32], sampling: &SamplingConfig, recent: &[u32], rn
 
     if sampling.temperature <= 0.0 {
         // An empty row has nothing to pick: end the text.
-        return ops::argmax(&work).map_or(tokenizer::EOS, |index| index as u32);
+        return ops::argmax(&work).map_or(hmmly_tokenizer::EOS, |index| index as u32);
     }
     for l in work.iter_mut() {
         *l /= sampling.temperature;

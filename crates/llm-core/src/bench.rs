@@ -7,7 +7,8 @@
 
 use crate::ops::{attention_fwd, linear_fwd, AttentionShape, HeadLayout};
 use crate::rng::Rng;
-use crate::tokenizer::{self, Tokenizer};
+use crate::tokenizer;
+use hmmly_tokenizer::Tokenizer;
 
 /// One measured case: `rate` is `work / median seconds` in `unit`. The one
 /// shape every backend reports in, whichever machine measured it.
@@ -168,7 +169,7 @@ pub fn run_cpu(clock: Clock) -> Vec<BenchResult> {
     let text: String = (0..60000)
         .map(|_| format!("{} ", words[rng.gen_range(words.len()).expect("the word list is not empty")]))
         .collect();
-    let options = tokenizer::TrainOptions { kind: tokenizer::TokenizerKind::Bpe, vocab_size: 1000 };
+    let options = hmmly_tokenizer::TrainOptions { kind: hmmly_tokenizer::TokenizerKind::Bpe, vocab_size: 1000 };
     let tok = Tokenizer::train(&[&text], options, &mut |_| {}).expect("the bench vocabulary is within bounds");
     let ms = median_ms(clock, 3, || {
         std::hint::black_box(tokenizer::encode(&tok, &text));

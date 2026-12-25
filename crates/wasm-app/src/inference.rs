@@ -333,7 +333,7 @@ impl WasmLLM {
             // to be cut down to the last context_len tokens first, not
             // prefilled whole.
             if prompt_tokens.is_empty() {
-                prompt_tokens.push(llm_core::tokenizer::BOS);
+                prompt_tokens.push(hmmly_tokenizer::BOS);
             }
             if prompt_tokens.len() > inner.config.context_len {
                 let start = prompt_tokens.len() - inner.config.context_len;
@@ -372,7 +372,7 @@ impl WasmLLM {
         for _ in 0..max_new_tokens {
             let window = recent.len().saturating_sub(sampling.repetition_window);
             let next = llm_core::generate::sample_with(&logits, sampling, &recent[window..], &mut rng);
-            if next == llm_core::tokenizer::EOS {
+            if next == hmmly_tokenizer::EOS {
                 stop_reason = StopReason::EndOfText;
                 break;
             }
