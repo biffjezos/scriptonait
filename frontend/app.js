@@ -2203,13 +2203,12 @@ $('file-input').addEventListener('change', async (event) => {
       kind: 'file',
       read: async () => {
         const bytes = new Uint8Array(await file.arrayBuffer());
-        const type = ingest.detectType(bytes, file.type, name);
+        const type = await ingest.detectType(bytes, file.type);
         // Plain text is read exactly as it always was; only formats that
         // are not text need converting.
         if (type === 'text') return file.text();
         return ingest.bytesToPlainText(bytes, {
           contentType: file.type,
-          name,
           maxLineChars: readImportOptions().maxLineChars,
         });
       },

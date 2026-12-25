@@ -17,8 +17,8 @@ crate-type = ["rlib"]
 native-trainer = []
 
 [dependencies]
-hmmly-text = { git = "https://github.com/biffjezos/hmmly-media", rev = "e978811d792edc1e06bacb2ded7dbcafd84e0018" }
+hmmly-text = { git = "https://github.com/biffjezos/hmmly-media", rev = "06410e0f2572bcd58478172b2681e83a44b7b92f" }
 # The LLM numerics (RNG, RMSNorm, feed-forward activations) are owned by
 # hmmly-ml; this crate adopts them by pinned revision instead of keeping a copy.
 hmmly-ml-llm-ops = { git = "https://github.com/biffjezos/hmmly-ml", rev = "d9e172e73249e3e325b6446ab85710dcf6063de8" }
-hmmly-tokenizer = { git = "https://github.com/biffjezos/hmmly-media", rev = "e978811d792edc1e06bacb2ded7dbcafd84e0018" }
+hmmly-tokenizer = { git = "https://github.com/biffjezos/hmmly-media", rev = "06410e0f2572bcd58478172b2681e83a44b7b92f" }

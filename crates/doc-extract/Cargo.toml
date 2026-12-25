@@ -15,6 +15,7 @@ edition = "2021"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+hmmly-doc = { git = "https://github.com/biffjezos/hmmly-media", rev = "06410e0f2572bcd58478172b2681e83a44b7b92f" }
 wasm-bindgen = "0.2"
 # Readability port: finds the main content of a web page and drops the
 # menus, sidebars, footers and ads around it.
