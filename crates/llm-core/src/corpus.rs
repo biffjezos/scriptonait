@@ -26,7 +26,6 @@ pub use stats::SourceStats;
 use std::collections::{HashMap, VecDeque};
 
 use crate::ops::OrText;
-use crate::prep;
 use crate::tokenizer;
 use hmmly_text::PreparedStats;
 use hmmly_tokenizer::Tokenizer;
@@ -288,7 +287,8 @@ impl Corpus {
 
     /// Clean, tokenize, and store (or replace) one source's text.
     pub fn upsert(&mut self, id: &str, raw_text: &str, is_html: bool) -> PreparedStats {
-        let (cleaned, tokens, stats) = prep::prepare(&self.tokenizer, raw_text, is_html);
+        let (cleaned, tokens, stats) = hmmly_text::prepare(&self.tokenizer, raw_text, is_html)
+            .expect("plain encoding has no preconditions to fail");
         let wrapped = hmmly_tokenizer::wrap_with_boundaries(&tokens);
         if !self.sources.contains_key(id) {
             self.order.push(id.to_string());
