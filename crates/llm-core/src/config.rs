@@ -22,8 +22,8 @@
 //! small and cheap even as `context_len` is pushed up to fit a whole scene
 //! or chapter.
 
-use crate::tokenizer::BASE_VOCAB_SIZE;
 pub use hmmly_ml_llm_ops::Activation;
+use hmmly_tokenizer::BASE_VOCAB_SIZE;
 
 /// Output rows/columns per workgroup in `llm-gpu`'s tiled matmul kernels
 /// (see `crates/llm-gpu/src/shaders/linear.wgsl`'s own `TILE` constant,

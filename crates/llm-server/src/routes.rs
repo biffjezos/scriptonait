@@ -15,8 +15,8 @@ use base64::Engine;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
+use hmmly_tokenizer::Tokenizer;
 use llm_core::config::{LayerSharing, ModelConfig};
-use llm_core::tokenizer::Tokenizer;
 
 use crate::auth;
 use crate::gpu_actor::{self, TrainSettings, TrainStream};
@@ -302,7 +302,7 @@ async fn learn_vocabulary(
     Path(id): Path<String>,
     Json(req): Json<LearnVocabularyRequest>,
 ) -> Response {
-    let kind = match llm_core::tokenizer::TokenizerKind::from_name(&req.tokenizer) {
+    let kind = match hmmly_tokenizer::TokenizerKind::from_name(&req.tokenizer) {
         Ok(kind) => kind,
         Err(err) => return error_response(StatusCode::BAD_REQUEST, format!("tokenizer {:?}: {err}", req.tokenizer)),
     };

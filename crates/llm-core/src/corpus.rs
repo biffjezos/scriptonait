@@ -27,7 +27,8 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::ops::OrText;
 use crate::prep::{self, PreparedStats};
-use crate::tokenizer::{self, Tokenizer};
+use crate::tokenizer;
+use hmmly_tokenizer::Tokenizer;
 
 use sampling::WindowCursor;
 
@@ -176,7 +177,7 @@ impl Default for Corpus {
 /// MLP. Somebody pasting one scene gets a small vocabulary; somebody
 /// loading a shelf of scripts gets the ceiling.
 pub fn suggested_vocab_size(chars: usize) -> usize {
-    (tokenizer::BASE_VOCAB_SIZE + chars / 200).max(512)
+    (hmmly_tokenizer::BASE_VOCAB_SIZE + chars / 200).max(512)
 }
 
 impl Corpus {
@@ -227,7 +228,7 @@ impl Corpus {
         for id in ids {
             if let Some(cleaned) = self.cleaned_text.get(&id).cloned() {
                 let tokens = tokenizer::encode(&self.tokenizer, &cleaned);
-                self.sources.insert(id, tokenizer::wrap_with_boundaries(&tokens));
+                self.sources.insert(id, hmmly_tokenizer::wrap_with_boundaries(&tokens));
             }
         }
         self.dirty = true;
@@ -247,9 +248,9 @@ impl Corpus {
     /// text to learn from.
     pub fn learn_vocabulary(
         &mut self,
-        options: tokenizer::TrainOptions,
+        options: hmmly_tokenizer::TrainOptions,
         cache: &VocabularyCache,
-        report: &mut dyn FnMut(crate::tokenizer::TrainProgress),
+        report: &mut dyn FnMut(hmmly_tokenizer::TrainProgress),
     ) -> Result<Option<usize>, String> {
         let texts: Vec<&str> =
             self.order.iter().filter_map(|id| self.cleaned_text.get(id).map(|s| s.as_str())).collect();
@@ -287,7 +288,7 @@ impl Corpus {
     /// Clean, tokenize, and store (or replace) one source's text.
     pub fn upsert(&mut self, id: &str, raw_text: &str, is_html: bool) -> PreparedStats {
         let (cleaned, tokens, stats) = prep::prepare(&self.tokenizer, raw_text, is_html);
-        let wrapped = tokenizer::wrap_with_boundaries(&tokens);
+        let wrapped = hmmly_tokenizer::wrap_with_boundaries(&tokens);
         if !self.sources.contains_key(id) {
             self.order.push(id.to_string());
             self.sample_counts.entry(id.to_string()).or_insert(0);
@@ -309,7 +310,7 @@ impl Corpus {
     /// `train::Trainer`: nothing outside that native trainer calls this.
     ///
     /// `tokens` is stored as given, so the caller owns the framing:
-    /// `tokenizer::wrap_with_boundaries` for a plain document, or
+    /// `hmmly_tokenizer::wrap_with_boundaries` for a plain document, or
     /// `instruct::Request::to_training_tokens` for an instruction
     /// example.
     #[cfg(feature = "native-trainer")]
@@ -364,11 +365,11 @@ struct VocabularyKey {
     fingerprint: u64,
     bytes: usize,
     texts: usize,
-    options: tokenizer::TrainOptions,
+    options: hmmly_tokenizer::TrainOptions,
 }
 
 impl VocabularyKey {
-    fn of(texts: &[&str], options: tokenizer::TrainOptions) -> Self {
+    fn of(texts: &[&str], options: hmmly_tokenizer::TrainOptions) -> Self {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         for text in texts {
@@ -398,8 +399,8 @@ impl VocabularyCache {
     fn learn(
         &self,
         texts: &[&str],
-        options: tokenizer::TrainOptions,
-        report: &mut dyn FnMut(crate::tokenizer::TrainProgress),
+        options: hmmly_tokenizer::TrainOptions,
+        report: &mut dyn FnMut(hmmly_tokenizer::TrainProgress),
     ) -> Result<Tokenizer, String> {
         let key = VocabularyKey::of(texts, options);
         let kept = self.entries.lock().unwrap().iter().find(|(k, _)| *k == key).map(|(_, bytes)| bytes.clone());
@@ -444,8 +445,8 @@ mod tests {
         assert!(c.total_tokens() > first_len);
     }
 
-    fn bpe(vocab_size: usize) -> tokenizer::TrainOptions {
-        tokenizer::TrainOptions { kind: tokenizer::TokenizerKind::Bpe, vocab_size }
+    fn bpe(vocab_size: usize) -> hmmly_tokenizer::TrainOptions {
+        hmmly_tokenizer::TrainOptions { kind: hmmly_tokenizer::TokenizerKind::Bpe, vocab_size }
     }
 
     #[test]
@@ -458,7 +459,7 @@ mod tests {
             .learn_vocabulary(bpe(600), &VocabularyCache::new(), &mut |_| {})
             .unwrap()
             .expect("there is text to learn from");
-        assert!(vocab > tokenizer::BASE_VOCAB_SIZE, "no merges were learned");
+        assert!(vocab > hmmly_tokenizer::BASE_VOCAB_SIZE, "no merges were learned");
         let after = c.total_tokens();
         assert!(after < before, "expected fewer tokens after BPE, {before} -> {after}");
     }
@@ -488,18 +489,18 @@ mod tests {
         let text = "INT. KITCHEN - DAY\n\nJANE\nWhere were you?\n\nJOHN\nOut.\n".repeat(40);
         c.upsert("a", &text, false);
         let before = c.total_tokens();
-        let options = tokenizer::TrainOptions { kind: tokenizer::TokenizerKind::Unigram, vocab_size: 600 };
+        let options = hmmly_tokenizer::TrainOptions { kind: hmmly_tokenizer::TokenizerKind::Unigram, vocab_size: 600 };
         let vocab = c.learn_vocabulary(options, &VocabularyCache::new(), &mut |_| {}).unwrap().unwrap();
-        assert!(vocab > tokenizer::BASE_VOCAB_SIZE, "no pieces were learned");
-        assert_eq!(c.tokenizer().kind(), tokenizer::TokenizerKind::Unigram);
+        assert!(vocab > hmmly_tokenizer::BASE_VOCAB_SIZE, "no pieces were learned");
+        assert_eq!(c.tokenizer().kind(), hmmly_tokenizer::TokenizerKind::Unigram);
         assert!(c.total_tokens() < before);
     }
 
     #[test]
     fn the_kind_is_part_of_the_cache_key() {
         let texts = ["ab", "c"];
-        let bpe = tokenizer::TrainOptions { kind: tokenizer::TokenizerKind::Bpe, vocab_size: 300 };
-        let unigram = tokenizer::TrainOptions { kind: tokenizer::TokenizerKind::Unigram, vocab_size: 300 };
+        let bpe = hmmly_tokenizer::TrainOptions { kind: hmmly_tokenizer::TokenizerKind::Bpe, vocab_size: 300 };
+        let unigram = hmmly_tokenizer::TrainOptions { kind: hmmly_tokenizer::TokenizerKind::Unigram, vocab_size: 300 };
         assert!(VocabularyKey::of(&texts, bpe) != VocabularyKey::of(&texts, unigram));
     }
 
@@ -525,8 +526,8 @@ mod tests {
 mod vocabulary_cache_tests {
     use super::*;
 
-    fn bpe(vocab_size: usize) -> tokenizer::TrainOptions {
-        tokenizer::TrainOptions { kind: tokenizer::TokenizerKind::Bpe, vocab_size }
+    fn bpe(vocab_size: usize) -> hmmly_tokenizer::TrainOptions {
+        hmmly_tokenizer::TrainOptions { kind: hmmly_tokenizer::TokenizerKind::Bpe, vocab_size }
     }
 
     #[test]

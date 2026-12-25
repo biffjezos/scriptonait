@@ -7,11 +7,11 @@ use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
 
+use hmmly_tokenizer::Tokenizer;
 use llm_core::checkpoint::{Checkpoint, WeightDtype};
 use llm_core::corpus::Corpus;
 use llm_core::model::ModelWeights;
 use llm_core::rng::Rng;
-use llm_core::tokenizer::Tokenizer;
 use llm_core::train::TrainConfig;
 
 use crate::dto::ModelInfo;

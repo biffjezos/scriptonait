@@ -250,7 +250,7 @@ impl Corpus {
         let mut window = request.to_prompt_tokens(&self.tokenizer);
         // The prompt opens with BOS; the body may too (a source's first
         // window), and one document start per example is enough.
-        let skip = usize::from(body.first() == Some(&crate::tokenizer::BOS));
+        let skip = usize::from(body.first() == Some(&hmmly_tokenizer::BOS));
         window.extend_from_slice(&body[skip..]);
         window.truncate(context_len + 1);
         // A prompt longer than the context leaves nothing to learn from;
@@ -475,7 +475,6 @@ pub(super) fn fnv1a(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tokenizer;
 
     #[test]
     fn instruction_share_frames_windows_and_off_changes_nothing() {
@@ -489,9 +488,9 @@ mod tests {
         let ctx = 64;
         let a = plain.sample_batch(1, ctx, &mut Rng::seed_from_u64(7)).unwrap();
         let b = framed.sample_batch(1, ctx, &mut Rng::seed_from_u64(7)).unwrap();
-        assert!(!a.inputs.contains(&crate::tokenizer::TASK));
-        assert!(b.inputs.contains(&crate::tokenizer::TASK));
-        assert!(b.inputs.contains(&crate::tokenizer::STORY));
+        assert!(!a.inputs.contains(&hmmly_tokenizer::TASK));
+        assert!(b.inputs.contains(&hmmly_tokenizer::TASK));
+        assert!(b.inputs.contains(&hmmly_tokenizer::STORY));
         assert_eq!(b.inputs.len(), ctx);
         assert_eq!(&b.inputs[1..], &b.targets[..ctx - 1]);
         let mut off = Corpus::new();
@@ -722,7 +721,7 @@ mod tests {
         let trials = 500;
         for _ in 0..trials {
             let batch = c.sample_batch(1, 16, &mut rng).unwrap();
-            if batch.inputs[0] == tokenizer::BOS {
+            if batch.inputs[0] == hmmly_tokenizer::BOS {
                 boundary_hits += 1;
             }
         }
@@ -743,13 +742,13 @@ mod tests {
         let mut rng = Rng::seed_from_u64(3);
         for _ in 0..10 {
             let batch = c.sample_batch(1, 16, &mut rng).unwrap();
-            assert_eq!(batch.inputs[0], tokenizer::BOS, "rate of 1.0 should always land on a boundary");
+            assert_eq!(batch.inputs[0], hmmly_tokenizer::BOS, "rate of 1.0 should always land on a boundary");
         }
         c.set_boundary_sample_rate(0.0);
         let mut boundary_hits = 0;
         for _ in 0..200 {
             let batch = c.sample_batch(1, 16, &mut rng).unwrap();
-            if batch.inputs[0] == tokenizer::BOS {
+            if batch.inputs[0] == hmmly_tokenizer::BOS {
                 boundary_hits += 1;
             }
         }

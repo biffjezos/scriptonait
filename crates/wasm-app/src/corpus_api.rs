@@ -167,7 +167,7 @@ impl WasmLLM {
         vocab_size: u32,
         tokenizer: &str,
     ) -> Result<u32, JsValue> {
-        let kind = llm_core::tokenizer::TokenizerKind::from_name(tokenizer)
+        let kind = hmmly_tokenizer::TokenizerKind::from_name(tokenizer)
             .map_err(|err| JsValue::from_str(&format!("tokenizer {tokenizer:?}: {err}")))?;
         self.acquire()?;
         let result = self.learn_vocabulary_inner(&cache.0, vocab_size, kind);
@@ -226,7 +226,7 @@ impl WasmLLM {
         &self,
         cache: &llm_core::corpus::VocabularyCache,
         vocab_size: u32,
-        kind: llm_core::tokenizer::TokenizerKind,
+        kind: hmmly_tokenizer::TokenizerKind,
     ) -> Result<u32, String> {
         let inner = &mut *self.0.borrow_mut();
         let current = inner.corpus.tokenizer().vocab_size() as u32;
@@ -241,7 +241,7 @@ impl WasmLLM {
         } else {
             inner.config.auto_vocab_size(inner.corpus.cleaned_chars())
         };
-        let options = llm_core::tokenizer::TrainOptions { kind, vocab_size: target };
+        let options = hmmly_tokenizer::TrainOptions { kind, vocab_size: target };
         let Some(size) = inner.corpus.learn_vocabulary(options, cache, &mut |_| {})? else {
             return Ok(current);
         };

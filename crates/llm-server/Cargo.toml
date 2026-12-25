@@ -14,6 +14,7 @@ default = ["cuda"]
 cuda = ["dep:hmmly-compute", "dep:llm-cuda", "dep:hmmly-ml-llm"]
 
 [dependencies]
+hmmly-tokenizer = { git = "https://github.com/biffjezos/hmmly-media", rev = "372472585c42cd9543f9ccd9a23ae81731912562" }
 llm-core = { path = "../llm-core" }
 llm-gpu = { path = "../llm-gpu" }
 hmmly-compute = { path = "../hmmly-compute", optional = true }

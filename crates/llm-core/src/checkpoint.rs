@@ -24,7 +24,7 @@
 //!   u32     planned total steps for the schedule, 0 = none set
 //!   f32     plateau-cut multiplier on the learning rate, 1.0 = none
 //!   u32     weight dtype: 0 = f32, 1 = bf16
-//!   u32     tokenizer length, then that many bytes (hmmly-ml-llm-tokenizer format, magic HMTK)
+//!   u32     tokenizer length, then that many bytes (hmmly-tokenizer format, magic HMTK)
 //!   u32     weight length in bytes, then the weights
 //! ```
 //!
@@ -49,8 +49,8 @@ use crate::bf16::from_bf16;
 use crate::config::{LayerSharing, ModelConfig};
 use crate::model::ModelWeights;
 use crate::ops::OrText;
-use crate::tokenizer::Tokenizer;
 use hmmly_ml_llm_ops::Activation;
+use hmmly_tokenizer::Tokenizer;
 
 const MAGIC: &[u8; 4] = b"SCCK";
 /// The one format this build reads and writes. A checkpoint records its
@@ -349,7 +349,7 @@ mod tests {
 
     fn sample() -> Checkpoint {
         let tokenizer = crate::tokenizer::learned(
-            crate::tokenizer::TokenizerKind::Bpe,
+            hmmly_tokenizer::TokenizerKind::Bpe,
             &[&"the cave and the fire and the shadows. ".repeat(30)],
             320,
         );
