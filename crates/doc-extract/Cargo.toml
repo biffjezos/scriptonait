@@ -15,12 +15,10 @@ edition = "2021"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-hmmly-docfile = { git = "https://github.com/biffjezos/hmmly-media", rev = "8feae3ea89521020dac20a243c2bd436700837d4" }
+hmmly-docfile = { git = "https://github.com/biffjezos/hmmly-media", rev = "9ef644abcfefd249bc9db56f872e18b4b52cfa74" }
 serde_json = "1"
-hmmly-doc = { git = "https://github.com/biffjezos/hmmly-media", rev = "8feae3ea89521020dac20a243c2bd436700837d4" }
+hmmly-doc = { git = "https://github.com/biffjezos/hmmly-media", rev = "9ef644abcfefd249bc9db56f872e18b4b52cfa74", features = ["pdf"] }
 wasm-bindgen = "0.2"
-# PDF text extraction (font encodings and ToUnicode maps included).
-pdf-extract = "0"
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false
