@@ -28,15 +28,14 @@ fn main() {
         .or_else(|| std::env::var("LLM_SERVER_PORT").ok())
         .and_then(|v| v.parse().ok())
         .unwrap_or(8420);
-    let token = arg_value(&args, "--token")
-        .or_else(|| std::env::var("LLM_SERVER_TOKEN").ok())
-        .filter(|value| !value.trim().is_empty());
-
-    let loopback = bind == "localhost" || bind.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false);
-    if !loopback && token.is_none() {
-        eprintln!("refusing to bind to {bind} without LLM_SERVER_TOKEN (or --token)");
-        std::process::exit(2);
-    }
+    let token = arg_value(&args, "--token").or_else(|| std::env::var("LLM_SERVER_TOKEN").ok());
+    let token = match auth::server_token(token) {
+        Ok(token) => token,
+        Err(err) => {
+            eprintln!("{err}");
+            std::process::exit(2);
+        }
+    };
 
     let data_dir = arg_value(&args, "--data-dir")
         .or_else(|| std::env::var("LLM_SERVER_DATA_DIR").ok())
@@ -83,7 +82,7 @@ fn main() {
 async fn serve(
     bind: String,
     port: u16,
-    token: Option<String>,
+    token: std::sync::Arc<hmmly_auth_core::StaticToken>,
     gpu: gpu_actor::GpuActorHandle,
     data_dir: Option<std::path::PathBuf>,
     activity: std::sync::Arc<activity::Activity>,

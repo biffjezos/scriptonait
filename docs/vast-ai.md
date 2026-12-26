@@ -41,15 +41,15 @@ Create a template with these settings:
 - **Persistent volume:** mount it at `/data`. Store checkpoints and
   library data here; the container filesystem is disposable.
 - **Environment variables:**
-  - `LLM_SERVER_TOKEN`: a long, random secret (at least 32 random bytes).
+  - `LLM_SERVER_TOKEN`: a long, random secret (`openssl rand -hex 32`).
   - `ALLOWED_ORIGINS`: comma-separated exact browser origins, including
     scheme, e.g. `https://your-frontend.example`.
   - Do not set `ALLOWED_ORIGINS=*`; leave it unset if no browser
     cross-origin access is needed.
 
-The server binds to `0.0.0.0:8420` in this image. It refuses to start
-without `LLM_SERVER_TOKEN`, because a non-loopback listener is reachable
-outside the container. The existing `/health` endpoint remains public so
+The server binds to `0.0.0.0:8420` in this image. It does not start
+without an `LLM_SERVER_TOKEN` of at least 32 characters without spaces,
+wherever it listens. The existing `/health` endpoint remains public so
 that availability and GPU-adapter information can be checked.
 
 Vast maps the container port to an externally assigned host port. Use the

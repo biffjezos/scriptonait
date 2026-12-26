@@ -119,8 +119,8 @@ is Auto.
   current or last session (`POST /session/:id/generate`).
 - **Remote server URL** / **Remote server token** / **Test Connection**
   configure and check the connection. The server defaults to port 8420
-  and requires a bearer token (`--token`/`LLM_SERVER_TOKEN`) unless
-  explicitly run without one.
+  and does not start without a token of at least 32 characters
+  (`--token`/`LLM_SERVER_TOKEN`; `openssl rand -hex 32` makes one).
 - `llm-server`'s own schedule is a simpler flat-then-cosine curve with
   no held-out-loss/plateau detection and no autosave-to-file — those
   stay client-side concerns; the browser still periodically pulls a

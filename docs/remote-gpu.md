@@ -15,7 +15,7 @@ in the repository's package settings, or give the host registry credentials.
 1. Pick an instance with at least 12 GB of VRAM.
 2. Use the image above in Docker entrypoint mode (the image's own command).
 3. Environment variables:
-   - `LLM_SERVER_TOKEN`: a secret of your choosing (the server refuses to start without it).
+   - `LLM_SERVER_TOKEN`: a secret of your own, at least 32 characters without spaces (`openssl rand -hex 32` makes one). The server does not start without it.
    - `LLM_SERVER_TUNNEL=1`: opens an https address, because the page cannot call a plain-http port.
 4. Mount a volume at `/data` to keep documents and snapshots.
 5. The instance log prints `Server address: https://....trycloudflare.com`. Enter that and the token under Settings, remote server.
@@ -23,7 +23,7 @@ in the repository's package settings, or give the host registry credentials.
 
 ## RunPod
 
-Expose port 8420 (RunPod gives an https proxy address, so `LLM_SERVER_TUNNEL` is not needed) and set `LLM_SERVER_TOKEN`.
+Expose port 8420 (RunPod gives an https proxy address, so `LLM_SERVER_TUNNEL` is not needed) and set `LLM_SERVER_TOKEN` as above.
 
 ## First check
 

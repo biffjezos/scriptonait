@@ -4,6 +4,7 @@
 name = "hmmly-ml-core"
 version = "0.1.0"
 edition = "2021"
+publish = false
 description = "Model-agnostic runtime, trainer, artifact and progress contracts"
 
 [lib]

@@ -17,6 +17,7 @@
 name = "shader-check"
 version = "0.1.0"
 edition = "2021"
+publish = false
 
 [dev-dependencies]
 # Open lower bound, matching llm-gpu's wgpu dependency: whatever naga the

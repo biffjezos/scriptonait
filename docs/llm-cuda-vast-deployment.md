@@ -15,7 +15,7 @@ The image uses the CUDA 12.9 development runtime so NVRTC is available for compi
 1. Choose a Linux instance with an NVIDIA GPU and a driver compatible with CUDA 12.9.
 2. Select the published image and enable GPU access.
 3. Expose TCP port 8420 and attach persistent storage at /data.
-4. Set LLM_SERVER_TOKEN to a long random secret.
+4. Set LLM_SERVER_TOKEN to a random secret of at least 32 characters (`openssl rand -hex 32`).
 5. Optionally set LLM_CUDA_DEVICE=0 to choose the visible CUDA ordinal.
 
 The production image defaults to LLM_SERVER_BACKEND=cuda, LLM_SERVER_BIND=0.0.0.0, LLM_SERVER_PORT=8420, and LLM_SERVER_DATA_DIR=/data. It does not use Vulkan/wgpu for training.
@@ -30,7 +30,7 @@ Check GET /health and confirm that the backend is CUDA. The existing remote-back
 
 - LLM_SERVER_BACKEND=cuda|wgpu selects the backend. There is no automatic fallback.
 - LLM_CUDA_DEVICE=0 selects the visible CUDA ordinal.
-- LLM_SERVER_TOKEN is required for non-loopback binds.
+- LLM_SERVER_TOKEN is always required: at least 32 characters, no spaces.
 - LLM_SERVER_DATA_DIR=/data stores session snapshots and corpus data.
 
 CUDA startup fails if the driver, NVRTC, or kernel compilation is unavailable. The CUDA backend currently rejects PLE models. Parameters, gradients, and Adam state are f32; choose model width, context length, and batch size to fit available VRAM.
