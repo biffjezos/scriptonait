@@ -50,7 +50,7 @@ RUN curl -sSLf -o /tmp/bootstrap.zip \
 # sets it. WebAssembly SIMD has been baseline in every major browser
 # since 2023.
 ENV RUSTFLAGS="-C target-feature=+simd128"
-RUN wasm-pack build crates/wasm-app --release --target web --out-dir ../../frontend/pkg
+RUN wasm-pack build crates/wasm-app --release --target web --out-dir ../../frontend/pkg -- --locked
 
 FROM python:3.12-slim-bookworm AS runtime
 WORKDIR /site
