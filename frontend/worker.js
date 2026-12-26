@@ -1851,9 +1851,13 @@ async function train({
       nextAutosaveAt = nextOnGrid(llm.step(), live.autosaveEvery);
       const savedAt = performance.now();
       try {
-        const bytes = (await llm.export_model(false)).model;
+        const files = await llm.export_model(false);
+        const bytes = files.model;
+        const seenTokens = files.seen_tokens;
+        files.free();
         post('train-autosave', {
           step: llm.step(),
+          seenTokens,
           bytes: bytes.buffer,
           byteLength: bytes.length,
         }, [bytes.buffer]);
@@ -1877,9 +1881,12 @@ async function train({
         // weights written down here between slices, so training never waits
         // for it. The text comes back as 'record-sample'.
         try {
-          const bytes = (await llm.export_model(false)).model;
+          const files = await llm.export_model(false);
+          const bytes = files.model;
+          const seenTokens = files.seen_tokens;
+          files.free();
           post('train-sample-request', {
-            step: llm.step(), bytes: bytes.buffer, prompt: live.samplePrompt,
+            step: llm.step(), bytes: bytes.buffer, seenTokens, prompt: live.samplePrompt,
             maxTokens: live.sampleMaxTokens, sampling: live.sampling,
           }, [bytes.buffer]);
         } catch (error) {
@@ -1974,7 +1981,9 @@ const handlers = {
     return describeModel();
   },
 
-  async 'import-checkpoint'({ bytes }) {
+  /// `seenTokens` comes with a model loaded only to generate from, in a
+  /// worker that holds none of its text.
+  async 'import-checkpoint'({ bytes, seenTokens = null }) {
     if (training) return { error: 'a training run is in flight - press Stop, then import a checkpoint' };
     await ensureWasm();
     if (!llm) {
@@ -1982,6 +1991,7 @@ const handlers = {
     } else {
       llm.import_checkpoint(new Uint8Array(bytes));
     }
+    if (seenTokens) llm.set_seen_tokens(seenTokens);
     if (!inferenceOnly) await initGpu();
     return describeModel();
   },
@@ -1993,8 +2003,12 @@ const handlers = {
     const files = await llm.export_model(optimizer);
     const bytes = files.model;
     const moments = files.optimizer;
+    const seenTokens = files.seen_tokens;
     files.free();
-    return { bytes: bytes.buffer, byteLength: bytes.length, optimizer: moments ? moments.buffer : null };
+    return {
+      bytes: bytes.buffer, byteLength: bytes.length,
+      optimizer: moments ? moments.buffer : null, seenTokens,
+    };
   },
 
   /// Distill from the model in these checkpoint bytes from the next

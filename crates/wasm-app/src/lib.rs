@@ -41,6 +41,7 @@ mod training_api;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use wasm_bindgen::prelude::*;
 
@@ -83,6 +84,14 @@ struct GpuBackend {
 #[wasm_bindgen(start)]
 pub fn init_panic_hook() {
     console_error_panic_hook::set_once();
+}
+
+impl Inner {
+    /// The tokens a generation may write: those of the corpus here, or else
+    /// those given with the model.
+    fn seen_tokens(&self) -> Arc<[bool]> {
+        self.given_tokens.clone().unwrap_or_else(|| self.corpus.seen_tokens())
+    }
 }
 
 #[wasm_bindgen]
@@ -136,6 +145,9 @@ struct Inner {
     /// The optimizer's moments loaded with a saved model, for the trainer
     /// that is built from it.
     optimizer: Option<AdamW>,
+    /// The corpus's token flags, given with the model to a worker that
+    /// generates from it and holds no text of its own.
+    given_tokens: Option<Arc<[bool]>>,
     train: TrainConfig,
     /// How many GPU operations share one command buffer, measured on
     /// this machine by `bench_step` rather than fixed here: too few

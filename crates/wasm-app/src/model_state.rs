@@ -41,6 +41,7 @@ impl WasmLLM {
             corpus: Corpus::with_tokenizer(checkpoint.tokenizer),
             gpu: None,
             optimizer: None,
+            given_tokens: None,
             // Fine-tuning a trained model wants a small, flat learning
             // rate: the point is to bend it toward your text, not to
             // re-run a pretraining schedule over it. The plan and the
@@ -127,6 +128,7 @@ impl WasmLLM {
             corpus: Corpus::with_tokenizer(tokenizer),
             gpu: None,
             optimizer: None,
+            given_tokens: None,
             train: TrainConfig::default(),
             pretrained: false,
             warmup_variance: false,
@@ -280,6 +282,12 @@ impl WasmLLM {
 
     // --- Saving and loading ----------------------------------------------
 
+    /// The token flags `export_model` gave with a model, for a worker that
+    /// generates from it without the text.
+    pub fn set_seen_tokens(&self, seen: &[u8]) {
+        self.0.borrow_mut().given_tokens = Some(seen.iter().map(|&flag| flag != 0).collect());
+    }
+
     /// The current model as a checkpoint — tokenizer included, so it can
     /// be loaded back by `from_checkpoint` with nothing else alongside
     /// it. bf16, since this is for saving and sharing. With `optimizer`,
@@ -325,7 +333,8 @@ impl WasmLLM {
         };
         let saved = files::save(&inner.config, &inner.weights, inner.corpus.tokenizer(), &state, optimizer.as_ref())
             .map_err(js_err)?;
-        Ok(ModelFiles { model: saved.model, optimizer: saved.optimizer })
+        let seen_tokens = inner.seen_tokens().iter().map(|&seen| u8::from(seen)).collect();
+        Ok(ModelFiles { model: saved.model, optimizer: saved.optimizer, seen_tokens })
     }
 
     fn import_checkpoint_inner(&self, bytes: &[u8]) -> Result<(), JsValue> {
@@ -353,6 +362,7 @@ impl WasmLLM {
         // state belong to the model that was just replaced.
         inner.gpu = None;
         inner.optimizer = None;
+        inner.given_tokens = None;
         Ok(())
     }
 }

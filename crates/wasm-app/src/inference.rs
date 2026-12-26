@@ -194,7 +194,8 @@ impl WasmLLM {
         // so the very first token is always EOS — a silent, instant "0
         // words" that reads like a working, oddly terse model rather than
         // "there is nothing to generate from yet".
-        if self.0.borrow().corpus.total_tokens() == 0 {
+        let seen = self.0.borrow().seen_tokens();
+        if !seen.contains(&true) {
             return Ok(GenerationResult {
                 text: String::new(),
                 word_count: 0,
@@ -207,7 +208,7 @@ impl WasmLLM {
         let request = respond::request(&prompt, &extra_context);
         // Never emit a token the training text does not contain.
         let pick = Pick { temperature, top_k: top_k as usize, top_p, min_p, repetition_penalty, seed: seed as u64 };
-        let sampling = pick.sampling(self.0.borrow().corpus.seen_tokens());
+        let sampling = pick.sampling(seen);
         if !prefer_gpu {
             return self
                 .generate_on_cpu(&request, &sampling, max_tokens_override, core_loops, on_token)

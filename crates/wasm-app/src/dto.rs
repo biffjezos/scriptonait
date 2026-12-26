@@ -191,4 +191,7 @@ impl StepReport {
 pub struct ModelFiles {
     pub model: Vec<u8>,
     pub optimizer: Option<Vec<u8>>,
+    /// One flag per token id: whether the corpus holds it. A generation
+    /// writes only those.
+    pub seen_tokens: Vec<u8>,
 }
