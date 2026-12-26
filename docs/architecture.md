@@ -62,10 +62,10 @@ cd frontend && python3 -m http.server 8000
 
 Serve over HTTP — module workers and `fetch` don't work from `file://`.
 
-`.github/workflows/deploy.yml` runs the tests,
-builds the wasm module, and publishes to GitHub Pages on push to
-`dev`/`main`/`master`; every push (any branch) still runs the build-and-
-test job. It builds the site — it does not train or ship a model.
+A pull request runs `.github/workflows/ci.yml`: lint, tests, the CUDA
+compile and the page build (`build.yml`). A push to `dev`/`main`/`master` runs
+`deploy.yml`, which builds the same way and publishes to GitHub Pages. It
+builds the site — it does not train or ship a model.
 Nothing is fetched or compiled inside the browser.
 
 ## Constraints

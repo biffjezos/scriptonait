@@ -1,13 +1,7 @@
 name: Build llm-server with CUDA
 
 on:
-  push:
-    branches:
-      - cuda-vast-server
-      - shared-cuda-llm-trainer
-  pull_request:
-    branches:
-      - dev
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
