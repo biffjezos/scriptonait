@@ -248,7 +248,7 @@ dependencies = [
 [[package]]
 name = "dom_smoothie"
 version = "0.20.0"
-source = "git+https://github.com/biffjezos/hmmly-media?rev=e46c3da1447b8ffbca71ebf3e84d4ee857a354ce#e46c3da1447b8ffbca71ebf3e84d4ee857a354ce"
+source = "git+https://github.com/biffjezos/hmmly-media?rev=4575cdfee869aaec06f88fc97a703135cee2287a#4575cdfee869aaec06f88fc97a703135cee2287a"
 dependencies = [
  "dom_query",
  "flagset",
@@ -383,10 +383,11 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 [[package]]
 name = "hmmly-doc"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-media?rev=e46c3da1447b8ffbca71ebf3e84d4ee857a354ce#e46c3da1447b8ffbca71ebf3e84d4ee857a354ce"
+source = "git+https://github.com/biffjezos/hmmly-media?rev=4575cdfee869aaec06f88fc97a703135cee2287a#4575cdfee869aaec06f88fc97a703135cee2287a"
 dependencies = [
  "dom_query",
  "dom_smoothie",
+ "encoding_rs",
  "lopdf",
  "pdf-extract",
 ]
@@ -394,7 +395,7 @@ dependencies = [
 [[package]]
 name = "hmmly-docfile"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-media?rev=e46c3da1447b8ffbca71ebf3e84d4ee857a354ce#e46c3da1447b8ffbca71ebf3e84d4ee857a354ce"
+source = "git+https://github.com/biffjezos/hmmly-media?rev=4575cdfee869aaec06f88fc97a703135cee2287a#4575cdfee869aaec06f88fc97a703135cee2287a"
 dependencies = [
  "serde",
  "serde_json",
