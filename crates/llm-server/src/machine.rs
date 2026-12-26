@@ -77,7 +77,6 @@ fn adapter_kind(device_type: &str) -> &'static str {
 /// is not implemented.
 pub fn report(health: &HealthInfo) -> MachineReport {
     let active = health.backend.to_ascii_lowercase();
-    let software = health.is_software;
     let mut backends = Vec::new();
     for name in ["cuda", "wgpu"] {
         let running = (name == "cuda") == (active == "cuda");
@@ -85,11 +84,6 @@ pub fn report(health: &HealthInfo) -> MachineReport {
             (
                 Role::no("other", "this server runs another backend"),
                 Role::no("other", "this server runs another backend"),
-            )
-        } else if software {
-            (
-                Role::no("software_adapter", "the adapter is a software renderer"),
-                Role::no("software_adapter", "the adapter is a software renderer"),
             )
         } else {
             (Role::yes(), Role::no("not_implemented", "generation runs on the server's CPU"))
@@ -101,7 +95,7 @@ pub fn report(health: &HealthInfo) -> MachineReport {
             devices: if running {
                 vec![Device {
                     name: health.adapter.clone(),
-                    adapter: if software { "software" } else { adapter_kind(&health.device_type) },
+                    adapter: adapter_kind(&health.device_type),
                     memory_bytes: health.memory_bytes,
                 }]
             } else {
@@ -124,14 +118,13 @@ pub fn report(health: &HealthInfo) -> MachineReport {
 mod tests {
     use super::*;
 
-    fn health(backend: &str, software: bool) -> HealthInfo {
+    fn health(backend: &str) -> HealthInfo {
         HealthInfo {
             kernel_variant: None,
             compute_class: Some("pascal".into()),
             adapter: "card".into(),
             backend: backend.into(),
             device_type: "DiscreteGpu".into(),
-            is_software: software,
             memory_bytes: Some(8 << 30),
         }
     }
@@ -142,7 +135,7 @@ mod tests {
 
     #[test]
     fn a_cuda_server_trains_and_generates_on_cuda_only() {
-        let r = report(&health("CUDA", false));
+        let r = report(&health("CUDA"));
         assert!(find(&r, "cuda").train.supported && !find(&r, "cuda").infer.supported);
         assert_eq!(find(&r, "cuda").compute_class.as_deref(), Some("pascal"));
         assert!(!find(&r, "wgpu").train.supported);
@@ -154,16 +147,8 @@ mod tests {
     }
 
     #[test]
-    fn a_software_adapter_is_refused_with_its_reason() {
-        let r = report(&health("Vulkan", true));
-        let wgpu = find(&r, "wgpu");
-        assert!(!wgpu.train.supported);
-        assert_eq!(wgpu.train.reason.as_ref().unwrap().code, "software_adapter");
-    }
-
-    #[test]
     fn the_device_reports_its_memory() {
-        let r = report(&health("CUDA", false));
+        let r = report(&health("CUDA"));
         assert_eq!(find(&r, "cuda").devices[0].memory_bytes, Some(8 << 30));
     }
 }

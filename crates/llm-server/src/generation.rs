@@ -4,22 +4,13 @@
 
 use std::time::Instant;
 
-use llm_core::checkpoint::Checkpoint;
-use llm_core::generate::SamplingConfig;
-use llm_core::generate::StopReason;
-use llm_core::instruct;
+use hmmly_ml_llm::generate::{CpuDecoder, StopReason};
+use llm_core::files;
+use llm_core::respond::{self, Pick};
 
 use crate::gpu_actor::GenerationModel;
 use crate::jobs::Job;
 use crate::protocol::{GenerateRequest, MAX_GENERATION_TOKENS};
-
-fn stop_reason_label(reason: StopReason) -> &'static str {
-    match reason {
-        StopReason::EndOfText => "end-of-text",
-        StopReason::Budget => "length",
-        StopReason::Caller => "stopped",
-    }
-}
 
 /// Generates `request` from `model`, reporting words and text to `job` as they
 /// arrive and ending early when the job is asked to stop. The answer has the
@@ -28,57 +19,43 @@ pub fn run(model: GenerationModel, request: GenerateRequest, job: &Job) -> Resul
     if !model.has_text {
         return Ok(answer("", 0, 0, "no-data", 0.0));
     }
-    let checkpoint = Checkpoint::from_bytes(&model.checkpoint)?;
-    let mut ask = instruct::Request::plain(&request.prompt);
-    let context = request.extra_context.trim();
-    if !context.is_empty() {
-        ask.subject =
-            if ask.subject.is_empty() { context.to_string() } else { format!("{}; {}", ask.subject, context) };
-    }
-    let sampling = SamplingConfig {
+    let checkpoint = files::load(&model.checkpoint)?;
+    let ask = respond::request(&request.prompt, &request.extra_context);
+    let pick = Pick {
         temperature: request.temperature,
         top_k: request.top_k,
         top_p: request.top_p,
         min_p: request.min_p,
         repetition_penalty: request.repetition_penalty,
         seed: request.seed,
-        allowed: Some(model.seen_tokens.into()),
-        ..SamplingConfig::default()
     };
     let max_tokens = (request.max_tokens > 0).then_some(request.max_tokens);
     let core_loops = (request.core_loops > 0).then_some(request.core_loops);
     let started = Instant::now();
-    let mut session = instruct::ResponseSession::new(
-        &checkpoint.weights,
-        &checkpoint.config,
-        &checkpoint.tokenizer,
-        &ask,
-        sampling,
-        max_tokens,
-        core_loops,
-    )?;
+    let prompt = respond::prompt_tokens(&ask, &checkpoint.tokenizer);
+    let decoder = CpuDecoder::new(&checkpoint.weights, &checkpoint.config, &prompt, core_loops)
+        .map_err(|error| error.to_string())?;
+    let sampling = pick.sampling(model.seen_tokens.into());
+    let mut writing = respond::answer(decoder, &checkpoint.tokenizer, &ask, sampling, max_tokens)?;
     // The job's two numbers are the words and the tokens so far.
-    let mut tokens = 0;
     job.report("generating", 0, 0);
-    loop {
-        let (piece, reason) = session.step()?;
-        tokens += 1;
+    let reason = loop {
+        let (piece, reason) = writing.step().map_err(|error| error.to_string())?;
         job.append_text(&piece);
-        job.report("generating", session.words(), tokens);
-        if reason.is_some() {
-            break;
+        job.report("generating", writing.words(), writing.tokens().len());
+        if let Some(reason) = reason {
+            break reason;
         }
-        if job.stop_requested() || tokens >= MAX_GENERATION_TOKENS {
-            job.append_text(&session.cancel());
-            break;
+        if job.stop_requested() || writing.tokens().len() >= MAX_GENERATION_TOKENS {
+            job.append_text(&writing.cancel());
+            break StopReason::Caller;
         }
-    }
-    let response = session.finish()?;
+    };
     Ok(answer(
-        &response.text,
-        response.word_count,
-        response.tokens_generated,
-        stop_reason_label(response.stop_reason),
+        writing.text(),
+        writing.text().split_whitespace().count(),
+        writing.tokens().len(),
+        respond::stop_reason_label(reason),
         started.elapsed().as_secs_f64(),
     ))
 }

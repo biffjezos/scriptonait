@@ -7,7 +7,7 @@
 # committing them — neither exists in this repo checkout on its own.
 #
 # Deliberately lighter than deploy.yml's own CI job: skips cargo test,
-# the shader-check, and the JS-parses-as-ES-modules check (all already
+# and the JS-parses-as-ES-modules check (all already
 # gated on the GitHub side before any commit reaches here) and keeps
 # only the one cheap, high-value check — a malformed JSON format string
 # in wasm-app would otherwise waste the entire wasm-pack build below
@@ -45,7 +45,7 @@ RUN curl -sSLf -o /tmp/bootstrap.zip \
     && cp -r "/tmp/bootstrap-dist/bootstrap-${BOOTSTRAP_VERSION}-dist/css" frontend/vendor/bootstrap/css \
     && cp -r "/tmp/bootstrap-dist/bootstrap-${BOOTSTRAP_VERSION}-dist/js" frontend/vendor/bootstrap/js
 
-# +simd128 is what lets LLVM turn llm-core's dot/axpy inner loops into
+# +simd128 is what lets LLVM turn the model's dot/axpy inner loops into
 # real wasm SIMD instead of scalar float ops — same reason deploy.yml
 # sets it. WebAssembly SIMD has been baseline in every major browser
 # since 2023.

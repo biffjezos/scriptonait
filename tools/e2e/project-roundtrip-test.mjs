@@ -27,6 +27,13 @@ check('every source text comes back unchanged', sources.every((s, i) => full.hea
 check('source fields other than the text are kept', full.header.sources[0].title === 'multi-byte');
 check('the checkpoint comes back', [...new Uint8Array(full.checkpointBytes)].join() === '1,2,3');
 check('the optimizer comes back', [...new Uint8Array(full.optimizerBytes)].join() === '9,9');
+check('no second model when the optimizer matches it', full.optimizerModelBytes === null);
+const moved = await read(buildProjectFile({
+  checkpointBytes: bytesOf(1, 2, 3), optimizerBytes: bytesOf(9, 9), optimizerModelBytes: bytesOf(4, 5),
+  sources, history: [], settings: { controls: {}, state: {} },
+}));
+check('the optimizer\'s own model comes back', [...new Uint8Array(moved.optimizerModelBytes)].join() === '4,5');
+check('the sources still read beside it', moved.header.sources[0].rawText === sources[0].rawText);
 check('history and settings come back', full.header.history[0].step === 1 && full.header.settings.controls.k === 1 && full.header.settings.state.stageStartStep === 5);
 
 const empty = await read(buildProjectFile({ checkpointBytes: null, optimizerBytes: null, sources: [], history: [], settings: { controls: {}, state: {} } }));

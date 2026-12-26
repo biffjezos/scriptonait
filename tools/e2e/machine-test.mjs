@@ -1,6 +1,6 @@
 // The machine check's rules, under plain Node: node tools/e2e/machine-test.mjs
 import assert from 'node:assert/strict';
-import { browserReport, cleanReport, migrateControls, options, populate, unreachableReport } from '../../frontend/machine.js';
+import { browserReport, cleanReport, options, populate, unreachableReport } from '../../frontend/machine.js';
 
 const select = () => {
   const doc = { createElement: () => ({ value: '', disabled: false, textContent: '' }) };
@@ -27,9 +27,6 @@ assert.equal(options(software, 'train')[0].supported, false);
 const down = unreachableReport('connection refused');
 assert.ok(options(down, 'infer').every((o) => !o.supported && o.reason === 'connection refused'));
 
-assert.deepEqual(migrateControls({ 'inference-device': 'cpu' }), { 'inference-device': 'local', 'inference-backend': 'cpu' });
-assert.equal(migrateControls({ 'inference-device': 'gpu' })['inference-backend'], 'wgpu');
-assert.deepEqual(migrateControls({ 'inference-device': 'remote' }), { 'inference-device': 'remote' });
 const clean = cleanReport({ backends: [{ backend: 'cuda', train: { supported: false, reason: { code: 'x', text: '<b>'.repeat(200) } }, infer: { supported: true }, devices: 'nope' }] });
 assert.equal(clean.backends[0].train.reason.text.length, 200, 'server text is clipped');
 assert.deepEqual(clean.backends[0].devices, []);

@@ -5,9 +5,7 @@
 
 use wasm_bindgen::prelude::*;
 
-use llm_core::config::{Activation, LayerSharing, ModelConfig};
-use llm_core::generate::StopReason;
-use llm_core::instruct;
+use hmmly_ml_llm::config::{Activation, LayerSharing, ModelConfig};
 
 /// `LayerSharing` at the JS boundary: a `mode` tag (0 = Off, 1 =
 /// UniformGroups, 2 = RecurrentCore) plus every variant's own numbers,
@@ -161,25 +159,6 @@ impl GenerationResult {
     }
 }
 
-pub(crate) fn stop_reason_label(reason: StopReason) -> &'static str {
-    match reason {
-        StopReason::EndOfText => "end-of-text",
-        StopReason::Budget => "length",
-        StopReason::Caller => "stopped",
-    }
-}
-
-impl GenerationResult {
-    pub(crate) fn from_response(response: instruct::Response) -> Self {
-        Self {
-            text: response.text,
-            word_count: response.word_count as u32,
-            tokens_generated: response.tokens_generated as u32,
-            stop_reason: stop_reason_label(response.stop_reason).to_string(),
-        }
-    }
-}
-
 /// One training step's numbers, including what it cost to run.
 #[wasm_bindgen]
 pub struct StepReport {
@@ -188,9 +167,6 @@ pub struct StepReport {
     pub grad_norm: f32,
     pub tokens: u32,
     pub step: f64,
-    /// Compute dispatches and command-buffer submissions this step made.
-    pub dispatches: u32,
-    pub submits: u32,
     /// This step's batch, in draw order, as a JSON array of
     /// `{"id":..,"excerpt":..}` — not a `pub` field, since wasm-bindgen
     /// only auto-generates a JS property for `Copy` fields; see
@@ -207,4 +183,12 @@ impl StepReport {
     pub fn sources(&self) -> String {
         self.sources_json.clone()
     }
+}
+
+/// A model's saved bytes, and the optimizer's beside them when asked for and
+/// there is one.
+#[wasm_bindgen(getter_with_clone)]
+pub struct ModelFiles {
+    pub model: Vec<u8>,
+    pub optimizer: Option<Vec<u8>>,
 }

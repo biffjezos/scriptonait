@@ -217,7 +217,9 @@ export async function updateSourceStats(id, changes) {
 
 const CURRENT_MODEL = 'current';
 
-export async function putModel({ bytes, step, params, optimizer = null, serverModel = null }) {
+export async function putModel({
+  bytes, step, params, optimizer = null, optimizerModel = null, serverModel = null,
+}) {
   // The optimizer's moment buffers ride along with the weights: a model
   // restored without them resumes with Adam's momentum reset, and the
   // loss jumps at every visit.
@@ -231,7 +233,9 @@ export async function putModel({ bytes, step, params, optimizer = null, serverMo
   // ArrayBuffer value is capped (about 128 MB in Chrome).
   const record = {
     id: CURRENT_MODEL, bytes: new Blob([bytes]), step, params,
-    optimizer: optimizer ? new Blob([optimizer]) : null, serverModel, savedAt: Date.now(),
+    optimizer: optimizer ? new Blob([optimizer]) : null,
+    // The weights `optimizer` was exported with, when they are not `bytes`.
+    optimizerModel: optimizerModel ? new Blob([optimizerModel]) : null, serverModel, savedAt: Date.now(),
   };
   try {
     await withStore(MODELS_STORE, 'readwrite', (store) => store.put(record));
@@ -239,7 +243,7 @@ export async function putModel({ bytes, step, params, optimizer = null, serverMo
     const megabytes = Math.round((bytes.byteLength + ((optimizer && optimizer.byteLength) || 0)) / 1048576);
     throw new Error(`saving the ${megabytes.toLocaleString()} MB model failed — ${error.message}`);
   }
-  return { ...record, bytes, optimizer };
+  return { ...record, bytes, optimizer, optimizerModel };
 }
 
 /// Updates the stored server-built model's load record: `tried` before a
@@ -255,7 +259,10 @@ export async function getModel() {
   const record = await withStore(MODELS_STORE, 'readonly', (store) => store.get(CURRENT_MODEL));
   if (!record) return record;
   const read = async (blob) => (blob instanceof Blob ? new Uint8Array(await blob.arrayBuffer()) : blob);
-  return { ...record, bytes: await read(record.bytes), optimizer: await read(record.optimizer) };
+  return {
+    ...record, bytes: await read(record.bytes), optimizer: await read(record.optimizer),
+    optimizerModel: await read(record.optimizerModel),
+  };
 }
 
 /// The stored model record. A New Project's job: leaving it behind means

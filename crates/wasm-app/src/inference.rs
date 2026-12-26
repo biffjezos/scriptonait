@@ -7,10 +7,12 @@
 
 use wasm_bindgen::prelude::*;
 
-use llm_core::generate::{SamplingConfig, StopReason};
-use llm_core::instruct;
+use hmmly_instruct::Request;
+use hmmly_ml_llm::generate::{Advance, CpuDecoder, Decoder, Generation, Pick as Next, Sampling, StopReason};
+use hmmly_ml_llm_wgpu::WgpuDecoder;
+use llm_core::respond::{self, Pick};
 
-use crate::dto::{stop_reason_label, GenerationResult};
+use crate::dto::GenerationResult;
 use crate::WasmLLM;
 
 /// Give the host's event loop one turn before continuing.
@@ -60,6 +62,80 @@ fn report(on_token: &js_sys::Function, piece: &str, words: usize) -> bool {
         Ok(value) => value.as_bool().unwrap_or(true),
         Err(_) => false,
     }
+}
+
+/// The CPU's decoder or the GPU's, so one loop writes with either.
+enum Writer<'a> {
+    Cpu(CpuDecoder<'a>),
+    Gpu(WgpuDecoder<'a>),
+}
+
+impl Decoder for Writer<'_> {
+    fn logits(&self) -> &[f32] {
+        match self {
+            Self::Cpu(decoder) => decoder.logits(),
+            Self::Gpu(decoder) => decoder.logits(),
+        }
+    }
+
+    fn tokens(&self) -> &[u32] {
+        match self {
+            Self::Cpu(decoder) => decoder.tokens(),
+            Self::Gpu(decoder) => decoder.tokens(),
+        }
+    }
+}
+
+impl Writer<'_> {
+    async fn advance(&mut self, token: u32) -> Result<(), String> {
+        match self {
+            Self::Cpu(decoder) => decoder.advance(token).map_err(|error| error.to_string()),
+            Self::Gpu(decoder) => decoder.advance(token).await.map_err(|error| error.to_string()),
+        }
+    }
+}
+
+/// Write `writing` out, handing each piece to the page, one token at a time
+/// with a turn for the browser's event loop between them.
+///
+/// wasm in a browser tab is single-threaded, so one uninterrupted call would
+/// block the event loop for the whole answer — including the callback a
+/// concurrently running GPU training step's readback waits on.
+async fn write(
+    mut writing: Generation<'_, Writer<'_>>,
+    on_token: &js_sys::Function,
+) -> Result<GenerationResult, String> {
+    let reason = loop {
+        let token = match writing.pick().map_err(|error| error.to_string())? {
+            Next::End(rest, reason) => {
+                if !rest.is_empty() {
+                    report(on_token, &rest, writing.words());
+                }
+                break reason;
+            }
+            Next::Token(token) => token,
+        };
+        writing.decoder_mut().advance(token).await?;
+        let (piece, stopped) = writing.accept(token).map_err(|error| error.to_string())?;
+        let keep_going = report(on_token, &piece, writing.words());
+        if let Some(reason) = stopped {
+            break reason;
+        }
+        if !keep_going {
+            let rest = writing.cancel();
+            if !rest.is_empty() {
+                report(on_token, &rest, writing.words());
+            }
+            break StopReason::Caller;
+        }
+        yield_to_event_loop().await;
+    };
+    Ok(GenerationResult {
+        word_count: writing.text().split_whitespace().count() as u32,
+        tokens_generated: writing.tokens().len() as u32,
+        stop_reason: respond::stop_reason_label(reason).to_string(),
+        text: writing.text().to_string(),
+    })
 }
 
 #[wasm_bindgen]
@@ -128,9 +204,11 @@ impl WasmLLM {
         }
         let max_tokens_override = (max_tokens > 0).then_some(max_tokens as usize);
         let core_loops = (core_loops > 0).then_some(core_loops as usize);
+        let request = respond::request(&prompt, &extra_context);
+        // Never emit a token the training text does not contain.
+        let pick = Pick { temperature, top_k: top_k as usize, top_p, min_p, repetition_penalty, seed: seed as u64 };
+        let sampling = pick.sampling(self.0.borrow().corpus.seen_tokens());
         if !prefer_gpu {
-            let request = self.build_request(&prompt, &extra_context);
-            let sampling = self.sampling_config(temperature, top_k, top_p, min_p, repetition_penalty, seed);
             return self
                 .generate_on_cpu(&request, &sampling, max_tokens_override, core_loops, on_token)
                 .await
@@ -155,71 +233,21 @@ impl WasmLLM {
                 stop_reason: "busy".to_string(),
             });
         }
-        let result = self
-            .generate_inner(
-                prompt,
-                extra_context,
-                temperature,
-                top_k,
-                top_p,
-                min_p,
-                repetition_penalty,
-                seed,
-                max_tokens_override,
-                core_loops,
-                on_token,
-            )
-            .await;
+        let result = self.generate_inner(&request, &sampling, max_tokens_override, core_loops, on_token).await;
         self.release();
         result.map_err(|error| JsError::new(&error))
     }
 }
 
 impl WasmLLM {
-    fn sampling_config(
-        &self,
-        temperature: f32,
-        top_k: u32,
-        top_p: f32,
-        min_p: f32,
-        repetition_penalty: f32,
-        seed: f64,
-    ) -> SamplingConfig {
-        SamplingConfig {
-            temperature,
-            top_k: top_k as usize,
-            top_p,
-            min_p,
-            repetition_penalty,
-            seed: seed as u64,
-            // Never emit a token the training text does not contain. A
-            // vocabulary holds every byte value so any input can be
-            // encoded, but a model early in training has had no reason to
-            // push the unused ones down, and they are what fills an early
-            // sample with replacement characters.
-            allowed: Some(self.0.borrow().corpus.seen_tokens()),
-            ..SamplingConfig::default()
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
     async fn generate_inner(
         &self,
-        prompt: String,
-        extra_context: String,
-        temperature: f32,
-        top_k: u32,
-        top_p: f32,
-        min_p: f32,
-        repetition_penalty: f32,
-        seed: f64,
-        max_tokens_override: Option<usize>,
+        request: &Request,
+        sampling: &Sampling,
+        max_tokens: Option<usize>,
         core_loops: Option<usize>,
         on_token: &js_sys::Function,
     ) -> Result<GenerationResult, String> {
-        let request = self.build_request(&prompt, &extra_context);
-        let sampling = self.sampling_config(temperature, top_k, top_p, min_p, repetition_penalty, seed);
-
         // Training since the last generation left the current weights on
         // the GPU's training buffers; bring them across and re-upload
         // them for decoding. Doing it here, once, is why a training step
@@ -232,7 +260,7 @@ impl WasmLLM {
             inner.gpu.as_ref().is_some_and(|g| g.uploaded_at_step == inner.step)
         };
         if gpu_is_current {
-            match self.generate_on_gpu(&request, &sampling, max_tokens_override, core_loops, on_token).await {
+            match self.generate_on_gpu(request, sampling, max_tokens, core_loops, on_token).await {
                 Ok(result) => return Ok(result),
                 Err(_) => {
                     // A device that was lost or a kernel that failed:
@@ -242,42 +270,18 @@ impl WasmLLM {
                 }
             }
         }
-        self.generate_on_cpu(&request, &sampling, max_tokens_override, core_loops, on_token).await
+        self.generate_on_cpu(request, sampling, max_tokens, core_loops, on_token).await
     }
 
-    fn build_request(&self, prompt: &str, extra_context: &str) -> instruct::Request {
-        let mut request = instruct::Request::plain(prompt);
-        if !extra_context.trim().is_empty() {
-            request.subject = if request.subject.is_empty() {
-                extra_context.trim().to_string()
-            } else {
-                format!("{}; {}", request.subject, extra_context.trim())
-            };
-        }
-        request
-    }
-
-    /// Generation runs one token at a time via `ResponseSession`, with a
-    /// yield back to the browser's event loop between tokens.
-    ///
-    /// It used to be one uninterrupted call into `generate_response`.
-    /// wasm in a browser tab is single-threaded, so that blocked the
-    /// event loop for the whole generation — including the callback a
-    /// concurrently in-flight GPU training step's buffer readback was
-    /// waiting on, stalling training for as long as a long CPU
-    /// generation ran. Yielding between tokens gives that callback (and
-    /// anything else queued) a turn.
-    ///
-    /// Deliberately clones the weights/config/tokenizer out of `inner`
-    /// up front rather than holding a `Ref` across the loop: a `Ref`
-    /// held across a yield point would panic the first `borrow_mut()`
-    /// a concurrent caller made while this was suspended (see
-    /// `acquire`/`release` above for why nothing here can risk that).
+    /// Weights, config and tokenizer are cloned out of `inner` up front
+    /// rather than borrowed across the loop: a `Ref` held across a yield
+    /// point would panic the first `borrow_mut()` a concurrent caller made
+    /// while this was suspended.
     async fn generate_on_cpu(
         &self,
-        request: &instruct::Request,
-        sampling: &SamplingConfig,
-        max_tokens_override: Option<usize>,
+        request: &Request,
+        sampling: &Sampling,
+        max_tokens: Option<usize>,
         core_loops: Option<usize>,
         on_token: &js_sys::Function,
     ) -> Result<GenerationResult, String> {
@@ -285,163 +289,37 @@ impl WasmLLM {
             let inner = self.0.borrow();
             (inner.weights.clone(), inner.config, inner.corpus.tokenizer().clone())
         };
-        let mut session = instruct::ResponseSession::new(
-            &weights,
-            &config,
-            &tokenizer,
-            request,
-            sampling.clone(),
-            max_tokens_override,
-            core_loops,
-        )?;
-        loop {
-            let (piece, reason) = session.step()?;
-            let keep_going = report(on_token, &piece, session.words());
-            if reason.is_some() {
-                break;
-            }
-            if !keep_going {
-                session.cancel();
-                break;
-            }
-            yield_to_event_loop().await;
-        }
-        Ok(GenerationResult::from_response(session.finish()?))
+        let prompt = respond::prompt_tokens(request, &tokenizer);
+        let decoder = CpuDecoder::new(&weights, &config, &prompt, core_loops).map_err(|error| error.to_string())?;
+        let writing = respond::answer(Writer::Cpu(decoder), &tokenizer, request, sampling.clone(), max_tokens)?;
+        write(writing, on_token).await
     }
 
     /// The same generation, decoded on the GPU.
-    ///
-    /// The prompt is prefilled on the CPU and its keys and values handed
-    /// to the GPU; from there each token is one dispatch batch and one
-    /// readback of the logits, with sampling and the stopping rule
-    /// staying on the CPU where they're tested.
     async fn generate_on_gpu(
         &self,
-        request: &instruct::Request,
-        sampling: &SamplingConfig,
-        max_tokens_override: Option<usize>,
+        request: &Request,
+        sampling: &Sampling,
+        max_tokens: Option<usize>,
         core_loops: Option<usize>,
         on_token: &js_sys::Function,
     ) -> Result<GenerationResult, String> {
-        let (weights, config, tokenizer, prompt_tokens) = {
-            let inner = self.0.borrow();
-            let tokenizer = inner.corpus.tokenizer().clone();
-            let mut prompt_tokens = instruct::prompt_tokens(request, &tokenizer);
-            // Same truncation Generator::new (the CPU path) applies before
-            // its own prefill: RoPE positions and this backend's KV-cache
-            // ring are both sized to context_len, so a longer prompt has
-            // to be cut down to the last context_len tokens first, not
-            // prefilled whole.
-            if prompt_tokens.is_empty() {
-                prompt_tokens.push(hmmly_tokenizer::BOS);
-            }
-            if prompt_tokens.len() > inner.config.context_len {
-                let start = prompt_tokens.len() - inner.config.context_len;
-                prompt_tokens = prompt_tokens[start..].to_vec();
-            }
-            (inner.weights.clone(), inner.config, tokenizer, prompt_tokens)
-        };
-
-        let layout = config.layer_layout(core_loops);
-        let (mut logits, cache) = llm_core::model::prefill(&weights, &config, &prompt_tokens, &layout)?;
+        let tokenizer = self.0.borrow().corpus.tokenizer().clone();
+        let prompt = respond::prompt_tokens(request, &tokenizer);
         // The model comes out of `Inner` for the rest of this call, the
-        // same pattern `train_step_inner` uses for the trainer: holding a
-        // `RefCell` borrow across `decode_step`'s `.await` below would
-        // panic the moment CPU inference — which never checks `busy`, by
-        // design, so it does not wait for this to finish — ran while a
-        // token was mid-flight here. `gpu.model` is restored once the
-        // loop ends; on an error mid-loop it stays `None`, which is fine
-        // because the caller (`generate_inner`) drops the whole `gpu`
-        // backend on any `Err` from here.
-        let (ctx, mut model) = {
-            let mut inner = self.0.borrow_mut();
-            let gpu = inner.gpu.as_mut().ok_or("no GPU")?;
-            let mut model = gpu.model.take().ok_or("no GPU")?;
-            model.seed_from_cpu_cache(&gpu.ctx, &cache);
-            (gpu.ctx.clone(), model)
+        // same pattern `train_step_inner` uses for the trainer: CPU
+        // inference never checks `busy`, by design, so it can run while a
+        // token is in flight here. On an error it stays `None`, which is
+        // fine because the caller drops the whole `gpu` backend then.
+        let mut model = self.0.borrow_mut().gpu.as_mut().and_then(|gpu| gpu.model.take()).ok_or("no GPU")?;
+        let result = {
+            let decoder = WgpuDecoder::new(&mut model, &prompt, core_loops).await.map_err(|error| error.to_string())?;
+            let writing = respond::answer(Writer::Gpu(decoder), &tokenizer, request, sampling.clone(), max_tokens)?;
+            write(writing, on_token).await?
         };
-
-        let mut guard = instruct::LengthGuard::new(request.target_words);
-        let max_new_tokens = max_tokens_override.unwrap_or_else(|| guard.token_budget());
-        let mut rng = llm_core::rng::Rng::seed_from_u64(sampling.seed);
-        let mut produced: Vec<u32> = Vec::new();
-        let mut recent: Vec<u32> = prompt_tokens.clone();
-        let mut pending: Vec<u8> = Vec::new();
-        let mut stop_reason = StopReason::Budget;
-
-        for _ in 0..max_new_tokens {
-            let window = recent.len().saturating_sub(sampling.repetition_window);
-            let next = llm_core::generate::sample_with(&logits, sampling, &recent[window..], &mut rng);
-            if next == hmmly_tokenizer::EOS {
-                stop_reason = StopReason::EndOfText;
-                break;
-            }
-            // Same rebuild Generator::maybe_reset_cache (the CPU path)
-            // does when its cache reaches context_len — this backend's
-            // ring is sized to it too, and unlike the CPU cache it never
-            // slides on its own, so a generation that runs this far
-            // would otherwise keep growing `position` past every RoPE
-            // angle the model was trained on with no correction at all.
-            // Rebuilding from the most recent half keeps positions in
-            // range at the cost of the model losing the older half of
-            // this generation's own context — the same tradeoff the CPU
-            // path already makes, not a new one. Checked and rebuilt
-            // *before* `next` joins `recent`/gets decoded below — the
-            // same order maybe_reset_cache runs in relative to advance's
-            // own decode_step, so `next` is fed to the cache exactly
-            // once, by the ordinary decode_step call, never folded into
-            // a rebuild prefill and then decoded again.
-            if model.position() >= config.context_len {
-                let keep = (config.context_len / 2).max(1);
-                let tail_start = recent.len().saturating_sub(keep);
-                let tail = recent[tail_start..].to_vec();
-                let (_, rebuilt_cache) = llm_core::model::prefill(&weights, &config, &tail, &layout)?;
-                model.seed_from_cpu_cache(&ctx, &rebuilt_cache);
-            }
-
-            produced.push(next);
-            recent.push(next);
-
-            pending.extend_from_slice(llm_core::generate::piece_of(&tokenizer, next)?);
-            let piece = llm_core::generate::take_complete_chars(&mut pending);
-            let keep_going = guard.observe(&piece);
-            if !report(on_token, &piece, guard.words()) {
-                stop_reason = StopReason::Caller;
-                break;
-            }
-            if !keep_going {
-                // Not Caller: the length guard decided this, not the
-                // on_token callback above (a real Stop button) — Budget
-                // is what dto.rs labels "length", so reaching the target
-                // reads as "reached the length you asked for" instead of
-                // an indistinguishable "stopped".
-                stop_reason = StopReason::Budget;
-                break;
-            }
-
-            logits = model.decode_step(&ctx, next).await?;
+        if let Some(gpu) = self.0.borrow_mut().gpu.as_mut() {
+            gpu.model = Some(model);
         }
-
-        {
-            let mut inner = self.0.borrow_mut();
-            if let Some(gpu) = inner.gpu.as_mut() {
-                gpu.model = Some(model);
-            }
-        }
-
-        if !pending.is_empty() {
-            let tail = String::from_utf8_lossy(&pending).into_owned();
-            report(on_token, &tail, guard.words());
-        }
-
-        let text = llm_core::tokenizer::decode(&tokenizer, &produced)?;
-        Ok(GenerationResult {
-            word_count: text.split_whitespace().count() as u32,
-            tokens_generated: produced.len() as u32,
-            // The loop above already sets the correct reason itself — no
-            // need to recover it after the fact from the guard's own flag.
-            stop_reason: stop_reason_label(stop_reason).to_string(),
-            text,
-        })
+        Ok(result)
     }
 }

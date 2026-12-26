@@ -1,18 +1,15 @@
-//! The browser's view of the model: one `WasmLLM` class over `llm-core`
-//! and `llm-gpu`.
+//! The browser's view of the model: one `WasmLLM` class over `hmmly-ml`.
 //!
 //! **Training runs on the GPU of the machine that opened the page, and
 //! nowhere else.** `train_step` samples a batch of token ids out of the
-//! user's own sources and hands it to `llm_gpu::GpuTrainer`, which does
-//! the forward pass, the backward pass and the AdamW update in WGSL,
+//! user's own sources and hands it to `hmmly-ml-llm-wgpu`'s `WgpuTrainer`,
+//! which does the forward pass, the backward pass and the AdamW update,
 //! with the weights, gradients and optimizer moments resident in GPU
 //! memory. There is no CPU training path to fall back to: without
 //! WebGPU the page says so and does not train.
 //!
 //! Generation runs on the GPU too, once `init_gpu` has uploaded the
-//! weights; the prompt prefill is the one piece still on the CPU,
-//! because that forward pass is the gradient-checked reference the GPU
-//! kernels are written against.
+//! weights.
 //!
 //! The trained weights live on the GPU between steps. They come back
 //! across the bus only when something actually needs them on this side —
@@ -28,7 +25,7 @@
 //! calls; `dto.rs` holds the JS-bridge types and JSON helpers; the rest
 //! are one file per concern: `model_state.rs` (construction, shape/plan
 //! info, checkpoint I/O), `gpu_session.rs` (opening a device, syncing
-//! weights back, the debug forward-pass comparison), `inference.rs`
+//! weights back), `inference.rs`
 //! (generation, CPU and GPU), `corpus_api.rs` (source/vocabulary
 //! management), `training_api.rs` (the training loop, its schedule
 //! controls, and the Adam optimizer state that rides beside a
@@ -47,33 +44,30 @@ use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
 
-use llm_core::config::ModelConfig;
-use llm_core::corpus::Corpus;
-use llm_core::model::ModelWeights;
-use llm_core::rng::Rng;
-use llm_core::train::TrainConfig;
+use hmmly_compute_wgpu::WgpuDevice;
+use hmmly_corpus::Corpus;
+use hmmly_ml_llm::config::ModelConfig;
+use hmmly_ml_llm::model::ModelWeights;
+use hmmly_ml_llm::train::{Teacher, TrainConfig};
+use hmmly_ml_llm_wgpu::{WgpuModel, WgpuTrainer};
+use hmmly_ml_ops::AdamW;
+use hmmly_pseudorandom::PseudoRandom;
+use llm_core::limits;
 
-/// A frozen model to distill from, held until the next training step
-/// uploads it: see `WasmLLM::set_teacher`.
-struct TeacherSpec {
-    config: ModelConfig,
-    weights: ModelWeights,
-    alpha: f32,
-    temperature: f32,
-}
+use hmmly_ml_llm::config::{MAX_AUTO_VOCAB_SIZE, MIN_AUTO_VOCAB_SIZE};
 
 /// A ready WebGPU device, this model's weights uploaded to it for
 /// generation, and — once training starts — the resident training state.
 struct GpuBackend {
-    ctx: Rc<llm_gpu::GpuContext>,
+    device: Rc<WgpuDevice>,
     /// `None` only while `generate_on_gpu` has it checked out for the
     /// duration of a generation — see that function's comment for why.
-    model: Option<llm_gpu::GpuModel>,
+    model: Option<WgpuModel>,
     /// Allocated on the first training step, not at init: it holds the
     /// gradients, both Adam moments and every layer's activations, which
     /// is several times the model's own size and pointless to reserve
     /// for a session that only generates.
-    trainer: Option<llm_gpu::GpuTrainer>,
+    trainer: Option<WgpuTrainer>,
     /// Training step the uploaded generation weights came from, so
     /// training invalidates them instead of generating from stale ones.
     uploaded_at_step: u64,
@@ -82,14 +76,21 @@ struct GpuBackend {
     /// removes it, `Some(Some(spec))` replaces it. Pending rather than
     /// applied at once because the trainer does not exist until the
     /// first step, and is checked out of here while a step is running.
-    teacher_update: Option<Option<TeacherSpec>>,
+    teacher_update: Option<Option<Teacher>>,
     summary: String,
-    is_software: bool,
 }
 
 #[wasm_bindgen(start)]
 pub fn init_panic_hook() {
     console_error_panic_hook::set_once();
+}
+
+#[wasm_bindgen]
+extern "C" {
+    /// `performance.now()`: milliseconds, fractional, monotonic. Present
+    /// on the page and in a worker alike.
+    #[wasm_bindgen(js_namespace = performance, js_name = now)]
+    fn performance_now() -> f64;
 }
 
 fn js_err(msg: impl std::fmt::Display) -> JsValue {
@@ -129,9 +130,12 @@ struct Inner {
     seed: u64,
     /// Batch sampling only — which sequences to train on, not any part
     /// of the arithmetic.
-    rng: Rng,
+    rng: PseudoRandom,
     corpus: Corpus,
     gpu: Option<GpuBackend>,
+    /// The optimizer's moments loaded with a saved model, for the trainer
+    /// that is built from it.
+    optimizer: Option<AdamW>,
     train: TrainConfig,
     /// How many GPU operations share one command buffer, measured on
     /// this machine by `bench_step` rather than fixed here: too few
@@ -225,7 +229,7 @@ pub fn describe_shape(
     // show, not a panic while typing.
     let (activation, unknown_activation) = match crate::dto::activation_from_id(activation) {
         Ok(activation) => (activation, String::new()),
-        Err(problem) => (llm_core::config::Activation::default(), problem),
+        Err(problem) => (hmmly_ml_llm::config::Activation::default(), problem),
     };
     let mut config = crate::dto::shape_config(
         layers,
@@ -241,12 +245,12 @@ pub fn describe_shape(
         context_len,
         window,
         rope_theta,
-        llm_core::config::MIN_VOCAB_SIZE,
+        MIN_AUTO_VOCAB_SIZE,
         activation,
     );
     // 0 asks for the computed size; anything else is the chosen one.
     let vocab = if vocab_size > 0 {
-        (vocab_size as usize).clamp(llm_core::config::MIN_VOCAB_SIZE, llm_core::config::MAX_VOCAB_SIZE)
+        (vocab_size as usize).clamp(MIN_AUTO_VOCAB_SIZE, MAX_AUTO_VOCAB_SIZE)
     } else if config.hidden_dim > 0
         && config.num_heads > 0
         && config.hidden_dim.is_multiple_of(config.num_heads)
@@ -256,14 +260,14 @@ pub fn describe_shape(
         config.auto_vocab_size(corpus_chars as usize)
     } else {
         // Mid-keystroke shapes the size formulas cannot be asked about.
-        llm_core::config::MIN_VOCAB_SIZE
+        MIN_AUTO_VOCAB_SIZE
     };
     config.vocab_size = vocab;
     // Everything below has to survive an invalid shape: the fields are
     // being typed into, so most keystrokes produce one, and an estimator
     // that throws on the way to a valid number is an estimator nobody
     // can watch while they type.
-    let problem = match config.validate_for_browser() {
+    let problem = match limits::validate_for_browser(&config) {
         _ if !unknown_activation.is_empty() => unknown_activation,
         Ok(()) => String::new(),
         Err(err) => err.to_string(),
@@ -275,10 +279,10 @@ pub fn describe_shape(
     let (params, training_bytes, inference_bytes, efficiency, head_dim, kv_dim, ffn_dim) =
         if divides && config.hidden_dim > 0 && config.context_len > 0 {
             (
-                config.param_count_wide(),
-                config.memory_bytes_wide(true),
-                config.memory_bytes_wide(false),
-                config.tile_efficiency(),
+                config.param_count(),
+                config.memory_bytes(true),
+                config.memory_bytes(false),
+                limits::tile_efficiency(&config),
                 config.head_dim(),
                 config.kv_dim(),
                 config.ffn_dim(),
@@ -299,12 +303,8 @@ pub fn describe_shape(
         ffn_dim,
         training_bytes,
         inference_bytes,
-        llm_core::config::MAX_TRAINING_BYTES,
+        limits::MAX_TRAINING_BYTES,
         efficiency,
-        if config.context_len > 0 {
-            llm_core::ops::band_width(config.context_len, config.effective_window())
-        } else {
-            0
-        },
+        if config.context_len > 0 { config.context_len.min(config.effective_window()) } else { 0 },
     )
 }

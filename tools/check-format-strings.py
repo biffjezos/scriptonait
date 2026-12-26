@@ -6,10 +6,8 @@ Every JSON-producing `format!` in this workspace writes its keys as
 closes at the key, the rest of the line becomes stray tokens, and the
 file stops compiling — with an error naming a column rather than a cause.
 
-That break cannot be caught here by building. llm-gpu and wasm-app need
-crates.io, which this sandbox has no route to, so they compile for the
-first time in CI: a deploy fails ten minutes after a push, over a missing
-backslash. This is the check that catches it in a second.
+Building wasm-app catches it only after minutes; this catches it in a
+second.
 
 The rule is exact rather than clever. `"key":{` appearing in source
 outside a comment is JSON key syntax that escaped its literal — no valid

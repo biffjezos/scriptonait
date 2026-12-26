@@ -1,0 +1,31 @@
+name: ci
+
+# The one check, beside `approved` (gate.yml), that the `dev` ruleset requires.
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    uses: ./.github/workflows/lint.yml
+  tests:
+    uses: ./.github/workflows/gpu-tests.yml
+  cuda:
+    uses: ./.github/workflows/llm-cuda-build.yml
+  build:
+    uses: ./.github/workflows/build.yml
+
+  ci:
+    needs: [lint, tests, cuda, build]
+    if: ${{ always() }} # a skipped required check would count as passed
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: test "$FAILED" = false

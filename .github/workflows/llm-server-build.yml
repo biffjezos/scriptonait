@@ -8,15 +8,13 @@ name: Build llm-server binaries (Windows + Linux)
 # crates.io, unlike this project's own development sandbox) and uploads
 # the result as a downloadable artifact on each run.
 #
-# Like native-probe.yml's Windows build, these runners have no real GPU:
-# this only proves the binary compiles. Whether a real adapter turns up
-# is answered wherever the downloaded binary is actually run — on your
-# own machine, against your own GPU.
+# These runners have no real GPU: this only proves the binary compiles.
+# Whether a real adapter turns up is answered wherever the downloaded binary
+# is actually run — on your own machine, against your own GPU.
 
 on:
-  # Scoped to this branch, where llm-server actually lives right now —
-  # same reasoning as native-probe.yml's own branch scoping. Move this to
-  # wherever llm-server's development settles once it's not this branch.
+  # Scoped to this branch, where llm-server actually lives right now. Move
+  # this to wherever llm-server's development settles once it's not this branch.
   push:
     branches:
       - claude/code-review-cleanup-oa20zx

@@ -66,7 +66,7 @@ is a question for the Benchmark tab, not an assumption.
 | So et al., *Primer*, 2021 ([arXiv:2109.08668](https://arxiv.org/abs/2109.08668)) | Squared ReLU: no gate matrix, so the feed-forward block has two matrices. A 2026 study ([arXiv:2605.20798](https://arxiv.org/abs/2605.20798), *preprint*) finds its advantage shrinking with scale. |
 
 The activation is a Model Shape setting and is stored in the checkpoint.
-Its reference is `Activation` in hmmly-ml's `hmmly-ml-llm-ops`; the CPU
+Its reference is `Activation` in hmmly-ml's `hmmly-ml-ops`; the CPU
 model, the CUDA kernels and the WGSL shaders are checked against it.
 
 ## Options considered next (not implemented)
@@ -102,5 +102,5 @@ can be offered. They are with hmmly-ml (`hmmly-ml-llm-tokenizer`).
 
 Kernel options are chosen by the measurement the Benchmark tab stores for the
 device, per GPU class, once; nothing re-benchmarks by default. Every kernel
-option is checked against the CPU reference in `llm-core` before it can be
+option is checked against the CPU reference in hmmly-ml before it can be
 selected.

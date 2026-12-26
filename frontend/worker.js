@@ -317,13 +317,6 @@ async function initGpu() {
         ` (f16 available: ${report.f16 ? 'yes' : 'no'}; matmuls run in f32)`,
       report,
     );
-    if (report.isSoftware) {
-      log(
-        'WARNING: this is a SOFTWARE renderer, not your GPU. Training will run at ' +
-          'roughly CPU speed. Check chrome://gpu (or your browser\'s equivalent) for why ' +
-          'hardware acceleration is off.',
-      );
-    }
     post('gpu-status', { available: true, device: summary, report });
   } catch (error) {
     const reason = (error && error.message) || String(error);
@@ -1391,7 +1384,6 @@ async function train({
   }
   log('training run starting', {
     device: llm.device_summary(),
-    softwareRenderer: llm.gpu_is_software(),
     batchSize: live.batchSize,
     contextLen: info.context_len,
     tokensPerStep: live.batchSize * info.context_len,
@@ -1578,9 +1570,7 @@ async function train({
             `step ${report.step.toLocaleString()}: ${stepMs.toFixed(1)} ms, ` +
               `${(report.tokens / (stepMs / 1000)).toFixed(0)} tok/s, ` +
               `loss ${report.loss.toFixed(4)}, |grad| ${report.grad_norm.toFixed(3)}, ` +
-              `lr ${report.lr.toExponential(2)}, ` +
-              `${report.dispatches} dispatches in ${report.submits} submits ` +
-              `(${(stepMs * 1000 / Math.max(report.dispatches, 1)).toFixed(1)} us each)`,
+              `lr ${report.lr.toExponential(2)}`,
           );
         }
 
@@ -1861,7 +1851,7 @@ async function train({
       nextAutosaveAt = nextOnGrid(llm.step(), live.autosaveEvery);
       const savedAt = performance.now();
       try {
-        const bytes = await llm.export_checkpoint();
+        const bytes = (await llm.export_model(false)).model;
         post('train-autosave', {
           step: llm.step(),
           bytes: bytes.buffer,
@@ -1887,7 +1877,7 @@ async function train({
         // weights written down here between slices, so training never waits
         // for it. The text comes back as 'record-sample'.
         try {
-          const bytes = await llm.export_checkpoint();
+          const bytes = (await llm.export_model(false)).model;
           post('train-sample-request', {
             step: llm.step(), bytes: bytes.buffer, prompt: live.samplePrompt,
             maxTokens: live.sampleMaxTokens, sampling: live.sampling,
@@ -1996,17 +1986,15 @@ const handlers = {
     return describeModel();
   },
 
-  async 'export-checkpoint'() {
-    const bytes = await llm.export_checkpoint();
-    return { bytes: bytes.buffer, byteLength: bytes.length };
-  },
-
-  /// The Adam moment buffers, for the page to store beside the
-  /// checkpoint. Weights alone resume with the momentum reset, and the
-  /// loss jumps every time.
-  async 'export-optimizer'() {
-    const bytes = await llm.export_optimizer();
-    return { bytes: bytes.buffer, byteLength: bytes.length };
+  /// The model's bytes and, with `optimizer`, the Adam moments that belong
+  /// to them: weights alone resume with the momentum reset, and the loss
+  /// jumps every time.
+  async 'export-checkpoint'({ optimizer = false } = {}) {
+    const files = await llm.export_model(optimizer);
+    const bytes = files.model;
+    const moments = files.optimizer;
+    files.free();
+    return { bytes: bytes.buffer, byteLength: bytes.length, optimizer: moments ? moments.buffer : null };
   },
 
   /// Distill from the model in these checkpoint bytes from the next
@@ -2017,20 +2005,14 @@ const handlers = {
     return { params };
   },
 
-  /// The distillation kernel against the CPU over one sequence, for a
-  /// machine with a real GPU to check it. Needs a run started with a
-  /// teacher selected. Console use: nothing in the page calls it.
-  async 'debug-compare-distill'({ tokens, targets }) {
-    return JSON.parse(await llm.debug_compare_distill(tokens, targets));
-  },
-
   async 'clear-teacher'() {
     llm.clear_teacher();
     return { cleared: true };
   },
 
-  async 'import-optimizer'({ bytes }) {
-    await llm.import_optimizer(new Uint8Array(bytes));
+  /// `model` is the bytes `optimizer` was exported with.
+  async 'import-optimizer'({ model, optimizer }) {
+    await llm.import_optimizer(new Uint8Array(model), new Uint8Array(optimizer));
     return { restored: true };
   },
 

@@ -12,17 +12,23 @@ path = "src/main.rs"
 
 [features]
 default = ["cuda"]
-cuda = ["dep:hmmly-compute", "dep:llm-cuda", "dep:hmmly-ml-llm"]
+cuda = ["dep:hmmly-compute-cuda", "dep:hmmly-ml-llm-cuda"]
 
 [dependencies]
 hmmly-auth-core = { git = "https://github.com/biffjezos/hmmly-security", rev = "3b7e83ddcbbfb447ae60a39ebf28338ff264ddca" }
-hmmly-doc = { git = "https://github.com/biffjezos/hmmly-media", rev = "e46c3da1447b8ffbca71ebf3e84d4ee857a354ce" }
-hmmly-tokenizer = { git = "https://github.com/biffjezos/hmmly-media", rev = "e46c3da1447b8ffbca71ebf3e84d4ee857a354ce" }
+hmmly-corpus = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26" }
+hmmly-doc = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26" }
+hmmly-instruct = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26" }
+hmmly-pseudorandom = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26" }
+hmmly-tokenizer = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26" }
+hmmly-compute = { git = "https://github.com/biffjezos/hmmly-ml", rev = "2ff28d139bc0e1683a6de9555979b12c6f0244cd" }
+hmmly-compute-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "2ff28d139bc0e1683a6de9555979b12c6f0244cd", optional = true }
+hmmly-compute-wgpu = { git = "https://github.com/biffjezos/hmmly-ml", rev = "2ff28d139bc0e1683a6de9555979b12c6f0244cd" }
+hmmly-ml-llm = { git = "https://github.com/biffjezos/hmmly-ml", rev = "2ff28d139bc0e1683a6de9555979b12c6f0244cd" }
+hmmly-ml-llm-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "2ff28d139bc0e1683a6de9555979b12c6f0244cd", optional = true }
+hmmly-ml-llm-wgpu = { git = "https://github.com/biffjezos/hmmly-ml", rev = "2ff28d139bc0e1683a6de9555979b12c6f0244cd" }
+hmmly-ml-ops = { git = "https://github.com/biffjezos/hmmly-ml", rev = "2ff28d139bc0e1683a6de9555979b12c6f0244cd" }
 llm-core = { path = "../llm-core" }
-llm-gpu = { path = "../llm-gpu" }
-hmmly-compute = { path = "../hmmly-compute", optional = true }
-llm-cuda = { path = "../llm-cuda", optional = true }
-hmmly-ml-llm = { path = "../hmmly-ml-llm", optional = true }
 axum = { version = "0.7", features = ["json"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["sync"] }

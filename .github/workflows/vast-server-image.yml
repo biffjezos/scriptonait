@@ -1,8 +1,7 @@
 name: Build and publish Vast.ai GPU server image
 
 on:
-  # Publishes the chosen branch as an image tagged with the branch name,
-  # never as latest or gpu, which stay what dev built.
+  # Images are built from dev only: by a push to it, or by hand on it.
   workflow_dispatch:
   push:
     branches:
@@ -12,28 +11,6 @@ on:
       - "deploy/llm-server-start.sh"
       - "Cargo.toml"
       - "crates/llm-core/**"
-      - "crates/llm-gpu/**"
-      - "crates/hmmly-compute/**"
-      - "crates/hmmly-compute-cuda/**"
-      - "crates/hmmly-ml-core/**"
-      - "crates/llm-cuda/**"
-      - "crates/hmmly-ml-llm/**"
-      - "crates/llm-server/**"
-      - ".github/workflows/vast-server-image.yml"
-  pull_request:
-    branches:
-      - dev
-    paths:
-      - "Dockerfile.vast"
-      - "deploy/llm-server-start.sh"
-      - "Cargo.toml"
-      - "crates/llm-core/**"
-      - "crates/llm-gpu/**"
-      - "crates/hmmly-compute/**"
-      - "crates/hmmly-compute-cuda/**"
-      - "crates/hmmly-ml-core/**"
-      - "crates/llm-cuda/**"
-      - "crates/hmmly-ml-llm/**"
       - "crates/llm-server/**"
       - ".github/workflows/vast-server-image.yml"
 
@@ -52,6 +29,7 @@ env:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -71,19 +49,18 @@ jobs:
         with:
           images: ${{ env.IMAGE_NAME }}
           tags: |
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/dev' }}
-            type=raw,value=gpu,enable=${{ github.ref == 'refs/heads/dev' }}
-            type=ref,event=branch,enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest
+            type=raw,value=gpu
             type=sha,format=long
 
-      - name: Build (publish only from dev)
+      - name: Build and publish
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: Dockerfile.vast
           build-args: |
             VCS_REF=${{ github.sha }}
-          push: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || github.event_name == 'workflow_dispatch' }}
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
