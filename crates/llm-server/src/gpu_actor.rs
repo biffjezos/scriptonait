@@ -1162,12 +1162,8 @@ fn handle(
             let id = format!("{started:x}-{}", *next_id);
             *next_id += 1;
             let mut chunks = 0;
-            let resume_optimizer = spec.reuse.as_ref().and_then(|(from, _)| {
-                sessions
-                    .get(from)
-                    .and_then(|session| session.optimizer.clone())
-                    .or_else(|| stored_optimizer(persist.data_dir.as_deref()?, from))
-            });
+            let previous = spec.reuse.as_ref().map(|(from, _)| from.clone());
+            let loads_a_model = matches!(spec.origin, SessionOrigin::Checkpoint { .. });
             let mut source_ids: std::collections::HashSet<String> = spec.sources.iter().map(|s| s.id.clone()).collect();
             let mut have: Vec<SourceHave> = Vec::new();
             if let (Some(dir), Some((from, keep))) = (&persist.data_dir, &spec.reuse) {
@@ -1202,6 +1198,13 @@ fn handle(
             };
             let vocab_size = built.config.vocab_size as u32;
             let params = built.config.param_count() as f64;
+            let resume_optimizer = previous.filter(|_| loads_a_model).and_then(|from| {
+                let moments = sessions
+                    .get(&from)
+                    .and_then(|session| session.optimizer.clone())
+                    .or_else(|| stored_optimizer(persist.data_dir.as_deref()?, &from));
+                moments.filter(|moments| fits(moments, &built.config))
+            });
             let rng = PseudoRandom::seed_from_u64(1);
             sessions.insert(
                 id.clone(),
@@ -1768,6 +1771,12 @@ fn check_fits_machine(config: &ModelConfig) -> Result<(), String> {
     config.check_memory(crate::memory::limit_bytes()?).map_err(|err| err.to_string())
 }
 
+/// Whether `moments` have one entry per parameter of a model of this shape.
+fn fits(moments: &AdamW, config: &ModelConfig) -> bool {
+    let count = config.param_count();
+    moments.first.len() as u64 == count && moments.second.len() as u64 == count
+}
+
 struct BuiltSession {
     config: ModelConfig,
     weights: ModelWeights,
@@ -1834,6 +1843,22 @@ mod tests {
         let spec = SessionSpec { origin: SessionOrigin::Fresh { config, seed: 1 }, sources: Vec::new(), reuse: None };
         let err = build_session(spec).err().expect("the shape cannot fit");
         assert!(err.contains("needs about"), "{err}");
+    }
+
+    #[test]
+    fn moments_of_another_shape_are_not_carried_over() {
+        let small = ModelConfig {
+            vocab_size: 512,
+            num_layers: 1,
+            hidden_dim: 32,
+            num_heads: 2,
+            num_kv_heads: 2,
+            ..Default::default()
+        };
+        let count = usize::try_from(small.param_count()).unwrap();
+        let moments = AdamW { step: 3, first: vec![0.0; count], second: vec![0.0; count] };
+        assert!(fits(&moments, &small));
+        assert!(!fits(&moments, &ModelConfig { num_layers: 2, ..small }));
     }
 
     fn tiny_model(text: &str) -> GenerationModel {
