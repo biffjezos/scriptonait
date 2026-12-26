@@ -2,9 +2,9 @@
 // download jobs.
 //
 // Everything here runs in the page: fetch, type detection, extraction.
-// Nothing is sent anywhere but the URLs the user listed. Web pages and
-// PDFs are read by Rust (crates/doc-extract), built by the deploy
-// workflow and run in a worker of their own.
+// Nothing is sent anywhere but the URLs the user listed. Documents are
+// read by Rust (crates/doc-extract), built by the deploy workflow and run
+// in a worker of their own.
 
 // --- URL-list documents -------------------------------------------------
 
@@ -228,46 +228,7 @@ export function parseDocuments(text) {
   return documents.length ? documents : null;
 }
 
-// --- Type detection -----------------------------------------------------
-
-function startsWithBytes(bytes, text) {
-  if (bytes.length < text.length) return false;
-  for (let i = 0; i < text.length; i += 1) {
-    if (bytes[i] !== text.charCodeAt(i)) return false;
-  }
-  return true;
-}
-
-/// 'pdf' | 'html' | 'text' | null (not a document this can read).
-/// The bytes decide first, the declared type and name second: servers
-/// routinely label PDFs and pages as octet-stream.
-export function detectType(bytes, contentType, name) {
-  const declared = (contentType || '').split(';')[0].trim().toLowerCase();
-  if (startsWithBytes(bytes, '%PDF-') || declared === 'application/pdf') return 'pdf';
-  const head = new TextDecoder('utf-8').decode(bytes.subarray(0, 2048)).trimStart().toLowerCase();
-  const looksHtml = head.startsWith('<!doctype html') || head.startsWith('<html') || /<(head|body)[\s>]/.test(head);
-  if (declared === 'text/html' || declared === 'application/xhtml+xml' || looksHtml) return 'html';
-  const sample = bytes.subarray(0, 4096);
-  for (let i = 0; i < sample.length; i += 1) {
-    if (sample[i] === 0) return null;
-  }
-  if (declared === '' || declared === 'application/octet-stream') return 'text';
-  if (declared.startsWith('text/') || declared === 'application/json' || declared === 'application/xml') {
-    return 'text';
-  }
-  return null;
-}
-
-function decode(bytes, contentType) {
-  const charset = /charset=([^;\s]+)/i.exec(contentType || '');
-  try {
-    return new TextDecoder(charset ? charset[1].replace(/["']/g, '') : 'utf-8').decode(bytes);
-  } catch (error) {
-    return new TextDecoder('utf-8').decode(bytes);
-  }
-}
-
-// --- Extraction to plain text -------------------------------------------
+// --- HTML to text ----------------------------------------------------------
 
 const DROPPED = 'script,style,noscript,template,svg,iframe,canvas,form,nav,footer,aside,button,select,head';
 const BLOCKS = new Set([
@@ -301,6 +262,15 @@ function htmlToText(markup) {
   return out.join('');
 }
 
+function decode(bytes, contentType) {
+  const charset = /charset=([^;\s]+)/i.exec(contentType || '');
+  try {
+    return new TextDecoder(charset ? charset[1].replace(/["']/g, '') : 'utf-8').decode(bytes);
+  } catch (error) {
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+}
+
 // --- The Rust extractors -------------------------------------------------
 
 let extractor = null;
@@ -316,11 +286,11 @@ function startExtractor() {
   const worker = new Worker(new URL('./extract-worker.js', import.meta.url), { type: 'module' });
   const state = { worker, pending: new Map(), next: 1 };
   worker.onmessage = (event) => {
-    const { id, text, error, fatal } = event.data;
+    const { id, result, error, fatal } = event.data;
     const request = state.pending.get(id);
     if (!request) return;
     state.pending.delete(id);
-    if (error === undefined) request.resolve(text);
+    if (error === undefined) request.resolve(result);
     else request.reject(new Error(error));
     if (fatal) retireExtractor(new Error('the extractor crashed'));
   };
@@ -328,81 +298,58 @@ function startExtractor() {
   return state;
 }
 
-/// Runs `kind` ('html' cleans a page down to its main content, 'pdf'
-/// reads a PDF's text) in the extractor worker.
+/// The longest one call into the extractor may take. A crafted document can
+/// keep a parser busy for hours; the worker is stopped instead.
+const EXTRACT_TIME_LIMIT_MS = 60_000;
+
+/// Runs `kind` (see extract-worker.js) in the extractor worker.
 function extract(kind, input) {
   return new Promise((resolve, reject) => {
     if (!extractor) extractor = startExtractor();
     const state = extractor;
     const id = state.next;
     state.next += 1;
-    state.pending.set(id, { resolve, reject });
-    // A copy, so the caller's bytes are not detached by the transfer.
-    const payload = typeof input === 'string' ? input : input.slice();
-    state.worker.postMessage({ id, kind, input: payload }, typeof input === 'string' ? [] : [payload.buffer]);
+    const timer = setTimeout(() => {
+      if (extractor === state) retireExtractor(new Error('reading the document took too long'));
+    }, EXTRACT_TIME_LIMIT_MS);
+    const settle = (done) => (value) => {
+      clearTimeout(timer);
+      done(value);
+    };
+    state.pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
+    state.worker.postMessage({ id, kind, input });
   });
 }
 
-/// Break `line` at spaces so no piece is longer than `width`; a single
-/// word longer than that is left whole. `width` of 0 or less leaves the
-/// text alone.
-function wrapLine(line, width) {
-  if (!(width > 0) || line.length <= width) return [line];
-  const pieces = [];
-  let current = '';
-  for (const word of line.split(' ')) {
-    if (current && current.length + 1 + word.length > width) {
-      pieces.push(current);
-      current = word;
-    } else {
-      current = current ? `${current} ${word}` : word;
-    }
-  }
-  if (current) pieces.push(current);
-  return pieces;
-}
-
-/// Paragraphs of single-spaced text, wrapped to `width` characters.
-function paragraphsToText(text, width) {
-  return text
-    .replace(/\r\n?/g, '\n')
-    .replace(/[ \t\f\v]+/g, ' ')
-    .split(/\n[ ]*\n+/)
-    .map((paragraph) => paragraph.replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
-    .map((paragraph) => wrapLine(paragraph, width).join('\n'))
-    .join('\n\n');
+/// 'pdf' | 'html' | 'text' | null (not a document this can read).
+export function detectType(bytes, contentType) {
+  // Only the start of a file decides.
+  return extract('detect', { bytes: bytes.slice(0, 4096), contentType: contentType || '' });
 }
 
 /// Plain text with no formatting, whatever the source was. HTML and PDF
 /// are flattened to paragraphs; text keeps its own line structure and
 /// only gets lines over `maxLineChars` broken.
-export function bytesToPlainText(bytes, { contentType = '', name = '', maxLineChars = 0 } = {}) {
-  const type = detectType(bytes, contentType, name);
+export async function bytesToPlainText(bytes, { contentType = '', maxLineChars = 0 } = {}) {
+  const type = await detectType(bytes, contentType);
   if (type === null) {
     throw new Error(`unsupported type${contentType ? ` (${contentType.split(';')[0].trim()})` : ''}`);
   }
-  const done = (text) => {
-    if (!text.trim()) throw new Error('no text found');
-    return text;
-  };
+  const width = maxLineChars > 0 ? Math.floor(maxLineChars) : 0;
+  let text;
   if (type === 'pdf') {
-    return extract('pdf', bytes).then((text) => done(paragraphsToText(text, maxLineChars)));
-  }
-  if (type === 'html') {
+    text = await extract('paragraphs', { text: await extract('pdf', { bytes }), width });
+  } else if (type === 'html') {
     const markup = decode(bytes, contentType);
     // The Rust extractor keeps only the page's main content. A page it
-    // finds none in (or no extractor at all) is flattened whole instead.
-    return extract('html', markup)
-      .catch(() => markup)
-      .then((content) => done(paragraphsToText(htmlToText(content), maxLineChars)));
+    // finds none in is flattened whole instead.
+    const content = await extract('html', { text: markup }).catch(() => markup);
+    text = await extract('paragraphs', { text: htmlToText(content), width });
+  } else {
+    text = await extract('wrap', { text: decode(bytes, contentType), width });
   }
-  const text = decode(bytes, contentType)
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .flatMap((line) => wrapLine(line.replace(/[ \t]+$/, ''), maxLineChars))
-    .join('\n');
-  return Promise.resolve(done(text));
+  if (!text.trim()) throw new Error('no text found');
+  return text;
 }
 
 /// The id the server files a downloaded document under: FNV-1a over the

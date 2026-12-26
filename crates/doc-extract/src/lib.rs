@@ -1,10 +1,12 @@
 //! Document text extraction for the page: the main content of a web
-//! page, and the text of a PDF.
+//! page, the text of a PDF, and `hmmly-doc`'s type detection and plain
+//! text.
 //!
 //! The pure functions (`main_content_html`, `pdf_text`) are what the
 //! tests run natively; the `wasm_bindgen` wrappers at the bottom are the
 //! same calls with errors turned into JS exceptions.
 
+use hmmly_doc::plain::{self, DocumentType};
 use wasm_bindgen::prelude::*;
 
 /// The page's main content as HTML, with navigation, sidebars, footers,
@@ -39,6 +41,31 @@ pub fn clean_html(html: &str) -> Result<String, JsValue> {
 #[wasm_bindgen]
 pub fn extract_pdf(bytes: &[u8]) -> Result<String, JsValue> {
     pdf_text(bytes).map_err(|e| JsValue::from_str(&e))
+}
+
+/// "pdf", "html", "text", or nothing for what cannot be read.
+#[wasm_bindgen]
+pub fn detect_type(bytes: &[u8], content_type: &str) -> Option<String> {
+    plain::detect_type(bytes, content_type).map(|kind| {
+        match kind {
+            DocumentType::Pdf => "pdf",
+            DocumentType::Html => "html",
+            DocumentType::Text => "text",
+        }
+        .to_string()
+    })
+}
+
+/// Text that keeps its lines, broken to `width`.
+#[wasm_bindgen]
+pub fn wrap_text(text: &str, width: usize) -> String {
+    plain::wrap_text(text, width)
+}
+
+/// Extracted text as paragraphs broken to `width`.
+#[wasm_bindgen]
+pub fn paragraphs(text: &str, width: usize) -> String {
+    plain::paragraphs(text, width)
 }
 
 #[cfg(test)]

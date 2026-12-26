@@ -1,6 +1,7 @@
 // The page's own remote path, run against a real llm-server on a software GPU.
 //
 //   cargo build --release --manifest-path crates/llm-server/Cargo.toml
+//   wasm-pack build crates/doc-extract --release --target web --out-dir ../../frontend/extract-pkg
 //   node tools/e2e/remote-e2e.mjs
 //
 // It starts the server binary (Mesa lavapipe unless VK_ICD_FILENAMES is set
@@ -10,12 +11,19 @@
 // reported as skipped when it is not reachable.
 
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RemoteBackend } from '../../frontend/backend/remote-backend.js';
 import * as ingest from '../../frontend/ingest.js';
+import { Worker } from './web-worker.mjs';
+
+globalThis.Worker = Worker;
+if (!existsSync(new URL('../../frontend/extract-pkg/doc_extract.js', import.meta.url))) {
+  console.error('FAIL  frontend/extract-pkg is not built (see the top of this file)');
+  process.exit(1);
+}
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const binary = process.env.LLM_SERVER_BIN || path.join(root, 'crates/llm-server/target/release/llm-server');

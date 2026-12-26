@@ -3,16 +3,25 @@
 // worker, so an extractor that traps on a malformed file costs the page
 // this worker and nothing else: ingest.js starts a fresh one.
 
-import init, { clean_html, extract_pdf } from './extract-pkg/doc_extract.js';
+import init, {
+  clean_html, extract_pdf, detect_type, wrap_text, paragraphs,
+} from './extract-pkg/doc_extract.js';
 
 const ready = init();
+
+const KINDS = {
+  html: ({ text }) => clean_html(text),
+  pdf: ({ bytes }) => extract_pdf(bytes),
+  detect: ({ bytes, contentType }) => detect_type(bytes, contentType) ?? null,
+  wrap: ({ text, width }) => wrap_text(text, width),
+  paragraphs: ({ text, width }) => paragraphs(text, width),
+};
 
 self.onmessage = async (event) => {
   const { id, kind, input } = event.data;
   try {
     await ready;
-    const text = kind === 'pdf' ? extract_pdf(input) : clean_html(input);
-    self.postMessage({ id, text });
+    self.postMessage({ id, result: KINDS[kind](input) });
   } catch (error) {
     self.postMessage({
       id,

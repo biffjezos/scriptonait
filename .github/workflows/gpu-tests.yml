@@ -37,6 +37,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
       - uses: dtolnay/rust-toolchain@stable
+      # The page reads documents with it, so the script needs it built.
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo install wasm-pack --version 0.15.2 --locked
+      - run: wasm-pack build crates/doc-extract --release --target web --out-dir ../../frontend/extract-pkg
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: crates/llm-server
