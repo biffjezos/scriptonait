@@ -40,8 +40,10 @@ permissions:
   pages: write
   id-token: write
 
+# One queue per branch: a queue holds one waiting run, so a shared one let
+# a branch push drop dev's deployment.
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -172,6 +174,9 @@ jobs:
           path: frontend
 
   deploy:
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     needs: build
     if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
