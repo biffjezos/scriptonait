@@ -2900,8 +2900,8 @@ onStream('remote-released', () => {
   updateGuidance();
 });
 
-onStream('train-autosave', ({ step, bytes }) => {
-  latestTrainingCheckpoint = { step, bytes };
+onStream('train-autosave', ({ step, bytes, seenTokens }) => {
+  latestTrainingCheckpoint = { step, bytes, seenTokens };
   autosave(step, { bytes });
 });
 
@@ -3606,12 +3606,12 @@ let generatingBackend = null;
 /// Gives the inference worker its own copy of a checkpoint, if this browser
 /// can hold one more. The worker takes ownership of what it is sent, so it is
 /// sent a copy.
-async function loadInferenceCheckpoint(bytes) {
+async function loadInferenceCheckpoint({ bytes, seenTokens }) {
   const refused = await browserCannotHold(bytes.byteLength)
     .catch((error) => `the check failed: ${(error && error.message) || error}`);
   if (refused) throw new Error(`the CPU worker cannot hold the model: ${refused}`);
   const copy = bytes.slice(0);
-  const info = await inferenceWorker().call('import-checkpoint', { bytes: copy }, [copy], 0);
+  const info = await inferenceWorker().call('import-checkpoint', { bytes: copy, seenTokens }, [copy], 0);
   if (info && info.error) throw new Error(info.error);
 }
 
@@ -3654,11 +3654,11 @@ async function generateCall(payload, timeoutMs) {
       if (training && trainingBackend === localBackend) {
         if (!latestTrainingCheckpoint) throw new Error('the run has not saved a checkpoint to generate from yet');
         if (inferenceLoadedFrom !== latestTrainingCheckpoint) {
-          await loadInferenceCheckpoint(latestTrainingCheckpoint.bytes);
+          await loadInferenceCheckpoint(latestTrainingCheckpoint);
           inferenceLoadedFrom = latestTrainingCheckpoint;
         }
       } else {
-        await loadInferenceCheckpoint((await call('export-checkpoint', {}, [], 0)).bytes);
+        await loadInferenceCheckpoint(await call('export-checkpoint', {}, [], 0));
         inferenceLoadedFrom = null;
       }
       return await generatingBackend.call('generate', payload, [], timeoutMs);
@@ -3671,11 +3671,11 @@ async function generateCall(payload, timeoutMs) {
 /// A training sample set to CPU: the run wrote its weights down, this
 /// generates from them in the inference worker, and the run scores the text
 /// between slices. A sample that arrives while the worker is in use is skipped.
-onStream('train-sample-request', async ({ step, bytes, prompt, maxTokens, sampling }) => {
+onStream('train-sample-request', async ({ step, bytes, seenTokens, prompt, maxTokens, sampling }) => {
   if (inferenceBusy) return;
   try {
     const text = await useInferenceWorker(async () => {
-      await loadInferenceCheckpoint(bytes);
+      await loadInferenceCheckpoint({ bytes, seenTokens });
       inferenceLoadedFrom = null;
       const result = await inferenceWorker().call('generate', {
         prompt,
