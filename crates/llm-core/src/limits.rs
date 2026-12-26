@@ -1,6 +1,7 @@
 //! What a browser tab holds, and what a shape wastes on the GPU kernels.
 
 use hmmly_ml_llm::config::{ConfigError, ModelConfig};
+use hmmly_ml_ops::wgsl::MATMUL_TILE;
 
 /// Ceiling on a model's memory in a browser tab. wasm32 tops out at a 4 GiB
 /// linear heap and browsers refuse to grow one anywhere near that, so a shape
@@ -28,9 +29,6 @@ pub fn validate_for_browser(config: &ModelConfig) -> Result<(), ConfigError> {
     check_fits_browser(config)
 }
 
-/// The GPU matrix product's tile, `TILE` in `hmmly-ml-ops`' `matmul.wgsl`.
-const GPU_TILE_SIZE: usize = 64;
-
 /// How much work the tiled matmul kernels dispatch for this shape,
 /// as a multiple of the arithmetic the shape actually needs.
 ///
@@ -48,7 +46,7 @@ const GPU_TILE_SIZE: usize = 64;
 /// step forever, and worth being able to see before committing a
 /// run to it.
 pub fn tile_efficiency(config: &ModelConfig) -> f64 {
-    let tiles = |n: usize| n.div_ceil(GPU_TILE_SIZE) * GPU_TILE_SIZE;
+    let tiles = |n: usize| n.div_ceil(MATMUL_TILE) * MATMUL_TILE;
     let (h, kv, ffn, t) = (config.hidden_dim, config.kv_dim(), config.ffn_dim(), config.context_len);
     let v = config.vocab_size;
     let layers = config.num_layers;

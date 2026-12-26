@@ -12,9 +12,9 @@ crate-type = ["rlib"]
 [dependencies]
 hmmly-corpus = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26" }
 hmmly-instruct = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26" }
-hmmly-ml-artifact = { git = "https://github.com/biffjezos/hmmly-ml", rev = "2ff28d139bc0e1683a6de9555979b12c6f0244cd" }
-hmmly-ml-llm = { git = "https://github.com/biffjezos/hmmly-ml", rev = "2ff28d139bc0e1683a6de9555979b12c6f0244cd" }
-hmmly-ml-ops = { git = "https://github.com/biffjezos/hmmly-ml", rev = "2ff28d139bc0e1683a6de9555979b12c6f0244cd" }
+hmmly-ml-artifact = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
+hmmly-ml-llm = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
+hmmly-ml-ops = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
 hmmly-tokenizer = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26" }
 
 [dev-dependencies]
