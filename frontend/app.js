@@ -2259,7 +2259,10 @@ $('save-documents-btn').addEventListener('click', async () => {
     return;
   }
   await withNotice('Saving documents', 'Saved documents', async () => {
-    const blob = new Blob(await Promise.all(sources.map(ingest.formatDocument)), { type: 'text/markdown' });
+    // One at a time: each call's time limit starts when it is made.
+    const parts = [];
+    for (const source of sources.slice()) parts.push(await ingest.formatDocument(source));
+    const blob = new Blob(parts, { type: 'text/markdown' });
     await writeSaveFile(handle, blob, 'documents.md');
   });
 });
