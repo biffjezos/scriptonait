@@ -5,7 +5,7 @@
 
 import init, {
   clean_html, extract_pdf, detect_type, wrap_text, paragraphs,
-  parse_url_list, parse_documents, format_document,
+  html_to_text, parse_url_list, parse_documents, format_document,
 } from './extract-pkg/doc_extract.js';
 
 const ready = init();
@@ -16,6 +16,7 @@ const KINDS = {
   detect: ({ bytes, contentType }) => detect_type(bytes, contentType) ?? null,
   wrap: ({ text, width }) => wrap_text(text, width),
   paragraphs: ({ text, width }) => paragraphs(text, width),
+  htmlToText: ({ text, width }) => html_to_text(text, width),
   urlList: ({ text }) => JSON.parse(parse_url_list(text) ?? 'null'),
   documents: ({ text }) => JSON.parse(parse_documents(text) ?? 'null'),
   format: ({ document }) => format_document(JSON.stringify(document)),

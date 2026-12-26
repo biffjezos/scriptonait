@@ -38,40 +38,6 @@ export function formatDocument(source) {
   });
 }
 
-// --- HTML to text ----------------------------------------------------------
-
-const DROPPED = 'script,style,noscript,template,svg,iframe,canvas,form,nav,footer,aside,button,select,head';
-const BLOCKS = new Set([
-  'ADDRESS', 'ARTICLE', 'BLOCKQUOTE', 'DD', 'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE',
-  'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HR', 'LI', 'MAIN', 'OL', 'P', 'PRE', 'SECTION', 'TABLE',
-  'TR', 'UL',
-]);
-
-function htmlToText(markup) {
-  const doc = new DOMParser().parseFromString(markup, 'text/html');
-  doc.querySelectorAll(DROPPED).forEach((node) => node.remove());
-  const root = doc.querySelector('main, article, [role="main"]') || doc.body;
-  if (!root) return '';
-  const out = [];
-  const walk = (node) => {
-    if (node.nodeType === Node.TEXT_NODE) {
-      out.push(node.nodeValue);
-      return;
-    }
-    if (node.nodeType !== Node.ELEMENT_NODE) return;
-    if (node.tagName === 'BR') {
-      out.push('\n');
-      return;
-    }
-    const block = BLOCKS.has(node.tagName);
-    if (block) out.push('\n\n');
-    node.childNodes.forEach(walk);
-    if (block) out.push('\n\n');
-  };
-  walk(root);
-  return out.join('');
-}
-
 function decode(bytes, contentType) {
   const charset = /charset=([^;\s]+)/i.exec(contentType || '');
   try {
@@ -154,7 +120,7 @@ export async function bytesToPlainText(bytes, { contentType = '', maxLineChars =
     // The Rust extractor keeps only the page's main content. A page it
     // finds none in is flattened whole instead.
     const content = await extract('html', { text: markup }).catch(() => markup);
-    text = await extract('paragraphs', { text: htmlToText(content), width });
+    text = await extract('htmlToText', { text: content, width });
   } else {
     text = await extract('wrap', { text: decode(bytes, contentType), width });
   }
