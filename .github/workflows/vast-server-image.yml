@@ -1,18 +1,10 @@
 name: Build and publish Vast.ai GPU server image
 
 on:
-  # Images are built from dev only: by a push to it, or by hand on it.
+  # Built from dev only: by deploy.yml on every push, before it publishes the
+  # page, or by hand.
+  workflow_call:
   workflow_dispatch:
-  push:
-    branches:
-      - dev
-    paths:
-      - "Dockerfile.vast"
-      - "deploy/llm-server-start.sh"
-      - "Cargo.toml"
-      - "crates/llm-core/**"
-      - "crates/llm-server/**"
-      - ".github/workflows/vast-server-image.yml"
 
 # Serialize dev publications. A newer dev push supersedes an older in-flight build.
 concurrency:

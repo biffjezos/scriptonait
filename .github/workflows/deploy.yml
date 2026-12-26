@@ -11,7 +11,7 @@ name: Build and deploy to GitHub Pages
 
 on:
   push:
-    branches: [dev, main, master]
+    branches: [dev]
   workflow_dispatch:
 
 permissions:
@@ -31,12 +31,19 @@ jobs:
       contents: read
     uses: ./.github/workflows/build.yml
 
+  # The page is published only after the server image has built.
+  image:
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/vast-server-image.yml
+
   deploy:
     concurrency:
       group: pages
       cancel-in-progress: false
-    needs: build
-    if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    needs: [build, image]
+    if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
