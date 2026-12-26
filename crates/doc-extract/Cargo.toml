@@ -15,13 +15,10 @@ edition = "2021"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-hmmly-docfile = { git = "https://github.com/biffjezos/hmmly-media", rev = "fc87d750d568615dae503e07439f6e491251bee2" }
+hmmly-docfile = { git = "https://github.com/biffjezos/hmmly-media", rev = "8feae3ea89521020dac20a243c2bd436700837d4" }
 serde_json = "1"
-hmmly-doc = { git = "https://github.com/biffjezos/hmmly-media", rev = "fc87d750d568615dae503e07439f6e491251bee2" }
+hmmly-doc = { git = "https://github.com/biffjezos/hmmly-media", rev = "8feae3ea89521020dac20a243c2bd436700837d4" }
 wasm-bindgen = "0.2"
-# Readability port: finds the main content of a web page and drops the
-# menus, sidebars, footers and ads around it.
-dom_smoothie = "0"
 # PDF text extraction (font encodings and ToUnicode maps included).
 pdf-extract = "0"
 
