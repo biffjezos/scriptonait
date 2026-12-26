@@ -2154,7 +2154,13 @@ $('import-cancel-btn').addEventListener('click', () => {
 $('add-paste-btn').addEventListener('click', async () => {
   const text = $('paste-input').value.trim();
   if (!text) return;
-  const listed = ingest.parseUrlList(text);
+  let listed;
+  try {
+    listed = await ingest.parseUrlList(text);
+  } catch (error) {
+    showError(error);
+    return;
+  }
   if (listed) {
     $('paste-input').value = '';
     $('paste-title').value = '';
@@ -2178,13 +2184,20 @@ $('file-input').addEventListener('change', async (event) => {
     // Only the opening of a file is read to see whether it is a URL
     // list; anything else is read in full later, as before.
     const head = await file.slice(0, 4096).text();
-    const framed = /^﻿?---/.test(head);
-    const listed = framed ? ingest.parseUrlList(await file.text()) : null;
+    const framed = /^\uFEFF?---/.test(head);
+    let listed = null;
+    let saved = null;
+    try {
+      listed = framed ? await ingest.parseUrlList(await file.text()) : null;
+      saved = framed && !listed ? await ingest.parseDocuments(await file.text()) : null;
+    } catch (error) {
+      showError(error);
+      continue;
+    }
     if (listed) {
       listedEntries.push(...listed);
       continue;
     }
-    const saved = framed ? ingest.parseDocuments(await file.text()) : null;
     if (saved) {
       for (const doc of saved) {
         documents.push({
@@ -2246,7 +2259,10 @@ $('save-documents-btn').addEventListener('click', async () => {
     return;
   }
   await withNotice('Saving documents', 'Saved documents', async () => {
-    const blob = new Blob(sources.map(ingest.formatDocument), { type: 'text/markdown' });
+    // One at a time: each call's time limit starts when it is made.
+    const parts = [];
+    for (const source of sources.slice()) parts.push(await ingest.formatDocument(source));
+    const blob = new Blob(parts, { type: 'text/markdown' });
     await writeSaveFile(handle, blob, 'documents.md');
   });
 });
@@ -2267,7 +2283,7 @@ $('save-documents-folder-btn').addEventListener('click', async () => {
     const used = new Set();
     for (const source of sources.slice()) {
       const file = await directory.getFileHandle(documentFileName(source, used), { create: true });
-      await writeToHandle(file, ingest.formatDocument(source));
+      await writeToHandle(file, await ingest.formatDocument(source));
     }
   });
 });

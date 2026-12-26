@@ -1,6 +1,6 @@
 //! Document text extraction for the page: the main content of a web
-//! page, the text of a PDF, and `hmmly-doc`'s type detection and plain
-//! text.
+//! page, the text of a PDF, `hmmly-doc`'s type detection and plain text,
+//! and `hmmly-docfile`'s URL lists and saved documents.
 //!
 //! The pure functions (`main_content_html`, `pdf_text`) are what the
 //! tests run natively; the `wasm_bindgen` wrappers at the bottom are the
@@ -66,6 +66,31 @@ pub fn wrap_text(text: &str, width: usize) -> String {
 #[wasm_bindgen]
 pub fn paragraphs(text: &str, width: usize) -> String {
     plain::paragraphs(text, width)
+}
+
+fn failed(e: impl ToString) -> JsValue {
+    JsValue::from_str(&e.to_string())
+}
+
+/// A URL list's entries as JSON, or nothing if the text is not one.
+#[wasm_bindgen]
+pub fn parse_url_list(text: &str) -> Result<Option<String>, JsValue> {
+    let entries = hmmly_docfile::parse_url_list(text).map_err(failed)?;
+    entries.map(|e| serde_json::to_string(&e).map_err(failed)).transpose()
+}
+
+/// A file's saved documents as JSON, or nothing if it holds none.
+#[wasm_bindgen]
+pub fn parse_documents(text: &str) -> Result<Option<String>, JsValue> {
+    let documents = hmmly_docfile::parse_documents(text).map_err(failed)?;
+    documents.map(|d| serde_json::to_string(&d).map_err(failed)).transpose()
+}
+
+/// One document, given as JSON, in its saved form.
+#[wasm_bindgen]
+pub fn format_document(json: &str) -> Result<String, JsValue> {
+    let document: hmmly_docfile::Document = serde_json::from_str(json).map_err(failed)?;
+    Ok(hmmly_docfile::format_document(&document))
 }
 
 #[cfg(test)]
