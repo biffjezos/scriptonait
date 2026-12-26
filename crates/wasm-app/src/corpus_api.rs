@@ -32,13 +32,18 @@ impl WasmLLM {
     /// Cleans and tokenizes `raw_text`, storing (or replacing, if `id`
     /// already exists) it as a source. `is_html` should be true for text
     /// fetched from a URL, false for pasted or uploaded plain text.
-    pub fn upsert_source(&self, id: String, raw_text: String, is_html: bool) -> SourceStats {
-        let stats = self.0.borrow_mut().corpus.upsert(&id, &raw_text, is_html);
-        SourceStats {
+    pub fn upsert_source(&self, id: String, raw_text: String, is_html: bool) -> Result<SourceStats, JsValue> {
+        let stats = self
+            .0
+            .borrow_mut()
+            .corpus
+            .upsert(&id, &raw_text, is_html)
+            .map_err(|err| JsValue::from_str(&err.to_string()))?;
+        Ok(SourceStats {
             char_count: stats.char_count as u32,
             byte_count: stats.byte_count as u32,
             token_count: stats.token_count as u32,
-        }
+        })
     }
 
     pub fn remove_source(&self, id: String) -> bool {
@@ -130,12 +135,16 @@ impl WasmLLM {
 
     /// Every source's window-pass progress that exists yet, as JSON —
     /// for writing it all back to storage in one pass rather than one
-    /// round trip per source. See `Corpus::all_window_progress`.
+    /// round trip per source.
     pub fn corpus_window_progress(&self) -> String {
-        let entries = self.0.borrow().corpus.all_window_progress();
-        let rows = entries
+        let corpus = &mut self.0.borrow_mut().corpus;
+        let ids: Vec<String> = corpus.per_source_stats().into_iter().map(|s| s.id).collect();
+        let rows = ids
             .iter()
-            .map(|(id, epoch, cursor)| format!("{{\"id\":{id:?},\"epoch\":{epoch},\"cursor\":{cursor}}}"))
+            .filter_map(|id| {
+                let (epoch, cursor) = corpus.window_progress(id)?;
+                Some(format!("{{\"id\":{id:?},\"epoch\":{epoch},\"cursor\":{cursor}}}"))
+            })
             .collect::<Vec<_>>()
             .join(",");
         format!("[{rows}]")
@@ -143,8 +152,12 @@ impl WasmLLM {
 
     /// Restore a source's window-pass progress after a fresh page load
     /// re-upserts it into a new corpus — see `Corpus::set_window_progress`.
-    pub fn set_window_progress(&self, id: String, epoch: u32, cursor: u32) {
-        self.0.borrow_mut().corpus.set_window_progress(&id, epoch, cursor);
+    pub fn set_window_progress(&self, id: String, epoch: u32, cursor: u32) -> Result<(), JsValue> {
+        let inner = &mut *self.0.borrow_mut();
+        inner
+            .corpus
+            .set_window_progress(&id, inner.config.context_len, epoch, cursor)
+            .map_err(|err| JsValue::from_str(&err.to_string()))
     }
 
     /// Learn a BPE vocabulary from the loaded sources and re-encode them
@@ -239,10 +252,11 @@ impl WasmLLM {
         let target = if vocab_size > 0 {
             (vocab_size as usize).clamp(llm_core::config::MIN_VOCAB_SIZE, llm_core::config::MAX_VOCAB_SIZE)
         } else {
-            inner.config.auto_vocab_size(inner.corpus.cleaned_chars())
+            inner.config.auto_vocab_size(inner.corpus.cleaned_bytes())
         };
         let options = hmmly_tokenizer::TrainOptions { kind, vocab_size: target };
-        let Some(size) = inner.corpus.learn_vocabulary(options, cache, &mut |_| {})? else {
+        let Some(size) = inner.corpus.learn_vocabulary(options, cache, &mut |_| {}).map_err(|err| err.to_string())?
+        else {
             return Ok(current);
         };
         // The embedding table is one row per token, so a new vocabulary

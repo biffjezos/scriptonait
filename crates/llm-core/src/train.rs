@@ -577,7 +577,7 @@ mod tests {
         let mut trainer = Trainer::new(config, 42);
         let mut corpus = Corpus::new();
         let text = "the quick brown fox jumps over the lazy dog. ".repeat(30);
-        corpus.upsert("a", &text, false);
+        corpus.upsert("a", &text, false).unwrap();
 
         let first = trainer.train_step(&mut corpus, 2, 0.02).unwrap().unwrap();
         let mut last = first;
@@ -596,7 +596,7 @@ mod tests {
         let config = tiny_config();
         let mut teacher = Trainer::new(config, 7);
         let mut corpus = Corpus::new();
-        corpus.upsert("a", &"the quick brown fox jumps over the lazy dog. ".repeat(30), false);
+        corpus.upsert("a", &"the quick brown fox jumps over the lazy dog. ".repeat(30), false).unwrap();
         for _ in 0..80 {
             teacher.train_step(&mut corpus, 2, 0.02).unwrap();
         }
@@ -642,7 +642,7 @@ mod tests {
             let mut trainer = Trainer::new(config, 11);
             trainer.set_threads(threads);
             let mut corpus = Corpus::new();
-            corpus.upsert("a", &text, false);
+            corpus.upsert("a", &text, false).unwrap();
             let mut losses = Vec::new();
             for _ in 0..4 {
                 losses.push(trainer.train_step(&mut corpus, 6, 0.01).unwrap().unwrap());
@@ -691,7 +691,7 @@ mod tests {
 
         let mut straight = Trainer::new(config, 21);
         let mut corpus = Corpus::new();
-        corpus.upsert("a", &text, false);
+        corpus.upsert("a", &text, false).unwrap();
         for _ in 0..12 {
             straight.train_step_with(&mut corpus, 2, &train).unwrap();
         }
@@ -700,7 +700,7 @@ mod tests {
         // the checkpoint and optimizer state carried between them.
         let mut first = Trainer::new(config, 21);
         let mut corpus_a = Corpus::new();
-        corpus_a.upsert("a", &text, false);
+        corpus_a.upsert("a", &text, false).unwrap();
         for _ in 0..6 {
             first.train_step_with(&mut corpus_a, 2, &train).unwrap();
         }
@@ -708,7 +708,7 @@ mod tests {
         let mut second = Trainer::resume(config, first.weights.clone(), first.step, 21);
         second.load_optimizer(&optimizer).unwrap();
         let mut corpus_b = Corpus::new();
-        corpus_b.upsert("a", &text, false);
+        corpus_b.upsert("a", &text, false).unwrap();
         for _ in 0..6 {
             second.train_step_with(&mut corpus_b, 2, &train).unwrap();
         }
@@ -729,7 +729,7 @@ mod tests {
         let config = tiny_config();
         let mut trainer = Trainer::new(config, 3);
         let mut corpus = Corpus::new();
-        corpus.upsert("a", &"shadows on the wall of the cave. ".repeat(40), false);
+        corpus.upsert("a", &"shadows on the wall of the cave. ".repeat(40), false).unwrap();
         trainer.train_step(&mut corpus, 2, 0.01).unwrap();
         let bytes = trainer.optimizer_bytes();
 
@@ -760,7 +760,7 @@ mod tests {
         let config = tiny_config();
         let mut trainer = Trainer::new(config, 5);
         let mut corpus = Corpus::new();
-        corpus.upsert("a", &"the quick brown fox. ".repeat(40), false);
+        corpus.upsert("a", &"the quick brown fox. ".repeat(40), false).unwrap();
         let train = TrainConfig { grad_clip: 1e-6, warmup_steps: 0, ..Default::default() };
         let report = trainer.train_step_with(&mut corpus, 2, &train).unwrap().unwrap();
         // The reported norm is the pre-clip one, so a tiny threshold
@@ -774,7 +774,7 @@ mod tests {
     fn step_counter_increments() {
         let mut trainer = Trainer::new(tiny_config(), 1);
         let mut corpus = Corpus::new();
-        corpus.upsert("a", &"hello world, this is a test corpus. ".repeat(10), false);
+        corpus.upsert("a", &"hello world, this is a test corpus. ".repeat(10), false).unwrap();
         trainer.train_step(&mut corpus, 2, 0.01).unwrap();
         trainer.train_step(&mut corpus, 2, 0.01).unwrap();
         assert_eq!(trainer.step, 2);
