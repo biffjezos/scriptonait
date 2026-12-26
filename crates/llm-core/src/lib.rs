@@ -1,19 +1,9 @@
-pub mod bench;
-mod bf16;
-pub mod checkpoint;
-pub mod config;
-pub mod corpus;
-pub mod eval;
-pub mod generate;
-pub mod instruct;
-pub mod json;
-pub mod model;
-pub mod ops;
-pub mod rng;
-pub mod tokenizer;
-pub mod train;
+//! What the page and the server share beside `hmmly-ml` and `hmmly-media`.
 
-pub use config::ModelConfig;
-pub use corpus::Corpus;
-#[cfg(feature = "native-trainer")]
-pub use train::Trainer;
+pub mod files;
+pub mod json;
+pub mod limits;
+pub mod respond;
+
+#[cfg(test)]
+mod tests;

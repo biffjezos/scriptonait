@@ -1,13 +1,7 @@
-name: Build native LLM CUDA kernels
+name: Build llm-server with CUDA
 
 on:
-  push:
-    branches:
-      - cuda-vast-server
-      - shared-cuda-llm-trainer
-  pull_request:
-    branches:
-      - dev
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
@@ -32,56 +26,11 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: |
-            crates/hmmly-compute
-            crates/hmmly-compute-cuda
-            crates/hmmly-ml-core
-            crates/hmmly-ml-llm
-            crates/llm-cuda
-            crates/llm-server
+          workspaces: crates/llm-server
 
-      - name: Compile shared ML contracts
-        run: cargo test --locked --manifest-path crates/hmmly-ml-core/Cargo.toml
-
-      - name: Compile shared CUDA runtime
-        run: cargo test --locked --manifest-path crates/hmmly-compute-cuda/Cargo.toml --no-run
-
-      # cudarc's dynamic-loading feature allows compilation without a GPU
-      # or locally installed CUDA toolkit. Runtime kernel execution remains
-      # a separate test that must run on an NVIDIA-equipped host.
-      - name: Compile backend-neutral compute contracts
-        run: cargo test --locked --manifest-path crates/hmmly-compute/Cargo.toml
-
-      - name: Compile CUDA backend and NVRTC kernels
-        run: cargo test --locked --manifest-path crates/llm-cuda/Cargo.toml --no-run
-
-      # NVRTC alone (no GPU, no toolkit) compiles every GPU class's kernel
-      # entry file to PTX, so a broken class is caught before deployment.
-      - name: Install NVRTC
+      # cudarc loads CUDA at run time, so this compiles without a GPU or a
+      # toolkit. The kernels themselves are built and tested in hmmly-ml.
+      - name: Clippy and test with the CUDA backend
         run: |
-          python3 -m pip install --user "nvidia-cuda-nvrtc-cu12==12.9.86"
-          echo "LD_LIBRARY_PATH=$(python3 -c 'import nvidia.cuda_nvrtc, os; print(os.path.join(nvidia.cuda_nvrtc.__path__[0], "lib"))')" >> "$GITHUB_ENV"
-
-      - name: Compile every GPU class's kernels with NVRTC
-        env:
-          LLM_CUDA_NVRTC_CHECK: "1"
-        run: |
-          cargo test --locked --manifest-path crates/hmmly-compute-cuda/Cargo.toml
-          cargo test --locked --manifest-path crates/llm-cuda/Cargo.toml --lib -- every_class launch_tiles
-
-      - name: Test LLM-specific parameter contracts
-        run: cargo test --locked --manifest-path crates/hmmly-ml-llm/Cargo.toml
-
-      - name: Compile CUDA-enabled server actor
-        run: cargo test --locked --manifest-path crates/llm-server/Cargo.toml --no-run
-
-      - name: Compile remote server with selectable CUDA backend
-        run: cargo check --locked --manifest-path crates/llm-server/Cargo.toml
-
-      - name: Clippy shared compute and ML crates
-        run: |
-          cargo clippy --locked --manifest-path crates/hmmly-compute/Cargo.toml --all-targets -- -D warnings
-          cargo clippy --locked --manifest-path crates/hmmly-compute-cuda/Cargo.toml --all-targets -- -D warnings
-          cargo clippy --locked --manifest-path crates/hmmly-ml-core/Cargo.toml --all-targets -- -D warnings
-          cargo clippy --locked --manifest-path crates/llm-cuda/Cargo.toml --all-targets -- -D warnings
-          cargo clippy --locked --manifest-path crates/hmmly-ml-llm/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --locked --manifest-path crates/llm-server/Cargo.toml --features cuda --all-targets -- -D warnings
+          cargo test --locked --manifest-path crates/llm-server/Cargo.toml --features cuda

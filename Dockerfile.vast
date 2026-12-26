@@ -9,12 +9,6 @@ WORKDIR /src
 # Cargo must see the root manifest before parsing that path dependency.
 COPY Cargo.toml ./Cargo.toml
 COPY crates/llm-core ./crates/llm-core
-COPY crates/llm-gpu ./crates/llm-gpu
-COPY crates/hmmly-compute ./crates/hmmly-compute
-COPY crates/hmmly-compute-cuda ./crates/hmmly-compute-cuda
-COPY crates/hmmly-ml-core ./crates/hmmly-ml-core
-COPY crates/llm-cuda ./crates/llm-cuda
-COPY crates/hmmly-ml-llm ./crates/hmmly-ml-llm
 COPY crates/llm-server ./crates/llm-server
 
 # llm-server is its own Cargo workspace; it builds from its committed lockfile.

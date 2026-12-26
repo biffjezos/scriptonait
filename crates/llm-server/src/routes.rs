@@ -15,8 +15,8 @@ use base64::Engine;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
+use hmmly_ml_llm::config::{LayerSharing, ModelConfig};
 use hmmly_tokenizer::Tokenizer;
-use llm_core::config::{LayerSharing, ModelConfig};
 
 use crate::auth;
 use crate::gpu_actor::{self, TrainSettings, TrainStream};
@@ -149,7 +149,6 @@ async fn health(State(state): State<AppState>) -> Response {
             adapter: info.adapter,
             backend: info.backend,
             device_type: info.device_type,
-            is_software: info.is_software,
             kernel_variant: info.kernel_variant,
         })
         .into_response(),
@@ -161,7 +160,7 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
     // Only plain, `Send`-safe data gets built here — the actual
     // `Corpus`/`ModelWeights` construction happens on the GPU actor
     // thread itself (see `gpu_actor::build_session`), since
-    // `llm_core::corpus::Corpus` is `!Send` and must never cross the
+    // `hmmly_corpus::Corpus` is `!Send` and must never cross the
     // actor's channel.
     let origin = if let Some(checkpoint_b64) = &req.checkpoint_base64 {
         let bytes = match base64::engine::general_purpose::STANDARD.decode(checkpoint_b64) {
@@ -171,7 +170,7 @@ async fn create_session(State(state): State<AppState>, Json(req): Json<CreateSes
         gpu_actor::SessionOrigin::Checkpoint { bytes }
     } else if let Some(cfg) = &req.config {
         let vocab_size = Tokenizer::byte_level().vocab_size();
-        let Some(activation) = llm_core::config::Activation::from_id(&cfg.activation) else {
+        let Some(activation) = hmmly_ml_llm::config::Activation::from_id(&cfg.activation) else {
             return error_response(StatusCode::BAD_REQUEST, format!("unknown activation {:?}", cfg.activation));
         };
         let config = ModelConfig {
@@ -370,7 +369,7 @@ async fn kernel_benchmark(State(state): State<AppState>, Json(req): Json<KernelB
             attention: req.attention.iter().map(|a| (a.rows, a.heads, a.kv_heads, a.head_dim, a.window)).collect(),
         };
         let result = gpu.kernel_benchmark(cases, req.runs, job.clone()).await.map(|results| {
-            serde_json::from_str(&llm_core::bench::to_json(&results)).expect("llm-core writes valid JSON")
+            serde_json::from_str(&hmmly_compute::to_json(&results)).expect("hmmly-compute writes valid JSON")
         });
         job.finish(result);
     });

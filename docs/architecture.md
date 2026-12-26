@@ -4,16 +4,11 @@
 
 ```
 crates/
-  llm-core/    Tokenizer, corpus, the model (forward, backward, AdamW)
-               as the CPU reference the GPU kernels mirror, generation,
-               instruction format, checkpoints. No external dependencies;
-               builds and tests offline.
-  llm-gpu/     The GPU backend: training kernels and generation, in WGSL.
+  llm-core/    What the page and the server share: saving and loading a
+               model, answering a prompt, the browser's memory limits.
   llm-server/  Native binary: a companion GPU training server for the
                "Remote" training backend (see training.md).
-  shader-check/ Compiles every WGSL shader with naga, as a build check.
-  wasm-app/    wasm-bindgen glue: one WasmLLM class wrapping both
-               llm-core and llm-gpu for the browser.
+  wasm-app/    wasm-bindgen glue: one WasmLLM class for the browser.
 frontend/
   index.html, style.css, app.js   The page.
   worker.js                       Owns the wasm module, off the main thread.
@@ -25,25 +20,13 @@ frontend/
                                    db.js and project.js both check it.
 ```
 
-`llm-core` is a normal Cargo workspace member and builds without network
-access. `llm-gpu`, `wasm-app`, and `llm-server` each declare their own
-`[workspace]` (need `wgpu`/`wasm-bindgen`/a real GPU adapter from
-crates.io, unavailable in every offline sandbox this repo is developed
-in) and are compiled and tested only in CI.
+The model, its CPU reference and its WGSL and CUDA kernels are
+[hmmly-ml](https://github.com/biffjezos/hmmly-ml); tokenizer, corpus,
+document and prompt handling are hmmly-media. Both are pinned by commit in
+each `Cargo.toml` and tested there.
 
-## Correctness
-
-- `llm-core` has 185+ tests with no network dependency, including
-  analytic-vs-numerical gradient checks per operation and for the full
-  model, and an equivalence test between KV-cached decoding and a full
-  forward pass.
-- The GPU kernels are written to mirror named `llm-core` functions
-  index-for-index. `WasmLLM::debug_compare_forward` runs the same
-  tokens through the GPU forward pass and the CPU reference from the
-  same weights and reports the largest logit difference;
-  `GpuModel::debug_compare_step` does the same for one decode step —
-  the CPU implementation is the oracle a GPU kernel is checked against,
-  not the other way around.
+`llm-core` is the root workspace's one member. `wasm-app` and `llm-server`
+each declare their own `[workspace]`.
 
 ## Concurrency
 
@@ -58,18 +41,17 @@ in) and are compiled and tested only in CI.
 
 ## Checkpoint format
 
-- Custom binary format (no external serialization dependency): magic
-  bytes, a version number, model shape, then weights — additive-only
-  versioning, so an older checkpoint still loads with missing fields
-  defaulted rather than rejected. Current version: 5.
+- A model is an hmmly-ml model artifact (tokenizer, shape, weights,
+  training state). The optimizer's state is a second artifact that loads
+  only beside the model it was saved with.
 - The whole-project `.snp` format (see [project.md](project.md)) wraps
-  a checkpoint and an optimizer-state blob alongside a JSON header for
-  corpus/history/settings, using the same hand-rolled framing.
+  both alongside a JSON header for corpus/history/settings.
 
 ## Build and run
 
 ```
 cargo test                                          # llm-core only
+cargo test --manifest-path crates/llm-server/Cargo.toml
 
 rustup target add wasm32-unknown-unknown
 cargo install wasm-pack
@@ -80,15 +62,13 @@ cd frontend && python3 -m http.server 8000
 
 Serve over HTTP — module workers and `fetch` don't work from `file://`.
 
-`.github/workflows/deploy.yml` runs the tests, compiles the shaders,
-builds the wasm module, and publishes to GitHub Pages on push to
-`dev`/`main`/`master`; every push (any branch) still runs the build-and-
-test job. It builds the site — it does not train or ship a model.
+A pull request runs `.github/workflows/ci.yml`: lint, tests, the CUDA
+compile and the page build (`build.yml`). A push to `dev`/`main`/`master` runs
+`deploy.yml`, which builds the same way and publishes to GitHub Pages. It
+builds the site — it does not train or ship a model.
 Nothing is fetched or compiled inside the browser.
 
 ## Constraints
 
 - Uploads are plain text only — no PDF/DOCX parsing.
-- `llm-gpu`, `wasm-app`, and `llm-server` are compiled, shader-checked,
-  and (for `llm-server`) run only in CI or on a real machine with a GPU
-  and network access to crates.io — not in every development sandbox.
+- `llm-server` needs a real GPU to run; software adapters are refused.

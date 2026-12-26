@@ -88,18 +88,6 @@ export function populate(select, opts) {
   return next;
 }
 
-/// Settings stored before Location and Backend were separate held one
-/// inference device: 'gpu', 'cpu' or 'remote'.
-export function migrateControls(controls) {
-  const legacy = controls['inference-device'];
-  if (legacy !== 'gpu' && legacy !== 'cpu') return controls;
-  return {
-    ...controls,
-    'inference-device': 'local',
-    'inference-backend': controls['inference-backend'] || (legacy === 'cpu' ? 'cpu' : 'wgpu'),
-  };
-}
-
 const text = (v, max = 200) => (typeof v === 'string' ? v.slice(0, max) : '');
 
 function cleanRole(raw) {

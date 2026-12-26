@@ -7,7 +7,7 @@ name: Format and lint
 on:
   push:
     branches: [dev]
-  pull_request:
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
@@ -22,12 +22,9 @@ jobs:
       matrix:
         include:
           - crate: llm-core
-            features: --features native-trainer
-          - crate: llm-gpu
           - crate: llm-server
           - crate: wasm-app
           - crate: doc-extract
-          - crate: shader-check
     defaults:
       run:
         working-directory: crates/${{ matrix.crate }}
@@ -41,7 +38,7 @@ jobs:
         with:
           workspaces: crates/${{ matrix.crate }}
       - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets ${{ matrix.features }} -- -D warnings
+      - run: cargo clippy --locked --all-targets -- -D warnings
 
   deny:
     runs-on: ubuntu-latest

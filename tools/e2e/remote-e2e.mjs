@@ -288,7 +288,7 @@ try {
   });
   check('the server generates text from the trained model', answer && answer.tokensGenerated > 0 && text.join('').length > 0, answer && `${answer.tokensGenerated} tokens, stop ${answer.stopReason}`);
 } catch (error) {
-  if (/refusing software\/CPU adapter|no compatible GPU adapter|no suitable GPU adapter/i.test(serverLog)) {
+  if (/refusing software adapter|refusing adapter .* of unknown type|no suitable GPU adapter|no wgpu adapter/i.test(serverLog)) {
     // This runner has only a software Vulkan adapter. The server correctly
     // refuses it; hardware-backed E2E coverage belongs on a GPU runner.
     skip('hardware-backed remote E2E', 'no hardware GPU adapter is available; software adapters are intentionally rejected');

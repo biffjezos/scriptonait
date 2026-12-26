@@ -7,22 +7,15 @@ publish = false
 [lib]
 crate-type = ["rlib"]
 
-[features]
-# `Trainer` (in train.rs) is a native, multithreaded CPU trainer with no
-# caller yet: it's pre-built for the `llm-train` CLI PLAN.md describes as
-# upcoming roadmap, not something the browser (which trains exclusively
-# through crates/llm-gpu's GpuTrainer) or anything else in this workspace
-# calls today. Off by default so it doesn't inflate the compiled surface
-# of the wasm build, which never uses it; `cargo test --features
-# native-trainer` still exercises it fully.
-native-trainer = []
-
+# What the page and the server share beside the libraries: the browser tab's
+# limits, how an instruction is answered, and the JSON both send the page.
 [dependencies]
-hmmly-corpus = { git = "https://github.com/biffjezos/hmmly-media", rev = "e46c3da1447b8ffbca71ebf3e84d4ee857a354ce" }
-hmmly-instruct = { git = "https://github.com/biffjezos/hmmly-media", rev = "e46c3da1447b8ffbca71ebf3e84d4ee857a354ce" }
-hmmly-random = { git = "https://github.com/biffjezos/hmmly-media", rev = "e46c3da1447b8ffbca71ebf3e84d4ee857a354ce" }
-hmmly-text = { git = "https://github.com/biffjezos/hmmly-media", rev = "e46c3da1447b8ffbca71ebf3e84d4ee857a354ce" }
-# The LLM numerics (RNG, RMSNorm, feed-forward activations) are owned by
-# hmmly-ml; this crate adopts them by pinned revision instead of keeping a copy.
-hmmly-ml-llm-ops = { git = "https://github.com/biffjezos/hmmly-ml", rev = "d9e172e73249e3e325b6446ab85710dcf6063de8" }
-hmmly-tokenizer = { git = "https://github.com/biffjezos/hmmly-media", rev = "e46c3da1447b8ffbca71ebf3e84d4ee857a354ce" }
+hmmly-corpus = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26" }
+hmmly-instruct = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26" }
+hmmly-ml-artifact = { git = "https://github.com/biffjezos/hmmly-ml", rev = "2ff28d139bc0e1683a6de9555979b12c6f0244cd" }
+hmmly-ml-llm = { git = "https://github.com/biffjezos/hmmly-ml", rev = "2ff28d139bc0e1683a6de9555979b12c6f0244cd" }
+hmmly-ml-ops = { git = "https://github.com/biffjezos/hmmly-ml", rev = "2ff28d139bc0e1683a6de9555979b12c6f0244cd" }
+hmmly-tokenizer = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26" }
+
+[dev-dependencies]
+hmmly-pseudorandom = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26" }

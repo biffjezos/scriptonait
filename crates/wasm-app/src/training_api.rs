@@ -1,17 +1,15 @@
 //! The training loop itself (one step's worth of GPU work per call, the
-//! schedule it runs against, and the Adam moment buffers that ride
-//! alongside a checkpoint) and the profiling/benchmarking variants of a
+//! schedule it runs against, and the Adam moments that ride alongside a
+//! checkpoint) and the profiling/benchmarking variants of a
 //! step used to measure this machine.
-
-use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
 
-use llm_core::model::AdamState;
-use llm_core::train::{ScheduleKind, TrainConfig};
+use hmmly_ml_llm::train::{ScheduleKind, Teacher, TrainConfig};
+use llm_core::{files, limits};
 
 use crate::dto::StepReport;
-use crate::{js_err, TeacherSpec, WasmLLM};
+use crate::{js_err, performance_now, WasmLLM};
 
 #[wasm_bindgen]
 impl WasmLLM {
@@ -25,9 +23,9 @@ impl WasmLLM {
     /// Returns the teacher's parameter count. Takes effect when the next
     /// step starts, and needs no GPU guard: it only records the request.
     pub fn set_teacher(&self, checkpoint: &[u8], alpha: f32, temperature: f32) -> Result<f64, JsValue> {
-        let teacher = llm_core::checkpoint::Checkpoint::from_bytes(checkpoint).map_err(js_err)?;
-        teacher.config.check_fits_browser().map_err(js_err)?;
-        llm_core::config::validate_distillation(alpha, temperature).map_err(js_err)?;
+        let teacher = files::load(checkpoint).map_err(js_err)?;
+        limits::check_fits_browser(&teacher.config).map_err(js_err)?;
+        hmmly_ml_llm::config::validate_distillation(alpha, temperature).map_err(js_err)?;
         let inner = &mut *self.0.borrow_mut();
         if teacher.tokenizer.to_bytes() != inner.corpus.tokenizer().to_bytes() {
             return Err(js_err(
@@ -40,7 +38,7 @@ impl WasmLLM {
                 teacher.config.context_len, inner.config.context_len
             )));
         }
-        if !llm_gpu::supports_training(&teacher.config) {
+        if !hmmly_ml_llm::gpu::supports_training(&teacher.config) {
             return Err(js_err("the teacher's shape is not one the GPU kernels handle"));
         }
         let gpu = inner
@@ -49,7 +47,7 @@ impl WasmLLM {
             .ok_or_else(|| js_err("distillation needs WebGPU, and this browser did not give us a device"))?;
         let params = teacher.weights.param_count() as f64;
         gpu.teacher_update =
-            Some(Some(TeacherSpec { config: teacher.config, weights: teacher.weights, alpha, temperature }));
+            Some(Some(Teacher { config: teacher.config, weights: teacher.weights, alpha, temperature }));
         Ok(params)
     }
 
@@ -129,20 +127,15 @@ impl WasmLLM {
         result
     }
 
-    /// The Adam moment buffers, serialized. Saved beside the checkpoint
-    /// so a restored model resumes with its momentum instead of jolting.
-    pub async fn export_optimizer(&self) -> Result<Vec<u8>, JsValue> {
+    /// Restore the moments `export_model` saved beside `model`. A mismatch
+    /// with the current model is an error, not a silent reset. They take
+    /// effect when the trainer is next built.
+    pub async fn import_optimizer(&self, model: Vec<u8>, optimizer: Vec<u8>) -> Result<(), JsValue> {
+        if optimizer.is_empty() {
+            return Ok(());
+        }
         self.acquire()?;
-        let result = self.export_optimizer_inner().await;
-        self.release();
-        result
-    }
-
-    /// Restore moment buffers saved by `export_optimizer`. A mismatch
-    /// with the current model's shape is an error, not a silent reset.
-    pub async fn import_optimizer(&self, bytes: &[u8]) -> Result<(), JsValue> {
-        self.acquire()?;
-        let result = self.import_optimizer_inner(bytes).await;
+        let result = self.import_optimizer_inner(&model, &optimizer).await;
         self.release();
         result
     }
@@ -182,7 +175,7 @@ impl WasmLLM {
         // or the plan deliberately extended/shortened) — not on every
         // Train press. Which formula: see `set_warmup_strategy`.
         inner.train.warmup_steps = if inner.warmup_variance {
-            TrainConfig::warmup_for_variance(steps)
+            TrainConfig::warmup_for_variance(steps, inner.train.beta2)
         } else {
             TrainConfig::warmup_for(steps)
         };
@@ -205,7 +198,7 @@ impl WasmLLM {
         }
         let steps = steps as u64;
         let warmup = if inner.warmup_variance {
-            TrainConfig::warmup_for_variance(steps)
+            TrainConfig::warmup_for_variance(steps, inner.train.beta2)
         } else {
             TrainConfig::warmup_for(steps)
         };
@@ -256,7 +249,7 @@ impl WasmLLM {
         let inner = &mut *self.0.borrow_mut();
         inner.warmup_variance = variance;
         inner.train.warmup_steps = if variance {
-            TrainConfig::warmup_for_variance(inner.train.total_steps)
+            TrainConfig::warmup_for_variance(inner.train.total_steps, inner.train.beta2)
         } else {
             TrainConfig::warmup_for(inner.train.total_steps)
         };
@@ -302,7 +295,7 @@ impl WasmLLM {
     /// Which shape the schedule takes from here on — `"wsd"` selects
     /// Warmup-Stable-Decay, anything else (including an unrecognized
     /// string) selects the classic cosine shape. See
-    /// `llm_core::train::ScheduleKind` for what each one means.
+    /// `hmmly_ml_llm::train::ScheduleKind` for what each one means.
     pub fn set_schedule_kind(&self, kind: &str) {
         self.0.borrow_mut().train.schedule = if kind == "wsd" { ScheduleKind::Wsd } else { ScheduleKind::Cosine };
     }
@@ -322,10 +315,10 @@ impl WasmLLM {
     ///
     /// The batch is sampled here — which windows of the user's text to
     /// train on — and handed over as token ids. Everything after that
-    /// (forward, loss, backward, AdamW) happens in WGSL, and the weights
+    /// (forward, loss, backward, AdamW) happens on the GPU, and the weights
     /// stay in GPU memory between steps.
     async fn train_step_inner(&self, batch_size: u32) -> Result<Option<StepReport>, JsValue> {
-        let (config, train, step, batch, sources_json, core_loops) = {
+        let (train, batch, sources_json) = {
             let inner = &mut *self.0.borrow_mut();
             if inner.gpu.is_none() {
                 return Err(js_err("training needs WebGPU, and this browser did not give us a device"));
@@ -333,62 +326,41 @@ impl WasmLLM {
             // A model loaded only to generate may be larger than this tab can
             // train; say so before the buffers fail.
             if inner.gpu.as_ref().is_some_and(|gpu| gpu.trainer.is_none()) {
-                inner.config.check_fits_browser().map_err(js_err)?;
+                limits::check_fits_browser(&inner.config).map_err(js_err)?;
             }
             let context_len = inner.config.context_len;
             let Some(batch) = inner.corpus.sample_batch(batch_size as usize, context_len, &mut inner.rng) else {
                 return Ok(None);
             };
             let sources_json = llm_core::json::batch_draws(inner.corpus.last_batch_draws());
-            // Sampled once per step, not per sequence: every sequence in
-            // this batch decodes at the same depth. See llm-core's
-            // train.rs (the native/CPU trainer) for the same choice and
-            // its reasoning.
-            let core_loops = inner.config.sample_core_loops(&mut inner.rng);
-            (inner.config, inner.train, inner.step, batch, sources_json, core_loops)
+            (inner.train, batch, sources_json)
         };
-        let lr = train.lr_at(step);
 
         // The resident trainer is moved out of `self` for the duration of
         // the step. Holding a `RefCell` borrow across an `await` would
         // panic the moment the page called any other method while the GPU
         // was still working — and the page does exactly that, because the
         // Stop button has to be answered mid-step.
-        let (ctx, mut trainer, teacher_update) = {
-            let inner = &mut *self.0.borrow_mut();
-            let gpu = inner.gpu.as_mut().expect("checked above");
-            (Rc::clone(&gpu.ctx), gpu.trainer.take(), gpu.teacher_update.take())
-        };
-        if trainer.is_none() {
-            let weights = self.0.borrow().weights.clone();
-            match llm_gpu::GpuTrainer::new(&ctx, &config, &weights, batch.context_len) {
-                Ok(fresh) => trainer = Some(fresh),
-                Err(err) => return Err(js_err(err)),
-            }
-        }
-        let mut trainer = trainer.expect("created above");
+        let (_, mut trainer) = self.take_or_build_trainer("no GPU device").await?;
         // A teacher change waits for here because the trainer does not
         // exist before the first step. The trainer goes back first if
         // it is refused, so a bad teacher cannot cost the run its
         // trainer state.
+        let teacher_update = self.0.borrow_mut().gpu.as_mut().and_then(|gpu| gpu.teacher_update.take());
         let applied = match teacher_update {
             None => Ok(()),
             Some(None) => {
                 trainer.clear_teacher();
                 Ok(())
             }
-            Some(Some(spec)) => trainer.set_teacher(&ctx, &spec.config, &spec.weights, spec.alpha, spec.temperature),
+            Some(Some(teacher)) => trainer.set_teacher(&teacher).await,
         };
         if let Err(err) = applied {
-            if let Some(gpu) = self.0.borrow_mut().gpu.as_mut() {
-                gpu.trainer = Some(trainer);
-            }
+            self.put_trainer(trainer);
             return Err(js_err(err));
         }
-        trainer.set_dispatches_per_submit(self.0.borrow().dispatches_per_submit);
-        let result = trainer
-            .train_step(&ctx, &batch.inputs, &batch.targets, lr, train.weight_decay, train.grad_clip, core_loops)
-            .await;
+        trainer.set_dispatches_per_submit(self.0.borrow().dispatches_per_submit as usize);
+        let result = trainer.train_step(&batch.inputs, &batch.targets, &train).await;
         self.put_trainer(trainer);
         let report = result.map_err(js_err)?;
 
@@ -403,8 +375,6 @@ impl WasmLLM {
             grad_norm: report.grad_norm,
             tokens: report.tokens as u32,
             step: inner.step as f64,
-            dispatches: report.dispatches,
-            submits: report.submits,
             sources_json,
         }))
     }
@@ -417,7 +387,7 @@ impl WasmLLM {
     /// a step is bound by per-submission cost or by arithmetic: if the
     /// total falls as this rises, it was the submissions.
     async fn profile_step_inner(&self, batch_size: u32, dispatches_per_submit: u32) -> Result<String, JsValue> {
-        let (train, step, batch) = {
+        let (train, batch) = {
             let inner = &mut *self.0.borrow_mut();
             if inner.gpu.is_none() {
                 return Err(js_err("profiling needs a GPU device"));
@@ -426,31 +396,25 @@ impl WasmLLM {
             let Some(batch) = inner.corpus.sample_batch(batch_size as usize, context_len, &mut inner.rng) else {
                 return Err(js_err("not enough text to sample a batch"));
             };
-            (inner.train, inner.step, batch)
+            (inner.train, batch)
         };
-        let lr = train.lr_at(step);
 
-        let (ctx, mut trainer) = self.take_or_build_trainer("no GPU device", batch.context_len)?;
+        let (_, mut trainer) = self.take_or_build_trainer("no GPU device").await?;
         let previous = dispatches_per_submit.max(1);
-        trainer.set_dispatches_per_submit(previous);
-        let result =
-            trainer.profile_step(&ctx, &batch.inputs, &batch.targets, lr, train.weight_decay, train.grad_clip).await;
-        {
-            let inner = &mut *self.0.borrow_mut();
-            inner.step += 1;
-            if let Some(gpu) = inner.gpu.as_mut() {
-                gpu.trainer = Some(trainer);
-            }
-        }
-        let report = result.map_err(js_err)?;
-        let p = report.phase_ms.unwrap_or_default();
+        trainer.set_dispatches_per_submit(previous as usize);
+        let mut clock = performance_now;
+        let result = trainer.profile_step(&batch.inputs, &batch.targets, &train, &mut clock).await;
+        self.put_trainer(trainer);
+        let profile = result.map_err(js_err)?;
+        self.0.borrow_mut().step += 1;
+        let p = profile.phases;
         Ok(format!(
             "{{\"dispatchesPerSubmit\":{},\"dispatches\":{},\"submits\":{},\"totalMs\":{:.1},\
              \"zeroMs\":{:.1},\"forwardMs\":{:.1},\"lossMs\":{:.1},\"backwardMs\":{:.1},\
              \"reduceMs\":{:.1},\"readbackMs\":{:.1},\"adamMs\":{:.1},\"tokens\":{}}}",
             previous,
-            report.dispatches,
-            report.submits,
+            profile.dispatches,
+            profile.submits,
             p.total,
             p.zero,
             p.forward,
@@ -459,12 +423,11 @@ impl WasmLLM {
             p.reduce,
             p.readback,
             p.adam,
-            report.tokens,
+            profile.report.tokens,
         ))
     }
 
-    /// One timed step that leaves no trace: `GpuTrainer::bench_step`
-    /// runs at learning rate zero and restores the step counter, so a
+    /// One timed step that leaves no trace: nothing is learned from it, so a
     /// benchmark sweep costs time and nothing else.
     async fn bench_step_inner(&self, batch_size: u32, dispatches_per_submit: u32) -> Result<f64, JsValue> {
         let batch = {
@@ -479,23 +442,42 @@ impl WasmLLM {
             batch
         };
 
-        let (ctx, mut trainer) = self.take_or_build_trainer("no GPU device", batch.context_len)?;
-        trainer.set_dispatches_per_submit(dispatches_per_submit.max(1));
-        let result = trainer.bench_step(&ctx, &batch.inputs, &batch.targets).await;
+        let (_, mut trainer) = self.take_or_build_trainer("no GPU device").await?;
+        trainer.set_dispatches_per_submit(dispatches_per_submit.max(1) as usize);
+        let mut clock = performance_now;
+        let result = trainer.bench_step(&batch.inputs, &batch.targets, &mut clock).await;
         self.put_trainer(trainer);
+        // A run that never finishes leaves the trainer refusing steps.
+        if result.is_err() {
+            self.retire_trainer().await;
+        }
         result.map_err(js_err)
     }
 
     async fn profile_kernels_inner(&self, reps: u32) -> Result<String, JsValue> {
-        let Some((ctx, trainer)) = self.take_gpu() else {
+        let Some((_, trainer)) = self.take_gpu() else {
             return Err(js_err("profiling needs a GPU device"));
         };
         let Some(mut trainer) = trainer else {
             return Err(js_err("no training state yet — train a few steps first"));
         };
-        let result = trainer.profile_kernels(&ctx, reps).await;
+        let mut clock = performance_now;
+        let result = trainer.profile_kernels(reps, &mut clock).await;
         self.put_trainer(trainer);
-        result.map_err(js_err)
+        let rows: Vec<String> = result
+            .map_err(js_err)?
+            .iter()
+            .map(|t| {
+                format!(
+                    "{{\"kernel\":{},\"msEach\":{:.3},\"perStep\":{},\"msPerStep\":{:.1}}}",
+                    llm_core::json::string(t.kernel),
+                    t.ms_each,
+                    t.per_step,
+                    t.ms_each * t.per_step as f64
+                )
+            })
+            .collect();
+        Ok(format!("[{}]", rows.join(",")))
     }
 
     async fn validation_loss_inner(&self, batch_size: u32) -> Result<f32, JsValue> {
@@ -532,43 +514,31 @@ impl WasmLLM {
                 None => return Ok(-1.0),
             }
         };
-        let (ctx, trainer) = {
-            let inner = &mut *self.0.borrow_mut();
-            let gpu = inner.gpu.as_mut().expect("checked above");
-            (Rc::clone(&gpu.ctx), gpu.trainer.take())
-        };
+        let (_, trainer) = self.take_gpu().expect("checked above");
         let mut trainer = trainer.expect("checked above");
-        let result = trainer.eval_loss(&ctx, &batch.inputs, &batch.targets).await;
+        let result = trainer.loss(&batch.inputs, &batch.targets).await;
         self.put_trainer(trainer);
         result.map_err(js_err)
     }
 
-    async fn export_optimizer_inner(&self) -> Result<Vec<u8>, JsValue> {
-        let (ctx, trainer) = {
-            let inner = &mut *self.0.borrow_mut();
-            let Some(gpu) = inner.gpu.as_mut() else { return Ok(Vec::new()) };
-            (Rc::clone(&gpu.ctx), gpu.trainer.take())
-        };
-        let Some(trainer) = trainer else { return Ok(Vec::new()) };
-        let downloaded = trainer.download_optimizer(&ctx).await;
-        self.put_trainer(trainer);
-        let (m, v, step) = downloaded.map_err(js_err)?;
-        Ok(AdamState::from_parts(m, v, step).to_bytes())
-    }
-
-    async fn import_optimizer_inner(&self, bytes: &[u8]) -> Result<(), JsValue> {
-        if bytes.is_empty() {
-            return Ok(());
+    async fn import_optimizer_inner(&self, model: &[u8], optimizer: &[u8]) -> Result<(), JsValue> {
+        let moments = files::load_optimizer(model, optimizer).map_err(js_err)?;
+        if moments.first.len() as u64 != self.0.borrow().config.param_count() {
+            return Err(js_err("the optimizer's state belongs to a model of another shape"));
         }
-        let config = self.0.borrow().config;
-        let state = AdamState::from_bytes(bytes, &config).map_err(js_err)?;
-        // The trainer is built lazily by the first step; build it now so
-        // the restored moments have somewhere to live.
-        let (ctx, mut trainer) =
-            self.take_or_build_trainer("no GPU device to restore optimizer state onto", config.context_len)?;
-        let (m, v, step) = state.parts();
-        let result = trainer.upload_optimizer(&ctx, m, v, step);
-        self.put_trainer(trainer);
-        result.map_err(js_err)
+        self.retire_trainer().await;
+        self.0.borrow_mut().optimizer = Some(moments);
+        Ok(())
+    }
+
+    /// Drops the trainer after bringing back what it holds, as far as it can
+    /// still be read, for the next one to go on from.
+    async fn retire_trainer(&self) {
+        let Some((_, Some(trainer))) = self.take_gpu() else { return };
+        if let (Ok(weights), Ok(optimizer)) = (trainer.weights().await, trainer.optimizer().await) {
+            let inner = &mut *self.0.borrow_mut();
+            inner.weights = weights;
+            inner.optimizer = Some(optimizer);
+        }
     }
 }

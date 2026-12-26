@@ -69,7 +69,7 @@ pub struct ModelConfigUpload {
 
 /// Exactly one of `config`/`checkpoint_base64` must be set: a fresh
 /// model shape, or an existing checkpoint (the same bf16/f32 wire format
-/// `llm_core::checkpoint` already reads and writes locally) to resume
+/// `hmmly_ml_llm::checkpoint` already reads and writes locally) to resume
 /// training on. `sources` is the corpus snapshot uploaded once at
 /// session creation — see the "snapshot at start, edits wait" design
 /// note: this server never sees a source added or changed after this.
@@ -356,8 +356,6 @@ pub struct HealthResponse {
     pub backend: String,
     #[serde(rename = "deviceType")]
     pub device_type: String,
-    #[serde(rename = "isSoftware")]
-    pub is_software: bool,
     /// The kernel variant a CUDA device runs.
     #[serde(rename = "kernelVariant")]
     pub kernel_variant: Option<String>,
