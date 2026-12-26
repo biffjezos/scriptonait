@@ -1,25 +1,18 @@
-//! Document text extraction for the page: the main content of a web
-//! page, the text of a PDF, `hmmly-doc`'s type detection, plain text and page text,
-//! and `hmmly-docfile`'s URL lists and saved documents.
+//! Document text extraction for the page: `hmmly-doc`'s type detection and
+//! its plain text of a whole document, and `hmmly-docfile`'s URL lists and
+//! saved documents.
 //!
 //! The `wasm_bindgen` wrappers are the page's calls with errors turned
 //! into JS exceptions.
 
 use hmmly_doc::plain::{self, DocumentType};
-use hmmly_doc::DocError;
 use wasm_bindgen::prelude::*;
 
-/// The page's main content as HTML, without navigation, sidebars, footers
-/// and the like.
+/// The plain text of a web page, a PDF file or a text document, with lines
+/// broken to `width` characters (0 leaves them as they are).
 #[wasm_bindgen]
-pub fn main_content_html(html: &str) -> Result<String, JsValue> {
-    hmmly_doc::main_content_html(html, None).map_err(failed)
-}
-
-/// The text of a PDF, line by line, with blank lines between blocks.
-#[wasm_bindgen]
-pub fn extract_pdf(bytes: &[u8]) -> Result<String, JsValue> {
-    hmmly_doc::pdf::pdf_text(bytes).map_err(failed)
+pub fn document_text(bytes: &[u8], content_type: &str, width: usize) -> Result<String, JsValue> {
+    hmmly_doc::document_text(bytes, content_type, width).map_err(failed)
 }
 
 /// "pdf", "html", "text", or nothing for what cannot be read.
@@ -33,27 +26,6 @@ pub fn detect_type(bytes: &[u8], content_type: &str) -> Option<String> {
         }
         .to_string()
     })
-}
-
-/// Text that keeps its lines, broken to `width`.
-#[wasm_bindgen]
-pub fn wrap_text(text: &str, width: usize) -> String {
-    plain::wrap_text(text, width)
-}
-
-/// Extracted text as paragraphs broken to `width`.
-#[wasm_bindgen]
-pub fn paragraphs(text: &str, width: usize) -> String {
-    plain::paragraphs(text, width)
-}
-
-/// A whole page as paragraphs broken to `width`; empty if it has no text.
-#[wasm_bindgen]
-pub fn html_to_text(html: &str, width: usize) -> Result<String, JsValue> {
-    match hmmly_doc::html_to_text(html, width) {
-        Err(DocError::NoContent) => Ok(String::new()),
-        result => result.map_err(failed),
-    }
 }
 
 fn failed(e: impl ToString) -> JsValue {
@@ -87,6 +59,6 @@ mod tests {
     #[test]
     fn the_page_ships_the_library_notice() {
         let notices = include_str!("../../../frontend/third-party-notices.txt");
-        assert!(notices.contains(hmmly_doc::pdf::ENCODING_RS_NOTICE));
+        assert!(notices.contains(hmmly_doc::ENCODING_RS_NOTICE));
     }
 }

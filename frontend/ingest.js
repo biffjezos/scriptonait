@@ -38,15 +38,6 @@ export function formatDocument(source) {
   });
 }
 
-function decode(bytes, contentType) {
-  const charset = /charset=([^;\s]+)/i.exec(contentType || '');
-  try {
-    return new TextDecoder(charset ? charset[1].replace(/["']/g, '') : 'utf-8').decode(bytes);
-  } catch (error) {
-    return new TextDecoder('utf-8').decode(bytes);
-  }
-}
-
 // --- The Rust extractors -------------------------------------------------
 
 let extractor = null;
@@ -106,26 +97,9 @@ export function detectType(bytes, contentType) {
 /// Plain text with no formatting, whatever the source was. HTML and PDF
 /// are flattened to paragraphs; text keeps its own line structure and
 /// only gets lines over `maxLineChars` broken.
-export async function bytesToPlainText(bytes, { contentType = '', maxLineChars = 0 } = {}) {
-  const type = await detectType(bytes, contentType);
-  if (type === null) {
-    throw new Error(`unsupported type${contentType ? ` (${contentType.split(';')[0].trim()})` : ''}`);
-  }
+export function bytesToPlainText(bytes, { contentType = '', maxLineChars = 0 } = {}) {
   const width = maxLineChars > 0 ? Math.floor(maxLineChars) : 0;
-  let text;
-  if (type === 'pdf') {
-    text = await extract('paragraphs', { text: await extract('pdf', { bytes }), width });
-  } else if (type === 'html') {
-    const markup = decode(bytes, contentType);
-    // The Rust extractor keeps only the page's main content. A page it
-    // finds none in is flattened whole instead.
-    const content = await extract('html', { text: markup }).catch(() => markup);
-    text = await extract('htmlToText', { text: content, width });
-  } else {
-    text = await extract('wrap', { text: decode(bytes, contentType), width });
-  }
-  if (!text.trim()) throw new Error('no text found');
-  return text;
+  return extract('text', { bytes, contentType: contentType || '', width });
 }
 
 /// The id the server files a downloaded document under: FNV-1a over the
