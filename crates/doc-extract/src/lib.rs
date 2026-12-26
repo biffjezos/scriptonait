@@ -2,21 +2,12 @@
 //! page, the text of a PDF, `hmmly-doc`'s type detection, plain text and page text,
 //! and `hmmly-docfile`'s URL lists and saved documents.
 //!
-//! `pdf_text` is what the tests run natively; the `wasm_bindgen`
-//! wrappers are the page's calls with errors turned into JS exceptions.
+//! The `wasm_bindgen` wrappers are the page's calls with errors turned
+//! into JS exceptions.
 
 use hmmly_doc::plain::{self, DocumentType};
 use hmmly_doc::DocError;
 use wasm_bindgen::prelude::*;
-
-/// The text of a PDF, line by line, with blank lines between blocks.
-pub fn pdf_text(bytes: &[u8]) -> Result<String, String> {
-    let text = pdf_extract::extract_text_from_mem(bytes).map_err(|e| e.to_string())?;
-    if text.trim().is_empty() {
-        return Err("no text found (a scanned PDF has none to extract)".to_string());
-    }
-    Ok(text)
-}
 
 /// The page's main content as HTML, without navigation, sidebars, footers
 /// and the like.
@@ -25,10 +16,10 @@ pub fn main_content_html(html: &str) -> Result<String, JsValue> {
     hmmly_doc::main_content_html(html, None).map_err(failed)
 }
 
-/// `pdf_text`, for the page.
+/// The text of a PDF, line by line, with blank lines between blocks.
 #[wasm_bindgen]
 pub fn extract_pdf(bytes: &[u8]) -> Result<String, JsValue> {
-    pdf_text(bytes).map_err(|e| JsValue::from_str(&e))
+    hmmly_doc::pdf::pdf_text(bytes).map_err(failed)
 }
 
 /// "pdf", "html", "text", or nothing for what cannot be read.
@@ -92,47 +83,10 @@ pub fn format_document(json: &str) -> Result<String, JsValue> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    /// A one-page PDF with two paragraphs, built by hand so the test
-    /// needs no fixture file.
-    fn tiny_pdf() -> Vec<u8> {
-        let content = b"BT /F1 12 Tf 72 720 Td (Hello from a PDF) Tj 0 -14 Td (second line) Tj 0 -50 Td (New paragraph here) Tj ET";
-        let objects: Vec<Vec<u8>> = vec![
-            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_vec(),
-            [format!("<< /Length {} >>\nstream\n", content.len()).as_bytes(), content, b"\nendstream"].concat(),
-            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
-        ];
-        let mut out = b"%PDF-1.4\n".to_vec();
-        let mut offsets = Vec::new();
-        for (i, object) in objects.iter().enumerate() {
-            offsets.push(out.len());
-            out.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
-            out.extend_from_slice(object);
-            out.extend_from_slice(b"\nendobj\n");
-        }
-        let xref = out.len();
-        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
-        for offset in offsets {
-            out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
-        }
-        out.extend_from_slice(
-            format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF", objects.len() + 1).as_bytes(),
-        );
-        out
-    }
-
+    /// The page is shipped with the notices of what is built into it.
     #[test]
-    fn pdf_text_is_extracted() {
-        let text = pdf_text(&tiny_pdf()).expect("the PDF has text");
-        assert!(text.contains("Hello from a PDF"), "got: {text:?}");
-        assert!(text.contains("New paragraph here"), "got: {text:?}");
-    }
-
-    #[test]
-    fn something_that_is_not_a_pdf_is_an_error() {
-        assert!(pdf_text(b"definitely not a pdf").is_err());
+    fn the_page_ships_the_library_notice() {
+        let notices = include_str!("../../../frontend/third-party-notices.txt");
+        assert!(notices.contains(hmmly_doc::pdf::ENCODING_RS_NOTICE));
     }
 }
