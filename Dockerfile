@@ -18,19 +18,14 @@
 # .github/workflows/llm-server-build.yml. This container only ever
 # serves the page; training still happens wherever llm-server runs.
 
-FROM rust:1-slim-bookworm AS builder
+FROM rust:1.97.0-slim-bookworm AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       curl ca-certificates unzip python3 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN rustup target add wasm32-unknown-unknown
-# The installer script's own PATH detection doesn't always land on
-# /usr/local/cargo/bin (this image's actual $CARGO_HOME) — it can put
-# the binary under /root/.cargo/bin instead, which isn't on PATH here.
-# Covering both rather than trusting one.
-RUN curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
-ENV PATH="/root/.cargo/bin:${PATH}"
+RUN cargo install wasm-pack --version 0.15.2 --locked
 RUN wasm-pack --version
 
 WORKDIR /repo
