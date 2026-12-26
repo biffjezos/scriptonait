@@ -2,26 +2,12 @@
 //! page, the text of a PDF, `hmmly-doc`'s type detection, plain text and page text,
 //! and `hmmly-docfile`'s URL lists and saved documents.
 //!
-//! The pure functions (`main_content_html`, `pdf_text`) are what the
-//! tests run natively; the `wasm_bindgen` wrappers at the bottom are the
-//! same calls with errors turned into JS exceptions.
+//! `pdf_text` is what the tests run natively; the `wasm_bindgen`
+//! wrappers are the page's calls with errors turned into JS exceptions.
 
 use hmmly_doc::plain::{self, DocumentType};
 use hmmly_doc::DocError;
 use wasm_bindgen::prelude::*;
-
-/// The page's main content as HTML, with navigation, sidebars, footers,
-/// comments and ads removed (Mozilla's Readability algorithm). The page
-/// flattens it to paragraphs itself, so block structure is kept here.
-pub fn main_content_html(html: &str) -> Result<String, String> {
-    let mut readability = dom_smoothie::Readability::new(html, None, None).map_err(|e| e.to_string())?;
-    let article = readability.parse().map_err(|e| e.to_string())?;
-    let content = article.content.to_string();
-    if content.trim().is_empty() {
-        return Err("no main content found".to_string());
-    }
-    Ok(content)
-}
 
 /// The text of a PDF, line by line, with blank lines between blocks.
 pub fn pdf_text(bytes: &[u8]) -> Result<String, String> {
@@ -32,10 +18,11 @@ pub fn pdf_text(bytes: &[u8]) -> Result<String, String> {
     Ok(text)
 }
 
-/// `main_content_html`, for the page.
+/// The page's main content as HTML, without navigation, sidebars, footers
+/// and the like.
 #[wasm_bindgen]
-pub fn clean_html(html: &str) -> Result<String, JsValue> {
-    main_content_html(html).map_err(|e| JsValue::from_str(&e))
+pub fn main_content_html(html: &str) -> Result<String, JsValue> {
+    hmmly_doc::main_content_html(html, None).map_err(failed)
 }
 
 /// `pdf_text`, for the page.
@@ -147,24 +134,5 @@ mod tests {
     #[test]
     fn something_that_is_not_a_pdf_is_an_error() {
         assert!(pdf_text(b"definitely not a pdf").is_err());
-    }
-
-    #[test]
-    fn page_chrome_is_dropped_and_the_article_kept() {
-        let paragraph = "The allegory of the cave describes prisoners who mistake shadows on a wall \
-                         for the whole of reality, and the philosopher who is freed and sees the sun. ";
-        let html = format!(
-            "<html><head><title>Cave</title></head><body>\
-             <nav><ul><li><a href='/'>SIDEBARMENU</a></li><li><a href='/x'>OTHERLINK</a></li></ul></nav>\
-             <div class='sidebar'><a href='/ad'>BUY NOW ADVERTISEMENT</a></div>\
-             <article><h1>The Cave</h1><p>{p}</p><p>{p}</p><p>{p}</p><p>{p}</p></article>\
-             <footer>COPYRIGHT FOOTER TEXT</footer></body></html>",
-            p = paragraph.repeat(3)
-        );
-        let content = main_content_html(&html).expect("an article is found");
-        assert!(content.contains("allegory of the cave"));
-        assert!(!content.contains("SIDEBARMENU"), "got: {content}");
-        assert!(!content.contains("ADVERTISEMENT"), "got: {content}");
-        assert!(!content.contains("COPYRIGHT FOOTER"), "got: {content}");
     }
 }
