@@ -326,7 +326,7 @@ impl WasmLLM {
         let (weights, config, tokenizer, prompt_tokens) = {
             let inner = self.0.borrow();
             let tokenizer = inner.corpus.tokenizer().clone();
-            let mut prompt_tokens = request.to_prompt_tokens(&tokenizer);
+            let mut prompt_tokens = instruct::prompt_tokens(request, &tokenizer);
             // Same truncation Generator::new (the CPU path) applies before
             // its own prefill: RoPE positions and this backend's KV-cache
             // ring are both sized to context_len, so a longer prompt has

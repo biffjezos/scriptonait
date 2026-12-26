@@ -113,7 +113,7 @@ pub fn generate_response(
     core_loops: Option<usize>,
     on_progress: &mut dyn FnMut(&str, usize) -> bool,
 ) -> Result<Response, String> {
-    let prompt_tokens = request.to_prompt_tokens(tokenizer);
+    let prompt_tokens = super::prompt_tokens(request, tokenizer);
     let mut guard = LengthGuard::new(request.target_words);
     let max_new_tokens = max_tokens_override.unwrap_or_else(|| guard.token_budget());
 
@@ -186,7 +186,7 @@ impl<'a> ResponseSession<'a> {
         max_tokens_override: Option<usize>,
         core_loops: Option<usize>,
     ) -> Result<Self, String> {
-        let prompt_tokens = request.to_prompt_tokens(tokenizer);
+        let prompt_tokens = super::prompt_tokens(request, tokenizer);
         let guard = LengthGuard::new(request.target_words);
         let max_new_tokens = max_tokens_override.unwrap_or_else(|| guard.token_budget());
         let generator = generate::Generator::new(weights, config, &prompt_tokens, sampling.seed, core_loops)?;
