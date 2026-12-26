@@ -1,5 +1,5 @@
 //! Document text extraction for the page: the main content of a web
-//! page, the text of a PDF, `hmmly-doc`'s type detection and plain text,
+//! page, the text of a PDF, `hmmly-doc`'s type detection, plain text and page text,
 //! and `hmmly-docfile`'s URL lists and saved documents.
 //!
 //! The pure functions (`main_content_html`, `pdf_text`) are what the
@@ -7,6 +7,7 @@
 //! same calls with errors turned into JS exceptions.
 
 use hmmly_doc::plain::{self, DocumentType};
+use hmmly_doc::DocError;
 use wasm_bindgen::prelude::*;
 
 /// The page's main content as HTML, with navigation, sidebars, footers,
@@ -66,6 +67,15 @@ pub fn wrap_text(text: &str, width: usize) -> String {
 #[wasm_bindgen]
 pub fn paragraphs(text: &str, width: usize) -> String {
     plain::paragraphs(text, width)
+}
+
+/// A whole page as paragraphs broken to `width`; empty if it has no text.
+#[wasm_bindgen]
+pub fn html_to_text(html: &str, width: usize) -> Result<String, JsValue> {
+    match hmmly_doc::html_to_text(html, width) {
+        Err(DocError::NoContent) => Ok(String::new()),
+        result => result.map_err(failed),
+    }
 }
 
 fn failed(e: impl ToString) -> JsValue {
