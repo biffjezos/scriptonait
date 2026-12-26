@@ -2,7 +2,7 @@
 # Build from the repository root:
 #   docker build -f Dockerfile.vast -t <registry>/scriptonait-server:latest .
 
-FROM --platform=linux/amd64 rust:1-bookworm AS builder
+FROM --platform=linux/amd64 rust:1.97.0-bookworm AS builder
 WORKDIR /src
 
 # llm-core inherits version/edition/license from workspace.package.
@@ -45,7 +45,7 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/*
 
 RUN curl -fsSL -o /usr/local/bin/cloudflared \
-        "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" \
+        "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64" \
     && chmod +x /usr/local/bin/cloudflared \
     && cloudflared --version
 
