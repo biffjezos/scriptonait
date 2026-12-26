@@ -4,6 +4,7 @@
 name = "hmmly-ml-llm"
 version = "0.1.0"
 edition = "2021"
+publish = false
 description = "LLM-specific training and runtime built on shared HMMly ML and CUDA contracts"
 
 [dependencies]

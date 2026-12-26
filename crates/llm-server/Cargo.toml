@@ -4,6 +4,7 @@
 name = "llm-server"
 version = "0.1.0"
 edition = "2021"
+publish = false
 
 [[bin]]
 name = "llm-server"
@@ -14,6 +15,7 @@ default = ["cuda"]
 cuda = ["dep:hmmly-compute", "dep:llm-cuda", "dep:hmmly-ml-llm"]
 
 [dependencies]
+hmmly-auth-core = { git = "https://github.com/biffjezos/hmmly-security", rev = "3b7e83ddcbbfb447ae60a39ebf28338ff264ddca" }
 hmmly-doc = { git = "https://github.com/biffjezos/hmmly-media", rev = "e46c3da1447b8ffbca71ebf3e84d4ee857a354ce" }
 hmmly-tokenizer = { git = "https://github.com/biffjezos/hmmly-media", rev = "e46c3da1447b8ffbca71ebf3e84d4ee857a354ce" }
 llm-core = { path = "../llm-core" }

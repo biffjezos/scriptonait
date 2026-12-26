@@ -10,6 +10,7 @@
 // check. Exit code 1 if any check fails. Checks that need the internet are
 // reported as skipped when it is not reachable.
 
+import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,7 +29,7 @@ if (!existsSync(new URL('../../frontend/extract-pkg/doc_extract.js', import.meta
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const binary = process.env.LLM_SERVER_BIN || path.join(root, 'crates/llm-server/target/release/llm-server');
 const port = Number(process.env.E2E_PORT || 8431);
-const token = 'e2e-token';
+const token = randomBytes(32).toString('hex');
 const baseUrl = `http://127.0.0.1:${port}`;
 const dataDir = mkdtempSync(path.join(tmpdir(), 'llm-server-e2e-'));
 const lavapipe = '/usr/share/vulkan/icd.d/lvp_icd.json';
@@ -114,6 +115,8 @@ try {
   check('server answers /health with an adapter', health.status === 200 && health.json.ok, `${health.json.adapter} / ${health.json.backend} / ${health.json.device_type}`);
   const noToken = await fetch(`${baseUrl}/library`);
   check('a request without the token is refused', noToken.status === 401, `HTTP ${noToken.status}`);
+  const bareToken = await fetch(`${baseUrl}/sessions`, { headers: { Authorization: token } });
+  check('the token without Bearer is refused', bareToken.status === 401, `HTTP ${bareToken.status}`);
 
   // --- downloading through the server ----------------------------------------
   const privateTarget = await api('POST', '/fetch', { url: 'http://127.0.0.1/', keep: false, timeout_seconds: 0 });

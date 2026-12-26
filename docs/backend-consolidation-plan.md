@@ -70,7 +70,7 @@ instead. Each phase ends with the old path deleted, not kept beside the new one.
 | 2. Compute | Ops (rope, loss, rmsnorm, linear, attention), `Rng` and `Activation` come from `hmmly-ml-llm-ops`, and the tokenizer (BPE, unigram) from `hmmly-ml-llm-tokenizer`, both at rev `d9e172e…`; the in-tree copies are deleted. Checkpoint format 8 carries the tokenizer in hmmly-ml's format (magic HMTK); older files are refused. `hmmly-compute` and `hmmly-compute-cuda` are still path crates used by `llm-cuda`. `llm-gpu` (wgpu) is still app-local; the executor is still inside `llm-server`. |
 | 3. Session/job | Not started. Training events replay with a phase text, without sequence ids. |
 | 4. Model plugins | `hmmly-ml-llm` (in-tree) holds the CUDA trainer and model; tokenizer, corpus and training loop are still in `llm-core`. |
-| 5. Security and API | Not started; static bearer token remains. |
+| 5. Security and API | Started: llm-server requires a static bearer token checked by hmmly-security. |
 | 6. Deployment | The CUDA image builds from `dev` and has run on a GTX 1080 and a Titan Xp (Pascal): training, benchmark and CPU generation work. GPU generation does not exist: the server generates on its CPU, so the machine check offers only CPU for remote inference. |
 
 #### Remnants to remove (hmmly-* path crates in this repository)
