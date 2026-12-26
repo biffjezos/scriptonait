@@ -247,7 +247,7 @@ impl Corpus {
             .expect("every stored id came from this corpus's own tokenizer, so it is in its vocabulary");
         let subject = self.subjects.get(id).map(String::as_str);
         let request = crate::instruct::request_for_text(&text, subject);
-        let mut window = request.to_prompt_tokens(&self.tokenizer);
+        let mut window = crate::instruct::prompt_tokens(&request, &self.tokenizer);
         // The prompt opens with BOS; the body may too (a source's first
         // window), and one document start per example is enough.
         let skip = usize::from(body.first() == Some(&hmmly_tokenizer::BOS));
