@@ -16,7 +16,7 @@
 # Railway: set the service variable RAILWAY_DOCKERFILE_PATH to
 # deploy/llm-server.Dockerfile, and LLM_SERVER_TOKEN to a secret.
 
-FROM rust:1-slim-bookworm AS builder
+FROM rust:1.97.0-slim-bookworm AS builder
 WORKDIR /repo
 COPY Cargo.toml ./
 COPY crates ./crates
@@ -30,7 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # vast.ai publishes plain-http ports. LLM_SERVER_TUNNEL=1 starts a Cloudflare
 # quick tunnel that gives the server an https address (see the start script).
 RUN curl -fsSL -o /usr/local/bin/cloudflared \
-      https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+      https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64 \
     && chmod +x /usr/local/bin/cloudflared
 # The NVIDIA runtime mounts the driver's Vulkan library (libGLX_nvidia) only
 # when graphics is among the requested capabilities; the loader then needs an

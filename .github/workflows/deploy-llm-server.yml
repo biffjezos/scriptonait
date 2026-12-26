@@ -20,10 +20,10 @@ jobs:
       RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install the Railway CLI
-        run: npm install -g @railway/cli
+        run: npm install -g @railway/cli@5.91.2
 
       - name: Deploy
         run: railway up --service llm-server --environment production --ci
