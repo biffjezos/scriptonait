@@ -3,7 +3,8 @@
 
 use wasm_bindgen::prelude::*;
 
-use llm_core::model::ModelWeights;
+use hmmly_ml_llm::config::{MAX_AUTO_VOCAB_SIZE, MIN_AUTO_VOCAB_SIZE};
+use hmmly_ml_llm::model::ModelWeights;
 
 use crate::dto::SourceStats;
 use crate::WasmLLM;
@@ -11,13 +12,13 @@ use crate::WasmLLM;
 /// The vocabularies this page has learned, owned by the worker and handed to
 /// every `learn_vocabulary`, so a new model on the same text reuses them.
 #[wasm_bindgen]
-pub struct WasmVocabularyCache(llm_core::corpus::VocabularyCache);
+pub struct WasmVocabularyCache(hmmly_corpus::VocabularyCache);
 
 #[wasm_bindgen]
 impl WasmVocabularyCache {
     #[wasm_bindgen(constructor)]
     pub fn new() -> Self {
-        Self(llm_core::corpus::VocabularyCache::new())
+        Self(hmmly_corpus::VocabularyCache::new())
     }
 }
 
@@ -114,7 +115,7 @@ impl WasmLLM {
 
     /// "even" (every source the same) or "size" (by length).
     pub fn set_source_balance(&self, name: String) {
-        self.0.borrow_mut().corpus.set_balance(llm_core::corpus::SourceBalance::from_name(&name));
+        self.0.borrow_mut().corpus.set_balance(hmmly_corpus::SourceBalance::from_name(&name));
     }
 
     pub fn set_boundary_sample_rate(&self, rate: f32) {
@@ -237,7 +238,7 @@ impl WasmLLM {
 impl WasmLLM {
     fn learn_vocabulary_inner(
         &self,
-        cache: &llm_core::corpus::VocabularyCache,
+        cache: &hmmly_corpus::VocabularyCache,
         vocab_size: u32,
         kind: hmmly_tokenizer::TokenizerKind,
     ) -> Result<u32, String> {
@@ -250,7 +251,7 @@ impl WasmLLM {
             return Ok(current);
         }
         let target = if vocab_size > 0 {
-            (vocab_size as usize).clamp(llm_core::config::MIN_VOCAB_SIZE, llm_core::config::MAX_VOCAB_SIZE)
+            (vocab_size as usize).clamp(MIN_AUTO_VOCAB_SIZE, MAX_AUTO_VOCAB_SIZE)
         } else {
             inner.config.auto_vocab_size(inner.corpus.cleaned_bytes())
         };
@@ -262,7 +263,8 @@ impl WasmLLM {
         // The embedding table is one row per token, so a new vocabulary
         // is a new model. It has not been trained yet, so nothing is lost.
         inner.config.vocab_size = size;
-        inner.weights = ModelWeights::init(&inner.config, inner.seed);
+        inner.weights = ModelWeights::init(&inner.config, inner.seed).map_err(|err| err.to_string())?;
+        inner.optimizer = None;
         // Both the uploaded generation weights and the resident training
         // state belong to the old shape.
         inner.gpu = None;

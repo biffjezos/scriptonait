@@ -7,14 +7,15 @@ use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
 
+use hmmly_corpus::Corpus;
+use hmmly_ml_llm::checkpoint::TrainingState;
+use hmmly_ml_llm::model::ModelWeights;
+use hmmly_ml_llm::train::TrainConfig;
+use hmmly_pseudorandom::PseudoRandom;
 use hmmly_tokenizer::Tokenizer;
-use llm_core::checkpoint::{Checkpoint, WeightDtype};
-use llm_core::corpus::Corpus;
-use llm_core::model::ModelWeights;
-use llm_core::rng::Rng;
-use llm_core::train::TrainConfig;
+use llm_core::{files, limits};
 
-use crate::dto::ModelInfo;
+use crate::dto::{ModelFiles, ModelInfo};
 use crate::{js_err, Inner, WasmLLM, DEFAULT_DISPATCHES_PER_SUBMIT};
 
 #[wasm_bindgen]
@@ -25,19 +26,21 @@ impl WasmLLM {
     /// its token ids belong to, so there is nothing for the caller to
     /// get wrong and nothing to configure.
     pub fn from_checkpoint(bytes: &[u8]) -> Result<WasmLLM, JsValue> {
-        let checkpoint = Checkpoint::from_bytes(bytes).map_err(js_err)?;
-        checkpoint.config.check_generates_in_browser().map_err(js_err)?;
+        let checkpoint = files::load(bytes).map_err(js_err)?;
+        limits::check_generates_in_browser(&checkpoint.config).map_err(js_err)?;
+        let state = checkpoint.state;
         Ok(WasmLLM(Rc::new(RefCell::new(Inner {
             busy: Cell::new(false),
             dispatches_per_submit: DEFAULT_DISPATCHES_PER_SUBMIT,
             config: checkpoint.config,
             weights: checkpoint.weights,
-            step: checkpoint.step,
-            tokens_seen: checkpoint.tokens_seen,
+            step: state.step,
+            tokens_seen: state.tokens_seen,
             seed: 1,
-            rng: Rng::seed_from_u64(1),
+            rng: PseudoRandom::seed_from_u64(1),
             corpus: Corpus::with_tokenizer(checkpoint.tokenizer),
             gpu: None,
+            optimizer: None,
             // Fine-tuning a trained model wants a small, flat learning
             // rate: the point is to bend it toward your text, not to
             // re-run a pretraining schedule over it. The plan and the
@@ -45,13 +48,13 @@ impl WasmLLM {
             // them (rather than the flat defaults below) is what makes a
             // reload continue the same absolute schedule instead of
             // starting a fresh 2,000-step one every time the page loads.
-            train: if checkpoint.planned_steps > 0 {
+            train: if state.planned_steps > 0 {
                 TrainConfig {
                     lr: 5e-5,
-                    total_steps: checkpoint.planned_steps as u64,
-                    warmup_steps: TrainConfig::warmup_for(checkpoint.planned_steps as u64),
+                    total_steps: state.planned_steps,
+                    warmup_steps: TrainConfig::warmup_for(state.planned_steps),
                     min_lr_ratio: 1.0,
-                    plateau_scale: checkpoint.plateau_scale,
+                    plateau_scale: state.plateau_scale,
                     ..TrainConfig::default()
                 }
             } else {
@@ -111,18 +114,19 @@ impl WasmLLM {
             crate::dto::activation_from_id(activation).map_err(js_err)?,
         );
 
-        config.validate_for_browser().map_err(js_err)?;
+        limits::validate_for_browser(&config).map_err(js_err)?;
         Ok(WasmLLM(Rc::new(RefCell::new(Inner {
             busy: Cell::new(false),
             dispatches_per_submit: DEFAULT_DISPATCHES_PER_SUBMIT,
             config,
-            weights: ModelWeights::init(&config, seed as u64),
+            weights: ModelWeights::init(&config, seed as u64).map_err(js_err)?,
             step: 0,
             tokens_seen: 0,
             seed: seed as u64,
-            rng: Rng::seed_from_u64(seed as u64),
+            rng: PseudoRandom::seed_from_u64(seed as u64),
             corpus: Corpus::with_tokenizer(tokenizer),
             gpu: None,
+            optimizer: None,
             train: TrainConfig::default(),
             pretrained: false,
             warmup_variance: false,
@@ -174,8 +178,8 @@ impl WasmLLM {
         let inner = &mut *self.0.borrow_mut();
         let bytes_per_token = inner.corpus.bytes_per_token();
         let known = inner.corpus.word_vocabulary();
-        let stats = llm_core::eval::text_stats(&text, &known);
-        let bits = if loss >= 0.0 { llm_core::eval::bits_per_byte_from_ratio(loss, bytes_per_token) } else { 0.0 };
+        let stats = hmmly_ml_llm::eval::text_stats(&hmmly_corpus::words(&text), &known);
+        let bits = if loss >= 0.0 { hmmly_ml_llm::eval::bits_per_byte_from_ratio(loss, bytes_per_token) } else { 0.0 };
         let unknown = stats.unknown_examples.iter().map(|w| format!("{w:?}")).collect::<Vec<_>>().join(",");
         format!(
             "{{\"words\":{},\"knownWordRate\":{:.4},\"repeated4gramRate\":{:.4},\
@@ -229,8 +233,8 @@ impl WasmLLM {
             .collect::<Vec<_>>()
             .join(",");
         let schedule_kind = match train.schedule {
-            llm_core::train::ScheduleKind::Cosine => "cosine",
-            llm_core::train::ScheduleKind::Wsd => "wsd",
+            hmmly_ml_llm::train::ScheduleKind::Cosine => "cosine",
+            hmmly_ml_llm::train::ScheduleKind::Wsd => "wsd",
         };
         format!(
             "{{\"step\":{},\"plannedSteps\":{},\"warmupSteps\":{},\"peakLr\":{},\
@@ -278,19 +282,20 @@ impl WasmLLM {
 
     /// The current model as a checkpoint — tokenizer included, so it can
     /// be loaded back by `from_checkpoint` with nothing else alongside
-    /// it. bf16, since this is for saving and sharing rather than for
-    /// resuming a training run.
+    /// it. bf16, since this is for saving and sharing. With `optimizer`,
+    /// the moments that belong to exactly these bytes come with it, so a
+    /// restored model resumes with its momentum instead of jolting.
     ///
     /// Async because the trained weights live on the GPU: this is one of
     /// the two places that pulls them back across the bus.
-    pub async fn export_checkpoint(&self) -> Result<Vec<u8>, JsValue> {
+    pub async fn export_model(&self, optimizer: bool) -> Result<ModelFiles, JsValue> {
         // Guarded like every other operation that owns the GPU. It was
         // not, and a generation started while a save was in flight put
         // two futures through `sync_from_gpu_inner` at once — which is
         // how a save and a generate between them exhausted the wasm heap
         // and aborted the module, taking an overnight run with it.
         self.acquire()?;
-        let result = self.export_checkpoint_inner().await;
+        let result = self.export_model_inner(optimizer).await;
         self.release();
         result
     }
@@ -307,53 +312,46 @@ impl WasmLLM {
 }
 
 impl WasmLLM {
-    async fn export_checkpoint_inner(&self) -> Result<Vec<u8>, JsValue> {
+    async fn export_model_inner(&self, with_optimizer: bool) -> Result<ModelFiles, JsValue> {
         self.sync_from_gpu_inner().await?;
+        let optimizer = if with_optimizer { self.current_optimizer().await? } else { None };
         let inner = self.0.borrow();
-        // Serialized from borrowed parts, straight into the output at
-        // bf16. Building a `Checkpoint` to serialize would clone the
-        // weights — 153 MB for a 38M-parameter model — and the old
-        // serializer then held an f32 buffer and a bf16 buffer at the
-        // same time on top of that. Four copies of a model, in a heap
-        // that also holds the live weights and the copy just pulled off
-        // the GPU, is how an export ends in `rust_oom`; and an
-        // allocation failure in wasm aborts the module rather than
-        // returning an error anybody can catch.
-        Ok(llm_core::checkpoint::write_checkpoint(
-            &inner.config,
-            &inner.weights,
-            inner.corpus.tokenizer(),
-            inner.step,
-            inner.tokens_seen,
-            inner.train.total_steps as u32,
-            inner.train.plateau_scale,
-            WeightDtype::Bf16,
-        ))
+        let state = TrainingState {
+            step: inner.step,
+            tokens_seen: inner.tokens_seen,
+            planned_steps: inner.train.total_steps,
+            plateau_scale: inner.train.plateau_scale,
+        };
+        let saved = files::save(&inner.config, &inner.weights, inner.corpus.tokenizer(), &state, optimizer.as_ref())
+            .map_err(js_err)?;
+        Ok(ModelFiles { model: saved.model, optimizer: saved.optimizer })
     }
 
     fn import_checkpoint_inner(&self, bytes: &[u8]) -> Result<(), JsValue> {
-        let checkpoint = Checkpoint::from_bytes(bytes).map_err(js_err)?;
-        checkpoint.config.check_generates_in_browser().map_err(js_err)?;
+        let checkpoint = files::load(bytes).map_err(js_err)?;
+        limits::check_generates_in_browser(&checkpoint.config).map_err(js_err)?;
+        let state = checkpoint.state;
         let mut inner = self.0.borrow_mut();
         inner.config = checkpoint.config;
         inner.weights = checkpoint.weights;
-        inner.step = checkpoint.step;
-        inner.tokens_seen = checkpoint.tokens_seen;
+        inner.step = state.step;
+        inner.tokens_seen = state.tokens_seen;
         inner.corpus.set_tokenizer(checkpoint.tokenizer).map_err(js_err)?;
         inner.pretrained = true;
         // Restore the schedule this checkpoint was carrying, the same way
         // `from_checkpoint` does — a plan of 0 means the file predates
         // planned_steps, so today's schedule (if any) is left alone rather
         // than being clobbered with "no plan".
-        if checkpoint.planned_steps > 0 {
+        if state.planned_steps > 0 {
             inner.train.start_step = 0;
-            inner.train.total_steps = checkpoint.planned_steps as u64;
-            inner.train.warmup_steps = TrainConfig::warmup_for(checkpoint.planned_steps as u64);
-            inner.train.plateau_scale = checkpoint.plateau_scale;
+            inner.train.total_steps = state.planned_steps;
+            inner.train.warmup_steps = TrainConfig::warmup_for(state.planned_steps);
+            inner.train.plateau_scale = state.plateau_scale;
         }
         // Both the uploaded generation weights and any resident training
         // state belong to the model that was just replaced.
         inner.gpu = None;
+        inner.optimizer = None;
         Ok(())
     }
 }

@@ -38,20 +38,26 @@ export function validateSettings(settings) {
   }
 }
 
+/// `optimizerModelBytes` is the weights the optimizer's state was exported with,
+/// when an autosave has newer ones in `checkpointBytes`.
+///
 /// `checkpointBytes`/`optimizerBytes` are ArrayBuffers, or null (no model
 /// yet, or a model that has never been trained so there's no optimizer
 /// state to carry). `sources`/`history` are the plain record arrays
 /// db.js already stores; `settings` is
 /// `{ controls, state }` (db.js `getSettings`); `parseProjectFile` checks it
 /// with `validateSettings`.
-export function buildProjectFile({ checkpointBytes, optimizerBytes, sources, history, settings }) {
+export function buildProjectFile({
+  checkpointBytes, optimizerBytes, optimizerModelBytes = null, sources, history, settings,
+}) {
   // Export refuses what import would refuse.
   const checkedSettings = validateSettings(settings || { controls: {}, state: {} });
   const checkpointLen = checkpointBytes ? checkpointBytes.byteLength : 0;
   const optimizerLen = optimizerBytes ? optimizerBytes.byteLength : 0;
+  const optimizerModelLen = optimizerModelBytes ? optimizerModelBytes.byteLength : 0;
   const encoder = new TextEncoder();
   const texts = [];
-  let textOffset = checkpointLen + optimizerLen;
+  let textOffset = checkpointLen + optimizerLen + optimizerModelLen;
   const headerSources = (sources || []).map((source) => {
     if (typeof source.rawText !== 'string') return source;
     const bytes = encoder.encode(source.rawText);
@@ -66,6 +72,9 @@ export function buildProjectFile({ checkpointBytes, optimizerBytes, sources, his
     exportedAt: Date.now(),
     checkpoint: checkpointBytes ? { offset: 0, length: checkpointLen } : null,
     optimizer: optimizerBytes ? { offset: checkpointLen, length: optimizerLen } : null,
+    optimizerModel: optimizerModelBytes
+      ? { offset: checkpointLen + optimizerLen, length: optimizerModelLen }
+      : null,
     sources: headerSources,
     history: history || [],
     settings: checkedSettings,
@@ -78,6 +87,7 @@ export function buildProjectFile({ checkpointBytes, optimizerBytes, sources, his
   const parts = [MAGIC, prefix, headerBytes];
   if (checkpointBytes) parts.push(checkpointBytes);
   if (optimizerBytes) parts.push(optimizerBytes);
+  if (optimizerModelBytes) parts.push(optimizerModelBytes);
   parts.push(...texts);
   return new Blob(parts, { type: 'application/octet-stream' });
 }
@@ -115,5 +125,6 @@ export function parseProjectFile(bytes) {
     header,
     checkpointBytes: section(header.checkpoint),
     optimizerBytes: section(header.optimizer),
+    optimizerModelBytes: section(header.optimizerModel),
   };
 }

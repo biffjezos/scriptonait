@@ -8,31 +8,14 @@ name: Build and deploy to GitHub Pages
 #
 # The site ships no model. The page never fetches one — you train your
 # own in the browser, or open a file you saved earlier.
-#
-# It has to run here rather than in this project's development sandbox,
-# which has no route to crates.io, npmjs.org, or the wasm32 target
-# installer — so this workflow is also the only compiler llm-gpu and
-# wasm-app ever see, which is why every push runs the build job.
 
 on:
   # Every push runs the `build` job (compile + test), regardless of
   # branch - that's the fast CI-compile-check signal for a crate
-  # (wasm-app) this repo's dev sandbox has no way to build itself. Actual Pages deployment (the `deploy` job) is additionally
+  # (wasm-app) built for the browser. Actual Pages deployment (the `deploy` job) is additionally
   # gated to dev/main/master only, so a work-in-progress branch gets
   # build validation without deploying to the live site.
-  #
-  # native-backend is excluded: it's dedicated to the native (non-wasm)
-  # GPU/executable work in native-probe.yml, which builds and validates
-  # an entirely different target (a Windows binary, not the website) -
-  # running the wasm/Pages pipeline there too would mean every push waits
-  # on a build this branch has no reason to care about. llm-core changes
-  # made here still get *some* coverage from native-probe.yml's own
-  # `cargo build` (llm-gpu depends on it), just not llm-core's own test
-  # suite - merge back to a branch this workflow covers before relying on
-  # that gap being closed.
   push:
-    branches-ignore:
-      - native-backend
   workflow_dispatch:
 
 permissions:
@@ -64,9 +47,7 @@ jobs:
         with:
           workspaces: |
             crates/llm-core
-            crates/llm-gpu
             crates/wasm-app
-            crates/shader-check
             crates/llm-server
             crates/doc-extract
 
@@ -92,9 +73,7 @@ jobs:
           cp -r "/tmp/bootstrap-dist/bootstrap-${BOOTSTRAP_VERSION}-dist/js" frontend/vendor/bootstrap/js
 
       - name: Check the format strings
-        # llm-gpu and wasm-app need crates.io, which the development
-        # sandbox has no route to, so they compile for the first time
-        # here. A missing backslash in a JSON format string is then a
+        # A missing backslash in a JSON format string is then a
         # failed deploy ten minutes after a push, over something a
         # one-second scan catches. This runs before the build for
         # exactly that reason.
@@ -131,21 +110,9 @@ jobs:
 
       - name: Build llm-server
         # The remote-backend server: a native binary (real Vulkan/Metal/
-        # DX12 via llm-gpu's native path, not WebGPU-in-browser), so it
-        # needs the same crates.io access wasm-app/llm-gpu already do and
-        # can't be built in this project's development sandbox either.
-        # This runner has no GPU, so this is compile coverage only —
-        # exactly the same relationship this job already has with
-        # wasm-app/llm-gpu, which it also only compiles, never runs.
+        # DX12 or CUDA, not WebGPU-in-browser).
+        # This runner has no GPU, so this is compile coverage only.
         run: cargo build --locked --manifest-path crates/llm-server/Cargo.toml
-
-      - name: Compile every WGSL shader
-        # llm-gpu embeds its shaders with include_str! and only compiles
-        # them at create_shader_module time — in a browser, when the page
-        # first reaches for the GPU. Nothing in the Rust build looks at
-        # them, so naga (wgpu's own WGSL front end) checks them here
-        # instead of letting a typo reach a user's screen.
-        run: cargo test --locked --manifest-path crates/shader-check/Cargo.toml
 
       - name: Test the document extractors
         # Pure Rust, so these run natively: a generated PDF and a web page
@@ -159,7 +126,7 @@ jobs:
         run: wasm-pack build crates/doc-extract --release --target web --out-dir ../../frontend/extract-pkg -- --locked
 
       - name: Build wasm-app -> frontend/pkg
-        # +simd128 is what lets LLVM turn llm-core's dot/axpy inner loops
+        # +simd128 is what lets LLVM turn the model's dot/axpy inner loops
         # into real wasm SIMD instead of scalar float ops — a large,
         # measurable difference to how fast text appears on the page.
         # WebAssembly SIMD has been baseline in Chrome/Edge/Firefox/Safari

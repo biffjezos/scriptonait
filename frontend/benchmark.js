@@ -3,7 +3,7 @@
 /// storage; the page hands in functions for those.
 ///
 /// A row is `{backend, id, variant, shape, medianMs, rate, unit, maxError,
-/// selected}`, the one shape every backend reports (see llm_core::bench).
+/// selected}`, the one shape every backend reports (see hmmly_compute::BenchResult).
 /// Which option wins is decided there, once; this only shows it.
 
 const COLUMNS = [

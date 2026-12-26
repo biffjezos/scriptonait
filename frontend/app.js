@@ -1238,11 +1238,16 @@ function remoteMemoryProblem() {
     'Reduce layers, hidden size, context or attention window.';
 }
 
+/// A server-built model this browser holds no weights of.
+function onlyOnServer() {
+  return Boolean(model && model.remoteOnly && !model.loadsHere);
+}
+
 /// Generate is available while nothing is generating and the chosen Inference
 /// has something to generate from: the server's model for Remote (its session
 /// is checked when Generate is pressed), a model that is loaded here otherwise.
 function refreshGenerateButton() {
-  const here = Boolean(model) && !(model.remoteOnly && !model.loadsHere);
+  const here = Boolean(model) && !onlyOnServer();
   $('generate-btn').disabled = generating || !(inferenceDevicePref === 'remote' || here);
 }
 
@@ -1324,10 +1329,6 @@ onStream('gpu-status', ({ available, device, reason, report }) => {
     gpuReport = report || null;
     loadMachineProfile().catch((error) => console.warn('[scriptonait]', error));
     console.info(`[scriptonait] device: ${device}`, report || {});
-    if (report && report.isSoftware) {
-      console.warn('[scriptonait] this is a software renderer, not your GPU — training will be slow');
-      notice('This browser gave the page a software renderer, not your GPU — training will be slow.', 'info');
-    }
   } else {
     console.warn(
       `[scriptonait] no WebGPU (${reason || 'unavailable'}): generation runs on the CPU, ` +
@@ -3916,7 +3917,7 @@ async function remoteDeviceLabel() {
   try {
     const { url, token } = await currentRemoteServerConfig();
     const info = await newRemoteBackend({ url, token }).call('health');
-    return `${info.adapter} (${info.backend}${info.isSoftware ? ', software' : ''}, remote)`;
+    return `${info.adapter} (${info.backend}, remote)`;
   } catch (_) {
     return 'the remote server';
   }
@@ -3930,7 +3931,7 @@ $('remote-test-btn').addEventListener('click', async () => {
     const probe = newRemoteBackend({ url, token });
     const info = await probe.call('health');
     $('remote-server-status').textContent =
-      `Connected — ${info.adapter} (${info.backend}${info.isSoftware ? ', software' : ''}).`;
+      `Connected — ${info.adapter} (${info.backend}).`;
     notice('Remote server reachable.', 'success');
   } catch (error) {
     $('remote-server-status').textContent = `Not connected — ${(error && error.message) || error}.`;
@@ -4121,6 +4122,10 @@ $('train-btn').addEventListener('click', async () => {
   const tooBig = remoteMemoryProblem();
   if (tooBig) {
     showError(tooBig, 'Remote');
+    return;
+  }
+  if (onlyOnServer() && trainingBackendPref !== 'remote') {
+    showError('This model is on the server. Set Training Location to Remote.');
     return;
   }
   notice('Training…', 'info');
@@ -4564,7 +4569,7 @@ $('export-btn').addEventListener('click', async () => {
   }
   // A model that lives on the server is not in this page: it comes from the
   // server, straight into the file.
-  if (model && model.remoteOnly && !model.loadsHere) {
+  if (onlyOnServer()) {
     await withNotice('Saving the model from the server', 'Saved the model from the server', async () => {
       const { remoteSessionId, remoteLastSessionId } = (await db.getSettings()).state;
       const sessionId = remoteSessionId || remoteLastSessionId;
@@ -4627,12 +4632,10 @@ async function snapshotProjectBlob() {
   await persistChain;
   // A server-built model that is not loaded here is exported from its
   // downloaded copy; this browser's worker does not hold its weights.
-  const serverCopy = model && model.remoteOnly && !model.loadsHere ? await db.getModel() : null;
-  const checkpointBytes = serverCopy ? (serverCopy.bytes || null)
-    : model ? (await call('export-checkpoint')).bytes : null;
-  const optimizerBytes = model && !serverCopy
-    ? await call('export-optimizer').then((r) => r.bytes).catch(() => null)
-    : null;
+  const serverCopy = onlyOnServer() ? await db.getModel() : null;
+  const exported = model && !serverCopy ? await call('export-checkpoint', { optimizer: true }) : null;
+  const checkpointBytes = serverCopy ? (serverCopy.bytes || null) : (exported && exported.bytes);
+  const optimizerBytes = exported && exported.optimizer;
   const exportedSources = await db.listSources();
   const exportedHistory = await db.listHistory();
   const blob = project.buildProjectFile({
@@ -4707,6 +4710,10 @@ $('stage-btn').addEventListener('click', async () => {
     showError('Stop training first.');
     return;
   }
+  if (onlyOnServer()) {
+    showError('This model is on the server. A new stage needs it loaded in this browser.');
+    return;
+  }
   const steps = Number($('train-steps').value) || 0;
   if (steps <= 0) {
     showError('Set the planned steps for the new stage first.');
@@ -4773,7 +4780,7 @@ $('branch-btn').addEventListener('click', async () => {
 /// console log. Returns whether it worked.
 async function applyProjectBuffer(buffer, label) {
   try {
-    const { header, checkpointBytes, optimizerBytes } = project.parseProjectFile(buffer);
+    const { header, checkpointBytes, optimizerBytes, optimizerModelBytes } = project.parseProjectFile(buffer);
     console.info(
       `[scriptonait] loading ${label} (${buffer.byteLength} bytes): ` +
         `${(header.sources || []).length} source(s), ${(header.history || []).length} history row(s), ` +
@@ -4808,9 +4815,12 @@ async function applyProjectBuffer(buffer, label) {
 
     if (checkpointBytes) {
       notice('Restoring model…', 'info');
+      // Before the model's bytes are handed over to the worker.
+      const optimizerModel = optimizerBytes && (optimizerModelBytes || checkpointBytes.slice(0));
       renderModel(await call('import-checkpoint', { bytes: checkpointBytes }, [checkpointBytes]));
       if (optimizerBytes) {
-        await call('import-optimizer', { bytes: optimizerBytes }, [optimizerBytes]).catch(() => {});
+        await call('import-optimizer', { model: optimizerModel, optimizer: optimizerBytes },
+          [optimizerModel, optimizerBytes]).catch(() => {});
       }
     } else {
       // No checkpoint in this project: the old model belongs to the
@@ -5067,8 +5077,7 @@ async function saveModel() {
   if (!model) return;
   try {
     const started = performance.now();
-    const { bytes } = await call('export-checkpoint');
-    const optimizer = await call('export-optimizer').then((r) => r.bytes).catch(() => null);
+    const { bytes, optimizer } = await call('export-checkpoint', { optimizer: true });
     await db.putModel({ bytes, step: model.step, params: model.params, optimizer });
     console.info(
       `[scriptonait] saved the model (${formatCount(bytes.byteLength)} bytes` +
@@ -5233,10 +5242,11 @@ function branchFileName(step, scheduleMode) {
 /// after a crash has to be enough on its own to get back to where
 /// things were, not just the trained parameters with everything else
 /// stranded in this browser's IndexedDB.
-async function buildProjectBlob(checkpointBytes, optimizerBytes) {
+async function buildProjectBlob(checkpointBytes, optimizerBytes, optimizerModelBytes) {
   return project.buildProjectFile({
     checkpointBytes,
     optimizerBytes,
+    optimizerModelBytes,
     sources,
     history,
     settings: await readProjectSettings(),
@@ -5244,8 +5254,9 @@ async function buildProjectBlob(checkpointBytes, optimizerBytes) {
 }
 
 /// Overwrite mode: replace the one chosen file every time.
-async function writeProjectToFile(checkpointBytes, optimizerBytes) {
-  await writeToHandle(autosaveHandle, await buildProjectBlob(checkpointBytes, optimizerBytes));
+async function writeProjectToFile(checkpointBytes, optimizerBytes, optimizerModelBytes) {
+  await writeToHandle(autosaveHandle,
+    await buildProjectBlob(checkpointBytes, optimizerBytes, optimizerModelBytes));
 }
 
 /// Add mode: one more step-suffixed file in the chosen folder every
@@ -5255,9 +5266,10 @@ async function writeProjectToFile(checkpointBytes, optimizerBytes) {
 /// there is nothing for two in-flight writes to collide on even if
 /// `autosaveInFlight`'s own guard (see `autosave`) somehow let that
 /// happen.
-async function writeProjectToNewFile(step, checkpointBytes, optimizerBytes) {
+async function writeProjectToNewFile(step, checkpointBytes, optimizerBytes, optimizerModelBytes) {
   const fileHandle = await autosaveDirHandle.getFileHandle(autosaveStepFileName(step), { create: true });
-  await writeToHandle(fileHandle, await buildProjectBlob(checkpointBytes, optimizerBytes));
+  await writeToHandle(fileHandle,
+    await buildProjectBlob(checkpointBytes, optimizerBytes, optimizerModelBytes));
 }
 
 /// Save without interrupting anything, on a step boundary.
@@ -5320,10 +5332,14 @@ async function autosave(step, { force = false, bytes: given = null, serverModel 
       // gradient statistics and do not reference particular weights, so
       // moments from a thousand steps ago paired with current weights cost
       // almost nothing. Zero costs a visible bump and a few hundred steps.
+      // The moments load only beside the weights they were exported with,
+      // so those are kept with them.
       let optimizer = null;
+      let optimizerModel = null;
       try {
         const stored = await db.getModel();
         optimizer = (stored && stored.optimizer) || null;
+        optimizerModel = optimizer && (stored.optimizerModel || stored.bytes);
       } catch (error) {
         /* no stored copy yet: there is nothing to preserve */
       }
@@ -5333,7 +5349,7 @@ async function autosave(step, { force = false, bytes: given = null, serverModel 
       // below, but it is reported once the file is written.
       let browserCopyError = null;
       try {
-        await db.putModel({ bytes, step, params, optimizer, serverModel });
+        await db.putModel({ bytes, step, params, optimizer, optimizerModel, serverModel });
       } catch (error) {
         if (!serverModel) throw error;
         browserCopyError = error;
@@ -5341,11 +5357,11 @@ async function autosave(step, { force = false, bytes: given = null, serverModel 
       let wroteFile = false;
       let fileDescription = '';
       if (autosaveMode === 'add' && autosaveDirHandle) {
-        await writeProjectToNewFile(step, bytes, optimizer);
+        await writeProjectToNewFile(step, bytes, optimizer, optimizerModel);
         wroteFile = true;
         fileDescription = `${autosaveStepFileName(step)} in ${autosaveDirHandle.name}`;
       } else if (autosaveMode !== 'add' && autosaveHandle) {
-        await writeProjectToFile(bytes, optimizer);
+        await writeProjectToFile(bytes, optimizer, optimizerModel);
         wroteFile = true;
         fileDescription = autosaveHandle.name;
       }
@@ -5612,7 +5628,8 @@ async function restoreModel() {
       // Momentum, so training continues where it left off instead of
       // restarting Adam from nothing.
       try {
-        await call('import-optimizer', { bytes: stored.optimizer }, [], 0);
+        await call('import-optimizer',
+          { model: stored.optimizerModel || stored.bytes, optimizer: stored.optimizer }, [], 0);
         console.info('[scriptonait] restored the optimizer state with the model');
       } catch (error) {
         console.warn('[scriptonait] optimizer state did not fit this model:', error);
@@ -5637,7 +5654,7 @@ async function restoreModel() {
 async function applyLoadedSettings() {
   const { controls, state } = await db.getSettings();
   await renderDistillTeachers();
-  applyControls(machine.migrateControls(controls));
+  applyControls(controls);
   // The view list is built with its first render, after this runs, so the
   // choice goes in through the variable it is built from.
   if (SOURCE_VIEWS.some(([value]) => value === controls['sources-view'])) sourceView = controls['sources-view'];

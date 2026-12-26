@@ -1,6 +1,5 @@
 //! The one JSON writer for the shapes the page and the server both send.
-//! Not a general serializer: this crate has no dependencies, and these are
-//! the few shapes that cross to the page.
+//! Not a general serializer: these are the few shapes that cross to the page.
 
 /// Encode `s` as a JSON string literal, quotes included.
 ///
@@ -43,7 +42,7 @@ pub const MAX_REPORTED_DRAWS: usize = 8;
 /// `{"id":..,"excerpt":..}` objects, in draw order. The browser's trainer and
 /// the server's both report a step's batch with exactly this, so the page
 /// shows the same thing wherever it trains.
-pub fn batch_draws(draws: &[crate::corpus::BatchDraw]) -> String {
+pub fn batch_draws(draws: &[hmmly_corpus::BatchDraw]) -> String {
     let rows = draws
         .iter()
         .take(MAX_REPORTED_DRAWS)
@@ -56,7 +55,7 @@ pub fn batch_draws(draws: &[crate::corpus::BatchDraw]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::corpus::BatchDraw;
+    use hmmly_corpus::BatchDraw;
 
     #[test]
     fn control_characters_are_escaped_as_four_hex_digits() {
