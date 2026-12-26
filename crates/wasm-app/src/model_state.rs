@@ -314,7 +314,8 @@ impl WasmLLM {
 impl WasmLLM {
     async fn export_model_inner(&self, with_optimizer: bool) -> Result<ModelFiles, JsValue> {
         self.sync_from_gpu_inner().await?;
-        let optimizer = if with_optimizer { self.current_optimizer().await? } else { None };
+        // Moments that cannot be read back do not cost the model its save.
+        let optimizer = if with_optimizer { self.current_optimizer().await.ok().flatten() } else { None };
         let inner = self.0.borrow();
         let state = TrainingState {
             step: inner.step,
