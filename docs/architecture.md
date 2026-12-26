@@ -64,8 +64,9 @@ Serve over HTTP — module workers and `fetch` don't work from `file://`.
 
 A pull request runs `.github/workflows/ci.yml`: lint, tests, the CUDA
 compile and the page build (`build.yml`). A push to `dev`/`main`/`master` runs
-`deploy.yml`, which builds the same way and publishes to GitHub Pages. It
-builds the site — it does not train or ship a model.
+`deploy.yml`, which builds the page the same way, builds and publishes the
+server image, and only then publishes the page to GitHub Pages. It does not
+train or ship a model.
 Nothing is fetched or compiled inside the browser.
 
 ## Constraints
