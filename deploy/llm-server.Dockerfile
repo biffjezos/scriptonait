@@ -20,7 +20,7 @@ FROM rust:1.97.0-slim-bookworm AS builder
 WORKDIR /repo
 COPY Cargo.toml ./
 COPY crates ./crates
-RUN cargo build --release --manifest-path crates/llm-server/Cargo.toml
+RUN cargo build --locked --release --manifest-path crates/llm-server/Cargo.toml
 
 FROM nvidia/cuda:12.4.1-base-ubuntu22.04 AS gpu
 RUN apt-get update && apt-get install -y --no-install-recommends \

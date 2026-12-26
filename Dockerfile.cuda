@@ -6,7 +6,7 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --pr
 ENV PATH="/root/.cargo/bin:${PATH}"
 WORKDIR /src
 COPY . .
-RUN cargo build --release --manifest-path crates/llm-server/Cargo.toml
+RUN cargo build --locked --release --manifest-path crates/llm-server/Cargo.toml
 
 # Keep NVRTC in the runtime image; the NVIDIA container toolkit injects libcuda.
 FROM nvidia/cuda:12.9.1-devel-ubuntu24.04

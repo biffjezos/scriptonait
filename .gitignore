@@ -1,6 +1,5 @@
 /target
 crates/*/target
-Cargo.lock
 node_modules/
 frontend/pkg/
 frontend/extract-pkg/

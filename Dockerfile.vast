@@ -17,10 +17,8 @@ COPY crates/llm-cuda ./crates/llm-cuda
 COPY crates/hmmly-ml-llm ./crates/hmmly-ml-llm
 COPY crates/llm-server ./crates/llm-server
 
-# llm-server is its own Cargo workspace. Resolve its dependency graph once,
-# then require the build to use that generated lockfile.
-RUN cargo generate-lockfile --manifest-path crates/llm-server/Cargo.toml \
-    && cargo build --release --locked --features cuda --manifest-path crates/llm-server/Cargo.toml
+# llm-server is its own Cargo workspace; it builds from its committed lockfile.
+RUN cargo build --release --locked --features cuda --manifest-path crates/llm-server/Cargo.toml
 
 # The host supplies the NVIDIA driver through the container runtime.
 ARG VCS_REF=unknown

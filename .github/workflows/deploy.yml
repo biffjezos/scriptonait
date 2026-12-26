@@ -127,7 +127,7 @@ jobs:
         run: node tools/e2e/machine-test.mjs
 
       - name: Test the engine
-        run: cargo test
+        run: cargo test --locked
 
       - name: Build llm-server
         # The remote-backend server: a native binary (real Vulkan/Metal/
@@ -137,7 +137,7 @@ jobs:
         # This runner has no GPU, so this is compile coverage only —
         # exactly the same relationship this job already has with
         # wasm-app/llm-gpu, which it also only compiles, never runs.
-        run: cargo build --manifest-path crates/llm-server/Cargo.toml
+        run: cargo build --locked --manifest-path crates/llm-server/Cargo.toml
 
       - name: Compile every WGSL shader
         # llm-gpu embeds its shaders with include_str! and only compiles
@@ -145,18 +145,18 @@ jobs:
         # first reaches for the GPU. Nothing in the Rust build looks at
         # them, so naga (wgpu's own WGSL front end) checks them here
         # instead of letting a typo reach a user's screen.
-        run: cargo test --manifest-path crates/shader-check/Cargo.toml
+        run: cargo test --locked --manifest-path crates/shader-check/Cargo.toml
 
       - name: Test the document extractors
         # Pure Rust, so these run natively: a generated PDF and a web page
         # with a menu, sidebar and footer around an article.
-        run: cargo test --manifest-path crates/doc-extract/Cargo.toml
+        run: cargo test --locked --manifest-path crates/doc-extract/Cargo.toml
 
       - name: Build doc-extract -> frontend/extract-pkg
         # Its own wasm module, run in its own worker by the page, so a
         # malformed PDF that panics the extractor cannot take the model's
         # wasm (and the corpus in it) down too.
-        run: wasm-pack build crates/doc-extract --release --target web --out-dir ../../frontend/extract-pkg
+        run: wasm-pack build crates/doc-extract --release --target web --out-dir ../../frontend/extract-pkg -- --locked
 
       - name: Build wasm-app -> frontend/pkg
         # +simd128 is what lets LLVM turn llm-core's dot/axpy inner loops
@@ -166,7 +166,7 @@ jobs:
         # since 2023.
         env:
           RUSTFLAGS: -C target-feature=+simd128
-        run: wasm-pack build crates/wasm-app --release --target web --out-dir ../../frontend/pkg
+        run: wasm-pack build crates/wasm-app --release --target web --out-dir ../../frontend/pkg -- --locked
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1

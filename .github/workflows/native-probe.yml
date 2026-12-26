@@ -46,7 +46,7 @@ jobs:
           workspaces: crates/llm-gpu
 
       - name: Build the smoke test
-        run: cargo build --release --manifest-path crates/llm-gpu/Cargo.toml --example gpu_smoke_test
+        run: cargo build --locked --release --manifest-path crates/llm-gpu/Cargo.toml --example gpu_smoke_test
 
       - name: Upload the binary
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
