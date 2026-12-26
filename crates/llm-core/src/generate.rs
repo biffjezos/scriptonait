@@ -77,7 +77,7 @@ pub struct SamplingConfig {
     /// replacement characters rather than readable nonsense. Restricting
     /// generation to the tokens the training text actually contains
     /// costs nothing and makes early samples legible.
-    pub allowed: Option<std::rc::Rc<[bool]>>,
+    pub allowed: Option<std::sync::Arc<[bool]>>,
 }
 
 impl Default for SamplingConfig {

@@ -339,7 +339,7 @@ impl WasmLLM {
         inner.weights = checkpoint.weights;
         inner.step = checkpoint.step;
         inner.tokens_seen = checkpoint.tokens_seen;
-        inner.corpus.set_tokenizer(checkpoint.tokenizer);
+        inner.corpus.set_tokenizer(checkpoint.tokenizer).map_err(js_err)?;
         inner.pretrained = true;
         // Restore the schedule this checkpoint was carrying, the same way
         // `from_checkpoint` does — a plan of 0 means the file predates

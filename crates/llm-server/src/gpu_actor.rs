@@ -300,10 +300,11 @@ fn one() -> f32 {
 }
 
 /// Hand one source, with its instruction subject and sampling weight, to a corpus.
-fn upsert(corpus: &mut Corpus, id: &str, text: &str, is_html: bool, subject: &str, weight: f32) {
-    corpus.upsert(id, text, is_html);
+fn upsert(corpus: &mut Corpus, id: &str, text: &str, is_html: bool, subject: &str, weight: f32) -> Result<(), String> {
+    corpus.upsert(id, text, is_html).map_err(|e| format!("could not tokenize source {id}: {e}"))?;
     corpus.set_subject(id, subject);
     corpus.set_weight(id, weight);
+    Ok(())
 }
 
 pub fn sources_path(dir: &Path, id: &str) -> PathBuf {
@@ -429,7 +430,7 @@ fn ensure_loaded(session: &mut Session, id: &str, persist: &Persist) -> Result<(
         let stored: Vec<StoredSource> =
             serde_json::from_slice(&bytes).map_err(|e| format!("could not parse {}: {e}", file.display()))?;
         for source in stored {
-            upsert(&mut session.corpus, &source.id, &source.text, source.is_html, &source.subject, source.weight);
+            upsert(&mut session.corpus, &source.id, &source.text, source.is_html, &source.subject, source.weight)?;
         }
     }
     session.loaded = true;
@@ -1290,14 +1291,17 @@ fn handle(
             }
             if session.loaded {
                 for source in &sources {
-                    upsert(
+                    if let Err(err) = upsert(
                         &mut session.corpus,
                         &source.id,
                         &source.text,
                         source.is_html,
                         &source.subject,
                         source.weight,
-                    );
+                    ) {
+                        let _ = reply.send(Err(err));
+                        return;
+                    }
                 }
             }
             let count =
@@ -1322,7 +1326,7 @@ fn handle(
             let target = if vocab_size > 0 {
                 vocab_size.clamp(llm_core::config::MIN_VOCAB_SIZE, llm_core::config::MAX_VOCAB_SIZE)
             } else {
-                session.config.auto_vocab_size(session.corpus.cleaned_chars())
+                session.config.auto_vocab_size(session.corpus.cleaned_bytes())
             };
             let options = hmmly_tokenizer::TrainOptions { kind, vocab_size: target };
             let learned = session.corpus.learn_vocabulary(options, vocabularies, &mut |p| {
@@ -1339,7 +1343,7 @@ fn handle(
                     return;
                 }
                 Err(err) => {
-                    let _ = reply.send(Err(err));
+                    let _ = reply.send(Err(err.to_string()));
                     return;
                 }
             };
@@ -1872,7 +1876,7 @@ fn build_session(spec: SessionSpec) -> Result<BuiltSession, String> {
         }
     };
     for source in &spec.sources {
-        upsert(&mut built.corpus, &source.id, &source.text, source.is_html, &source.subject, source.weight);
+        upsert(&mut built.corpus, &source.id, &source.text, source.is_html, &source.subject, source.weight)?;
     }
     Ok(built)
 }

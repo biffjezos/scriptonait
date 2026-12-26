@@ -28,26 +28,7 @@
 
 use std::collections::HashSet;
 
-/// Split text into comparable words: lowercased, stripped of the
-/// punctuation around them, empties dropped.
-///
-/// Both the corpus vocabulary and the generated sample go through this,
-/// which is the only thing that makes the comparison mean anything.
-pub fn words(text: &str) -> Vec<String> {
-    text.split_whitespace()
-        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase())
-        .filter(|w| !w.is_empty())
-        .collect()
-}
-
-/// Every distinct word in some text, for use as the known-word set.
-pub fn vocabulary(texts: impl IntoIterator<Item = impl AsRef<str>>) -> HashSet<String> {
-    let mut set = HashSet::new();
-    for text in texts {
-        set.extend(words(text.as_ref()));
-    }
-    set
-}
+use crate::corpus::words;
 
 /// How many bits this model spends per byte of the original text.
 ///
@@ -149,12 +130,7 @@ mod tests {
     use super::*;
 
     fn corpus_vocab() -> HashSet<String> {
-        vocabulary(["the quick brown fox jumps over the lazy dog and then walks away"])
-    }
-
-    #[test]
-    fn words_are_lowercased_and_stripped() {
-        assert_eq!(words("The, QUICK -- fox's!"), vec!["the", "quick", "fox's"]);
+        words("the quick brown fox jumps over the lazy dog and then walks away").into_iter().collect()
     }
 
     #[test]
