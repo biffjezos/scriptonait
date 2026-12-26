@@ -2,7 +2,7 @@
 //! the server keeps on its volume: `hmmly-ml-llm`'s checkpoint format.
 
 use hmmly_ml_artifact::ModelArtifact;
-use hmmly_ml_llm::checkpoint::{pack_model, pack_optimizer, unpack_model, unpack_optimizer, Checkpoint, TrainingState};
+use hmmly_ml_llm::checkpoint::{self, pack_model, save_optimizer, unpack_model, Checkpoint, TrainingState};
 use hmmly_ml_llm::config::ModelConfig;
 use hmmly_ml_llm::model::ModelWeights;
 use hmmly_ml_ops::number::DType;
@@ -34,8 +34,9 @@ pub fn save(
     let model = pack_model(ID, VERSION, config, weights, tokenizer, state, DType::Bf16).map_err(text)?;
     let optimizer = optimizer
         .map(|optimizer| {
-            let packed = pack_optimizer(ID, VERSION, &model, optimizer).map_err(text)?;
-            packed.into_bytes().map_err(text)
+            let mut bytes = Vec::new();
+            save_optimizer(optimizer, &model, &mut bytes).map_err(text)?;
+            Ok::<_, String>(bytes)
         })
         .transpose()?;
     Ok(Saved { model: model.into_bytes().map_err(text)?, optimizer })
@@ -48,5 +49,5 @@ pub fn load(model: &[u8]) -> Result<Checkpoint, String> {
 /// The optimizer's state saved beside `model`.
 pub fn load_optimizer(model: &[u8], optimizer: &[u8]) -> Result<AdamW, String> {
     let model = ModelArtifact::decode(model).map_err(text)?;
-    unpack_optimizer(&ModelArtifact::decode(optimizer).map_err(text)?, &model).map_err(text)
+    checkpoint::load_optimizer(&model, optimizer).map_err(text)
 }

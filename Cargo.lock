@@ -76,7 +76,7 @@ dependencies = [
 [[package]]
 name = "hmmly-compute"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=2ff28d139bc0e1683a6de9555979b12c6f0244cd#2ff28d139bc0e1683a6de9555979b12c6f0244cd"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=96c38e064a134dd51ae861c3c18d9c8a62ff4a9a#96c38e064a134dd51ae861c3c18d9c8a62ff4a9a"
 dependencies = [
  "serde",
 ]
@@ -84,7 +84,7 @@ dependencies = [
 [[package]]
 name = "hmmly-compute-cpu"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=2ff28d139bc0e1683a6de9555979b12c6f0244cd#2ff28d139bc0e1683a6de9555979b12c6f0244cd"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=96c38e064a134dd51ae861c3c18d9c8a62ff4a9a#96c38e064a134dd51ae861c3c18d9c8a62ff4a9a"
 dependencies = [
  "hmmly-compute",
 ]
@@ -112,8 +112,9 @@ dependencies = [
 [[package]]
 name = "hmmly-ml-artifact"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=2ff28d139bc0e1683a6de9555979b12c6f0244cd#2ff28d139bc0e1683a6de9555979b12c6f0244cd"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=96c38e064a134dd51ae861c3c18d9c8a62ff4a9a#96c38e064a134dd51ae861c3c18d9c8a62ff4a9a"
 dependencies = [
+ "hmmly-ml-ops",
  "serde",
  "serde_json",
  "sha2",
@@ -123,7 +124,7 @@ dependencies = [
 [[package]]
 name = "hmmly-ml-llm"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=2ff28d139bc0e1683a6de9555979b12c6f0244cd#2ff28d139bc0e1683a6de9555979b12c6f0244cd"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=96c38e064a134dd51ae861c3c18d9c8a62ff4a9a#96c38e064a134dd51ae861c3c18d9c8a62ff4a9a"
 dependencies = [
  "hmmly-compute",
  "hmmly-compute-cpu",
@@ -137,7 +138,7 @@ dependencies = [
 [[package]]
 name = "hmmly-ml-ops"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=2ff28d139bc0e1683a6de9555979b12c6f0244cd#2ff28d139bc0e1683a6de9555979b12c6f0244cd"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=96c38e064a134dd51ae861c3c18d9c8a62ff4a9a#96c38e064a134dd51ae861c3c18d9c8a62ff4a9a"
 dependencies = [
  "half",
  "hmmly-compute",
